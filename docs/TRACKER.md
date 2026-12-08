@@ -6,7 +6,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
-| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | Ready (#1 giao Codex trước) | 0% |
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | In progress (#1 xong; #2, #3 Ready) | 33% |
 | M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog (chờ #3) | 0% |
 | M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
 | M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
@@ -17,7 +17,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 ## 2. Đang làm / chờ review
 | Issue | Người làm | PR | Trạng thái | Ghi chú |
 |---|---|---|---|---|
-| – | | | | |
+| #1 Monorepo skeleton | Codex | #14 | ✅ Merged 2026-12-08 | Follow-up: agent depends_on/healthcheck (#3), Moodle cron (M2) |
 
 ## 3. Bị chặn / chờ người dùng
 | Việc | Chờ ai | Từ ngày |
@@ -57,4 +57,5 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 
 ## 6. Nhật ký phiên làm việc
 - **2026-12-08** — Chốt kế hoạch tổng thể; khởi tạo repo với tài liệu thiết kế, `AGENTS.md`, template issue/PR, tracker. Tiếp theo: tạo labels/milestones/issues M0–M1 khi `gh` đã đăng nhập.
+- **2026-12-08 (3)** — Codex hoàn thành #1, mở PR #14 (22 file, Moodle 4.5.17, pgvector pg16, uv). Review: đạt, không lỗi chặn. Máy local thiếu `uv` trên PATH nên reviewer chưa chạy lại test.
 - **2026-12-08 (2)** — Đã tạo labels, 7 milestones, issues #1–#13. Khảo sát PDF `toan9-t1`, cập nhật spec content pipeline theo cấu trúc sách KNTT; tạo `data/raw/books.yaml` (local). Tiếp theo: giao #1 cho Codex.
