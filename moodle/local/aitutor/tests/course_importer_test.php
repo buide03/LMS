@@ -145,7 +145,17 @@ final class course_importer_test extends \advanced_testcase {
                 ]));
             }
 
-            $rows = $DB->get_records('local_aitutor_lesson_map', ['courseid' => $course->id, 'lessonid' => $lessonid], 'id');
+            $quizrow = $DB->get_record('local_aitutor_lesson_map', [
+                'courseid' => $course->id,
+                'cmid' => $map[$lessonid]['quiz_cmid'],
+            ], '*', MUST_EXIST);
+            $this->assertSame($lessonid, $quizrow->lessonid);
+            $this->assertSame('', $quizrow->anchor);
+            $rows = $DB->get_records('local_aitutor_lesson_map', [
+                'courseid' => $course->id,
+                'lessonid' => $lessonid,
+                'cmid' => $map[$lessonid]['book_cmid'],
+            ], 'id');
             $rows = array_column($rows, null, 'anchor');
             $this->assertCount(count($lesson['anchors']) + 1, $rows);
             $this->assertNull($rows['']->chapterid);
@@ -195,7 +205,8 @@ final class course_importer_test extends \advanced_testcase {
         $this->assertEquals(3, $DB->count_records('book_chapters'));
         $this->assertEquals(4, $DB->count_records('question'));
         $this->assertEquals(4, $DB->count_records('quiz_slots'));
-        $this->assertEquals(5, $DB->count_records('local_aitutor_lesson_map'));
+        // 3 chapter rows + 2 Book lesson rows + 2 Quiz lesson rows.
+        $this->assertEquals(7, $DB->count_records('local_aitutor_lesson_map'));
         $this->assertEquals(2, $DB->count_records('local_aitutor_kc'));
         $this->assertEquals(1, $DB->count_records('local_aitutor_kc_prereq'));
         $this->assertEquals(4, $DB->count_records('local_aitutor_kc_question'));
