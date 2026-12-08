@@ -273,3 +273,10 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
 - OCR: 30 trang chuẩn do giáo viên gõ lại → **CER ≤ 3%**, **công thức đúng ≥ 95%**, heading/nhãn bài đúng ≥ 98%.
 - Structure: so cây với mục lục thật → 100% bài đúng ranh giới trang sau review.
 - Questions: tỉ lệ `ai_generated` đúng (giáo viên chấm) ≥ 90%; 100% câu `ai_generated` bị đánh `needs_verification`.
+
+## 7. Nhập export vào Moodle
+
+- CLI `local/aitutor/cli/import_course.php` đọc `lesson_packs/`, `moodle/` và `assets/` từ export #12. Mỗi bài có một section, một Book và một Quiz tự luyện trong khoá học có sẵn. Section trong lesson pack tương ứng với chapter, có anchor và hình lưu trong file area của Book.
+- Importer dùng mã bài và mã câu hỏi để dùng lại các bản ghi. Mỗi lời gọi xử lý một khoá học và một thư mục export. `moodle_map.json` có các mục `"<lesson_id>": {"book_cmid": ..., "quiz_cmid": ...}` và `"<question_id>": <questionid Moodle>`. Tệp chứa ID của khoá học đích và được ghi sau khi cập nhật Moodle thành công. RAG dùng ánh xạ này cùng lesson pack và `solutions.json`.
+- PHPUnit của plugin kiểm việc nhập bốn loại câu hỏi bằng `qformat_xml`, chạy lại importer và cập nhật chapter.
+

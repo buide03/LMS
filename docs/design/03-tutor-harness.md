@@ -29,7 +29,7 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
 
 Widget Moodle gửi `cmid` của trang hiện tại. Trên Quiz, widget gửi `attempt_id` và `slot` của câu hỏi được chọn qua liên kết, thao tác hoặc focus, mặc định là câu đầu tiên trên trang. Agent phải kiểm tra các ID này theo JWT và dữ liệu Moodle.
 
-Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới ID trên trang hiện tại nếu `cmid` trùng nhau, hoặc mở `/mod/book/view.php?id=<cmid>#<anchor>`.
+Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới anchor khi chapter đang mở có phần tử tương ứng. Với chapter khác đã được ánh xạ trong khoá học, widget mở `/mod/book/view.php?id=<cmid>&chapterid=<chapterid>#<anchor>`.
 
 - Xử lý `stop_reason`: `refusal` → câu trả lời từ chối nhẹ nhàng + log `guard_event`; `max_tokens` → retry 1 lần với max_tokens gấp đôi (không chạy tool của lượt bị cắt); `tool_use` → chạy tool.
 - Phiên kết thúc khi: học sinh đóng widget, 20 phút không hoạt động, hoặc > 40 lượt (mở phiên mới, mang theo tóm tắt).
@@ -183,3 +183,4 @@ Câu trả lời an toàn soạn sẵn (khi G4 fail 2 lần): *"Câu này bạn 
 Xem [06-evals.md](06-evals.md) §3–4. RAG dùng suite tổng hợp để đo Recall@5 và
 MRR, với 0 lời giải lọt khi đang làm bài. Ngưỡng Recall@5 ≥ 0.85 áp dụng khi
 có bộ truy vấn thật gán nhãn. CI chạy `make eval`.
+

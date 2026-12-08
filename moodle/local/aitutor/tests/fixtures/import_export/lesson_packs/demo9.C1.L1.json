@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.0",
+  "lesson_id": "demo9.C1.L1",
+  "book_id": "demo9",
+  "grade": 9,
+  "chapter": {
+    "no": 1,
+    "title": "Biểu thức"
+  },
+  "title": "Căn bậc hai",
+  "sections": [
+    {
+      "anchor": "c1-l1-s1",
+      "title": "Định nghĩa",
+      "content_md": "**Định nghĩa.** Với \\(a \\ge 0\\), xét \\(\\sqrt{a}\\).\n\n\\[\\sqrt{a_1} + \\{x\\}\\]\n\n![Trục số](assets/number-line.svg)",
+      "kc_codes": [
+        "G9.C1.L1.K1"
+      ],
+      "assets": [
+        "assets/number-line.svg"
+      ]
+    },
+    {
+      "anchor": "c1-l1-s2",
+      "title": "Ví dụ",
+      "content_md": "1. Tính $\\sqrt{4}$.\n2. Tính $\\sqrt{9}$.",
+      "kc_codes": [
+        "G9.C1.L1.K1"
+      ],
+      "assets": []
+    }
+  ],
+  "kcs": [
+    {
+      "code": "G9.C1.L1.K1",
+      "name": "Nhận biết căn bậc hai",
+      "description": "Vận dụng công thức.",
+      "prerequisites": [],
+      "section_anchors": [
+        "c1-l1-s1"
+      ]
+    }
+  ],
+  "practice_question_ids": [
+    "demo9.C1.L1.Q001",
+    "demo9.C1.L1.Q002"
+  ],
+  "approved_by": "fixture",
+  "approved_at": "2026-12-09T09:00:00+07:00",
+  "content_hash": "sha256:fixture"
+}

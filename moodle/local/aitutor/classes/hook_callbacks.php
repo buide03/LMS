@@ -42,6 +42,8 @@ class hook_callbacks {
      * @param before_footer_html_generation $hook Footer output hook.
      */
     public static function before_footer(before_footer_html_generation $hook): void {
+        global $DB;
+
         if (
             !get_config('local_aitutor', 'enabled')
             || trim((string) get_config('local_aitutor', 'agent_url')) === ''
@@ -61,12 +63,31 @@ class hook_callbacks {
         }
 
         $bookurl = new moodle_url('/mod/book/view.php');
+        $sql = "SELECT lm.id, lm.cmid, lm.anchor, lm.chapterid, bc.hidden
+                  FROM {local_aitutor_lesson_map} lm
+                  JOIN {course_modules} cm ON cm.id = lm.cmid AND cm.course = lm.courseid
+                  JOIN {modules} m ON m.id = cm.module AND m.name = 'book'
+                  JOIN {book_chapters} bc ON bc.id = lm.chapterid AND bc.bookid = cm.instance
+                 WHERE lm.courseid = :courseid AND cm.deletioninprogress = 0";
+        $chapterids = [];
+        $modules = get_fast_modinfo($page->course)->get_cms();
+        foreach ($DB->get_records_sql($sql, ['courseid' => $page->course->id]) as $record) {
+            $cm = $modules[$record->cmid] ?? null;
+            if (!$cm || !$cm->uservisible || !has_capability('mod/book:read', $cm->context)) {
+                continue;
+            }
+            if ($record->hidden && !has_capability('mod/book:viewhiddenchapters', $cm->context)) {
+                continue;
+            }
+            $chapterids["{$record->cmid}#{$record->anchor}"] = (int) $record->chapterid;
+        }
         $page->requires->strings_for_js(['chat_waiting', 'chat_error'], 'local_aitutor');
         $page->requires->js_call_amd('local_aitutor/chat', 'init', [[
             'cmid' => (int) $page->cm->id,
             'mode' => $mode,
             'attemptId' => $mode === 'exercise' ? (int) $page->url->param('attempt') : null,
             'bookUrl' => $bookurl->out(false),
+            'chapterIds' => $chapterids,
         ]]);
         $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', []));
     }
