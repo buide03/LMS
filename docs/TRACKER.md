@@ -7,7 +7,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
 | M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done (PR #14, #15, #16) | 100% |
-| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog (chờ #3) | 0% |
+| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | In progress (#4 PR #18 đạt; #17 tiếp theo) | 5% |
 | M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
 | M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
 | M4 – Tutor | Harness, guardrails, mode bài tập, eval | #22–#25 | Chưa tạo issue | 0% |
@@ -17,6 +17,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 ## 2. Đang làm / chờ review
 | Issue | Người làm | PR | Trạng thái | Ghi chú |
 |---|---|---|---|---|
+| #4 pdf_to_images | Codex | #18 | Review đạt (chạy thật 122 trang/58 s) — chờ merge | |
 | #1 Monorepo skeleton | Codex | #14 | ✅ Merged 2026-12-08 | Follow-up: agent depends_on/healthcheck (#3), Moodle cron (M2) |
 
 ## 3. Bị chặn / chờ người dùng
@@ -51,6 +52,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Rủi ro | Mức | Giảm thiểu |
 |---|---|---|
 | Bản quyền sách giáo khoa scan | Cao | Người dùng xác nhận quyền sử dụng trước khi xuất bản |
+| Scan độ phân giải thấp (~100 dpi, ảnh gốc 1094×1536 px) → OCR chỉ số/phân số nhỏ dễ sai | Trung bình | Đo ở #13; nếu không đạt, tìm bản PDF chất lượng cao hơn |
 | OCR công thức Toán sai | Trung bình | Eval OCR (#13), QA tự động (#7), giáo viên duyệt (#11) |
 | Đáp án AI tự giải sai — sách không có đáp số nên áp dụng cho ~mọi bài tập | Cao | `needs_verification`, chỉ export câu đã duyệt; ưu tiên UX màn duyệt câu hỏi (#11) |
 | Tutor lộ đáp án | Cao | Chặn ở web service + RAG filter + leak_checker + eval 0 lần lộ |
