@@ -30,4 +30,3 @@ $plugin->requires = 2024100700;
 $plugin->supported = [405, 405];
 $plugin->maturity = MATURITY_ALPHA;
 $plugin->release = '0.1.0';
-

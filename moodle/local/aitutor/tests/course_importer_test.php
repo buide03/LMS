@@ -252,4 +252,3 @@ final class course_importer_test extends \advanced_testcase {
         }
     }
 }
-

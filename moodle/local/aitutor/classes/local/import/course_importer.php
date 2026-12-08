@@ -359,4 +359,3 @@ class course_importer {
         return $cm;
     }
 }
-

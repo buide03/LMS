@@ -184,4 +184,3 @@ class question_importer {
         $quizsettings->get_grade_calculator()->recompute_quiz_sumgrades();
     }
 }
-

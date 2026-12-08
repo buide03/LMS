@@ -58,4 +58,3 @@ try {
 } catch (Throwable $error) {
     cli_error($error->getMessage());
 }
-

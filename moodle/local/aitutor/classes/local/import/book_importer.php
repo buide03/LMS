@@ -219,4 +219,3 @@ class book_importer {
         }
     }
 }
-

@@ -92,4 +92,3 @@ class hook_callbacks {
         $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', []));
     }
 }
-

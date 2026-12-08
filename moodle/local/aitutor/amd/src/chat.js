@@ -369,4 +369,3 @@ export const init = async(context) => {
     });
     widget.hidden = false;
 };
-
