@@ -35,7 +35,7 @@ data/
 │   ├── ocr/p0001.assets.json               # B3: tài sản hình và cảnh báo bbox
 │   ├── figures/p0012-b03.png               # B3
 │   ├── qa/report.json                      # B4
-│   ├── structure/tree.json                 # B5
+│   ├── structure/{tree,decisions,glossary}.json  # B5
 │   ├── lessons/<lesson_id>/lesson.md       # B5
 │   ├── kc/<lesson_id>.json                 # B6: KcProposal
 │   └── questions/<lesson_id>.json          # B7: list[QuestionItem]
@@ -109,13 +109,15 @@ Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, seve
 - Kết quả được đẩy vào hàng chờ review (B8) với mức ưu tiên.
 
 ### B5 – `structure` (issue #8)
-- Đọc trang mục lục (`toc_pages`) + toàn bộ heading → dựng `tree.json` (`BookTree`, mục 4.2).
-- Gộp block theo thứ tự trang thành `lessons/<lesson_id>/lesson.md`; mỗi mục có heading `## <tiêu đề> {#<anchor>}`.
-- Trang trong `skip_pages` bị bỏ qua; `glossary_pages` sinh `glossary.json` (`[{term, definition_md, page}]`) dùng cho RAG.
-- Số trang in ↔ PDF: dùng `page_offset` trong books.yaml, đối chiếu thêm `printed_page_label` của OCR; lệch → cảnh báo.
-- Xử lý block nối trang (`continues_from_previous`).
-- Thuật toán ưu tiên quy tắc (regex "Chương", "Bài", "§", số mục) + đối chiếu mục lục; chỉ khi mâu thuẫn mới gọi Claude (effort `medium`) để phân xử, ghi lý do.
-- ID: `lesson_id = <book_id>.C<chương>.L<bài>` (vd `toan7-t1.C2.L5`), `anchor = c<chương>-l<bài>-s<mục>`.
+- Đọc `ocr/pNNNN.json` (`OCRArtifact`) và các trang mục lục khai báo trong `books.yaml`. Ưu tiên tiêu đề mục lục sau khi bỏ số trang in, dấu dẫn (`—`, `–`, `-`, `.`, `…`) và khoảng trắng cuối dòng. Dùng heading OCR khi thiếu tiêu đề mục lục. Có thể dựng từng phần: chưa có trang nội dung tại vị trí dự kiến thì không coi heading chưa thấy là mâu thuẫn.
+- Số trang in ↔ PDF: ưu tiên `printed_page_label` số, duy nhất; thiếu hoặc trùng thì dùng `page_offset`. Lệch offset hoặc trùng nhãn → cảnh báo. `page_start`, `page_end` và `glossary.json.page` là số trang vật lý PDF, 1-based.
+- Ưu tiên quy tắc (regex "Chương", "Bài", "§", số mục). Nếu thiếu heading trên trang đã OCR hoặc lệch mục lục quá một trang, gọi `lms.core.llm.parse(task="structure_resolve", ...)`; effort lấy từ router (mặc định `medium`). Resolver chỉ chọn vị trí từ OCR, không sinh nội dung sách. `structure/decisions.json` lưu `decisions` (gồm lý do) và `warnings`. Lưu cache phân xử đã kiểm tra theo dữ liệu phân xử, prompt và schema để có thể chạy lại.
+- Nhận diện ranh giới Chương, Bài, Luyện tập chung, Bài tập cuối chương và Hoạt động trải nghiệm theo tiêu đề ở mọi cấp OCR. Trong một bài, heading có nhãn số hoặc mở đầu bằng số theo sau bởi khoảng trắng hoặc dấu chấm tạo mục chính. Heading không số cấp 3 hoặc 4 thuộc mục chính đang mở. Giữ `Luyện tập n` như nhãn nội dung. Heading `Bài tập` ở mọi cấp tạo mục riêng, và các heading `A.`, `B.` trong bài tập cuối chương tạo mục riêng.
+- Ghép heading không số liền trước hoặc sau `fun_fact` thành mục `Em có biết? / <tiêu đề>`. Trong khung, dùng heading không số ở cấp sâu hơn và heading có số liên tiếp từ `1` ở cùng cấp hoặc sâu hơn làm tiểu mục. Kết thúc khung khi gặp heading ngoài nhóm này, khung kế tiếp, khoảng trống OCR hoặc ranh giới bài. Đặt các khung có tiêu đề sau các mục chính. Giữ `fun_fact` không có heading liền kề tại vị trí đọc.
+- Gộp block theo thứ tự trang thành `lessons/<lesson_id>/lesson.md`. Ghép block văn bản đầu trang có `continues_from_previous` với block tương thích cuối trang PDF liền trước trong cùng bài. Mục dùng `## <tiêu đề> {#<anchor>}` và tiểu mục dùng `###`. Đổi tiêu đề mục/tiểu mục viết toàn chữ hoa từ OCR sang kiểu câu, giữ nguyên công thức `$...$`. Nếu không có mục chính, dùng tiêu đề bài cho mục mặc định `s1`. Dùng mục mặc định cho phần dẫn trước `Bài tập` khi đây là mục chính đầu tiên, kể cả khi Luyện tập chung mở đầu bằng heading `Bài tập`. Với các mục chính khác, gán block mở đầu vào mục đầu tiên.
+- Nếu có `ocr/pNNNN.assets.json` và `figures/<block_id>.png`, copy PNG vào thư mục `assets/` của bài; nếu thiếu, xuất `![alt]()` và ghi cảnh báo.
+- Bỏ qua `skip_pages`; không đưa trang mục lục, đáp số và tra cứu vào bài. `glossary_pages` sinh `structure/glossary.json` (`[{term, definition_md, page}]`) dùng cho RAG.
+- ID: `<book_id>.C<chương>.L<bài>` cho bài thường, `.C<chương>.P<n>` cho luyện tập (đánh số trong chương), `.C<chương>.R` cho cuối chương và `.X<n>` cho trải nghiệm (đánh số toàn sách, nhóm trong chương trải nghiệm). Anchor theo ID bài bỏ tiền tố sách, ví dụ `c2-l5-s1`, `c2-l5-s1-1`, `c2-p1-s1`, `x1-s1`. Mảng `sections` dùng cùng thứ tự với Markdown. Phân môn lấy từ heading Đại số/Hình học nếu có; mặc định Đại số nếu không thấy.
 
 ### B6 – `kc` (issue #9)
 - Mỗi bài 1 request: `lesson.md` + danh sách KC đã có của các bài trước (để đề xuất tiên quyết) → `KcProposal` (mục 4.3). effort `high`.

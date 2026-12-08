@@ -162,6 +162,23 @@ def status(book: BookOption) -> None:
     typer.echo(f"Chi phí OCR ước tính: {cost}")
 
 
+@app.command(help="Dựng cây chương, bài, mục và xuất bài học Markdown từ OCR.")
+def structure(book: BookOption) -> None:
+    from lms.content.structure import StructureError, run_structure
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        tree = run_structure(load_book(data_dir, book, require_pdf=False), data_dir)
+    except (BookConfigError, PageRenderError, StructureError, llm.LLMError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(OSError(f"Không thể đọc hoặc ghi cấu trúc sách {book} tại {data_dir}."))
+    count = sum(len(chapter.lessons) for chapter in tree.chapters)
+    typer.echo(
+        f"Đã dựng cấu trúc sách {book}: {len(tree.chapters)} chương, {count} bài."
+    )
+
+
 def main() -> None:
     """Emit Vietnamese CLI output in UTF-8, including when it is redirected."""
     sys.stdout.reconfigure(encoding="utf-8")

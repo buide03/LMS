@@ -151,3 +151,37 @@ class SolutionItem(BaseModel):
     kc_codes: list[str] = Field(default_factory=list)
     quiz_cmids: list[int] = Field(default_factory=list)
     lesson_id: str | None = None
+
+
+LessonType = Literal["lesson", "practice", "chapter_review", "experiential"]
+Strand = Literal["algebra", "geometry", "experiential"]
+
+
+class Section(BaseModel):
+    anchor: str
+    title: str
+    block_ids: list[str]
+
+
+class Lesson(BaseModel):
+    lesson_id: str
+    lesson_no: int
+    title: str
+    lesson_type: LessonType
+    page_start: int
+    page_end: int
+    sections: list[Section]
+
+
+class Chapter(BaseModel):
+    chapter_no: int
+    title: str
+    strand: Strand
+    lessons: list[Lesson]
+
+
+class BookTree(BaseModel):
+    book_id: str
+    grade: int
+    title: str
+    chapters: list[Chapter]
