@@ -28,6 +28,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.13"
+          checksum: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 # Linux x86_64 archive
           require-checksums: true
           enable-cache: true
           cache-dependency-glob: uv.lock
