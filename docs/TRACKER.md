@@ -45,6 +45,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | **Hỗ trợ 2 provider LLM: Claude + OpenAI**, chọn theo task, interface trung lập `lms.core.llm` (07-llm-providers) | Người dùng có key OpenAI; muốn linh hoạt và so sánh bằng eval |
 | 2026-12-08 | Batch không dùng server-side fallback; item lỗi → retry đồng bộ | Batches API không nhận `fallbacks` (PR #16) |
 | 2026-12-08 | Codex CLI chạy qua 9router (`combo-woker`: Codex trước, Antigravity khi hết quota); Claude commit/push thay Codex vì sandbox không ghi được `.git` | Cấu hình máy người dùng |
+| 2026-12-09 | Chương I được AI duyệt thay GV để làm demo; giáo viên cần xác nhận lại trước khi dùng cho học sinh thật | Người dùng yêu cầu |
 | 2026-12-09 | Claude tự merge PR sau khi review, chạy test ngoài sandbox, chạy thật và CI xanh | Người dùng yêu cầu |
 | 2026-12-08 | Phân việc: việc cần suy luận trên dữ liệu thật → Codex hoặc Claude (Antigravity); Gemini chỉ nhận việc spec rõ | Gemini đọc lan man, không sửa code ở #8 |
 | 2026-12-08 | Issue phụ thuộc PR chưa merge thì tạo nhánh từ nhánh PR đó (vd #9 từ #8) | Không phải chờ merge |
@@ -71,6 +72,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
+- **2026-12-09 (8)** — Theo yêu cầu người dùng, Claude duyệt Chương I qua API review store (người duyệt ghi `Claude (AI) - cần GV xác nhận`): 21 trang (sửa 4 lỗi OCR do QA tìm), 5 cây bài, 3 bộ KC, 97 câu hỏi (tự giải lại toàn bộ 81 câu AI; sửa 1 đáp án sai C1.L1.Q004 và 1 lỗi ký tự `rac` C1.L3.Q002). Cả 5 đơn vị sẵn sàng export. Backup DB trước khi duyệt ở `data/review/review.backup-*.sqlite`.
 - **2026-12-09 (7)** — Claude tự review + merge theo yêu cầu người dùng: #24/#33 (RAG retrieve, 0 lời giải lọt), #22/#34 (chat widget, PHPUnit 58 test), #11/#35 (review tool, đã chạy thật và chụp màn hình, guardrail «Đã kiểm đáp án» chặn trên UI). Mở review tool trên Chương I thật cho giáo viên. Giao #12 export cho Codex.
 - **2026-12-08 (6)** — Merge #6/#25, #13/#26, #23/#27, #8/#28, #7/#29, #21/#30, #9/#31, #10/#32. Chương I chạy thật end-to-end: 22 trang OCR, 12 hình, cây 5 đơn vị bài, 13 KC, 97 câu hỏi (81 AI giải, cần GV kiểm), tổng chi phí LLM < $0,08. Giao #11 (review tool) và #22 (chat widget) cho Codex. Antigravity đang lỗi 403 trên 9router.
 - **2026-12-08 (5)** — Merge #20 (#5 OCR). Cài Docker lên D, bật Postgres, migrate. Giao song song #6 và #8 cho Codex (2 worktree).
