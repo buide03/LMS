@@ -28,7 +28,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Việc | Chờ ai | Từ ngày |
 |---|---|---|
 | Key OpenAI trong `.env` (`OPENAI_API_KEY`, `OPENAI_MODEL`, `LLM_DEFAULT_PROVIDER=openai`, giá OpenAI trong `LLM_PRICING`) — cần cho chạy thật #5 | Người dùng | 2026-12-08 |
-| Giáo viên duyệt 21 trang gold nháp (Claude chép, `data/eval/ocr_gold/toan9-t1/p0006–p0026`, đổi `status: verified`) + bổ sung ~9 trang cho đủ 30 (#13) | Người dùng | 2026-12-08 |
+| Bổ sung ~9 trang gold (ngoài Chương I) cho đủ 30 trang eval OCR (#13) | Claude chép → GV duyệt | 2026-12-08 |
 | (Tuỳ chọn) `gh auth refresh -s project` để mình tạo GitHub Project board | Người dùng | 2026-12-08 |
 
 ## 4. Nhật ký quyết định
@@ -47,6 +47,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | Codex CLI chạy qua 9router (`combo-woker`: Codex trước, Antigravity khi hết quota); Claude commit/push thay Codex vì sandbox không ghi được `.git` | Cấu hình máy người dùng |
 | 2026-12-08 | OCR dùng OpenAI `gpt-6-luna` (~$0,08/sách qua batch); quyết định cuối theo eval #13 | Chạy thật 20 trang đạt |
 | 2026-12-08 | Docker Desktop cài ở `D:\Docker` (dữ liệu WSL trên D); Postgres local mở 127.0.0.1:5432 qua override không commit | Ổ C đầy |
+| 2026-12-08 | 21 trang gold Chương I (PDF 6–26) được GV duyệt, không sửa → `status: verified` | Chuẩn cho eval OCR #13 |
 | 2026-12-08 | Người dùng xác nhận đã có quyền sử dụng nội dung SGK `toan9-t1` trên LMS | Gỡ rủi ro bản quyền |
 | 2026-12-08 | Mở rộng schema: `lesson_type`, block kinds theo cấu trúc sách KNTT, `glossary`, `page_offset`, `skip_pages` | Khảo sát sách thật (02-content-pipeline §2.1) |
 
