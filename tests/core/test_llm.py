@@ -1,4 +1,5 @@
 import json
+import logging
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -284,6 +285,69 @@ def test_parse_accounts_before_validating(dependencies, stop, error) -> None:
     session.add.assert_called_once()
 
 
+@pytest.mark.parametrize("mode", ["create", "stream"])
+def test_usage_write_failure_preserves_response_and_logs_metadata(
+    dependencies, mode: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    messages, session = dependencies
+    final = response(
+        text="private model response",
+        usage={
+            "input_tokens": 10,
+            "output_tokens": 4,
+            "cache_creation_input_tokens": 5,
+            "cache_read_input_tokens": 3,
+        },
+    )
+    final._request_id = "req_provider"
+    messages.create.return_value = final
+    source = messages.stream.return_value.__enter__.return_value
+    source.get_final_message.return_value = final
+    source.request_id = "req_provider"
+    session.begin.return_value.__exit__.side_effect = SQLAlchemyError(
+        "private SQL details"
+    )
+    kwargs = {
+        "system": "private system prompt",
+        "messages": MESSAGES,
+        "ref": "book-1",
+    }
+
+    with caplog.at_level(logging.ERROR, logger=llm.__name__):
+        if mode == "create":
+            assert llm.create("tutor_chat", **kwargs) is final
+            messages.create.assert_called_once()
+        else:
+            with llm.stream("tutor_chat", **kwargs) as result:
+                assert result.get_final_message() is final
+                assert result.get_final_message() is final
+            source.get_final_message.assert_called_once_with()
+
+    session.add.assert_called_once()
+    (record,) = [entry for entry in caplog.records if entry.name == llm.__name__]
+    assert record.levelno == logging.ERROR
+    assert record.exc_info is None
+    logged = record.getMessage()
+    for field in (
+        "task=tutor_chat",
+        "ref=book-1",
+        "request_id=req_provider",
+        "input_tokens=10",
+        "output_tokens=4",
+        "cache_creation_input_tokens=5",
+        "cache_read_input_tokens=3",
+        "error_type=SQLAlchemyError",
+    ):
+        assert field in logged
+    for private in (
+        "private system prompt",
+        "private model response",
+        "private SQL details",
+        MESSAGES[0]["content"],
+    ):
+        assert private not in logged
+
+
 def test_stream_uses_adaptive_thinking_and_records_once(dependencies) -> None:
     messages, session = dependencies
     stream = messages.stream.return_value.__enter__.return_value
@@ -303,6 +367,7 @@ def test_stream_uses_adaptive_thinking_and_records_once(dependencies) -> None:
         assert result.get_final_message() is final
 
     kwargs = messages.stream.call_args.kwargs
+    assert kwargs["max_tokens"] == 64000
     assert kwargs["thinking"] == {"type": "adaptive"}
     assert kwargs["output_config"] == {"effort": "low"}
     assert kwargs["betas"] == ["server-side-fallback-2026-07-01"]
@@ -343,6 +408,77 @@ def batch_result(
     return BetaMessageBatchIndividualResponse.model_validate(
         {"custom_id": custom_id, "result": {"type": "succeeded", "message": message}}
     )
+
+
+@pytest.mark.parametrize("stop_reason", ["end_turn", "tool_use"])
+def test_unwrap_batch_success_returns_message(stop_reason: str) -> None:
+    result = batch_result("first", response(stop_reason)).result
+    assert llm.unwrap_batch_result(result) is result.message
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "error"),
+    [
+        ("refusal", llm.LLMRefusal),
+        ("max_tokens", llm.LLMTruncated),
+        ("model_context_window_exceeded", llm.LLMError),
+    ],
+)
+def test_parse_batch_result_checks_stop_before_parsing_valid_json(
+    stop_reason: str, error: type[llm.LLMError]
+) -> None:
+    result = batch_result("first", response(stop_reason, text='{"number":2}')).result
+    with pytest.raises(error):
+        llm.parse_batch_result(result, Answer)
+
+
+def test_unwrap_batch_result_exposes_provider_error() -> None:
+    result = BetaMessageBatchIndividualResponse.model_validate(
+        {
+            "custom_id": "first",
+            "result": {
+                "type": "errored",
+                "error": {
+                    "type": "error",
+                    "request_id": "req_batch_test",
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "Invalid request.",
+                    },
+                },
+            },
+        }
+    ).result
+
+    with pytest.raises(llm.LLMBatchItemError, match="invalid_request_error") as error:
+        llm.unwrap_batch_result(result)
+
+    assert error.value.error_type == "invalid_request_error"
+    assert error.value.detail == "Invalid request."
+    assert error.value.request_id == "req_batch_test"
+
+
+@pytest.mark.parametrize("status", ["canceled", "expired"])
+def test_unwrap_batch_result_raises_distinct_error_for_unfinished_item(
+    status: str,
+) -> None:
+    result = BetaMessageBatchIndividualResponse.model_validate(
+        {"custom_id": "first", "result": {"type": status}}
+    ).result
+    with pytest.raises(llm.LLMBatchItemNotCompleted, match=status) as error:
+        llm.unwrap_batch_result(result)
+    assert error.value.status == status
+
+
+def test_parse_batch_result_validates_json() -> None:
+    result = batch_result("first", response(text='{"number":2}')).result
+    assert llm.parse_batch_result(result, Answer) == Answer(number=2)
+
+
+def test_parse_batch_result_rejects_json_with_wrong_schema() -> None:
+    result = batch_result("first", response(text='{"number":"not an integer"}')).result
+    with pytest.raises(llm.LLMParseError, match="did not match Answer"):
+        llm.parse_batch_result(result, Answer)
 
 
 def test_batch_results_match_custom_ids_and_write_idempotently(dependencies) -> None:

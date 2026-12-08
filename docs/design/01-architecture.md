@@ -87,10 +87,16 @@ Lời gọi Messages trực tiếp dùng server-side fallback. Anthropic trả l
 `fallbacks`, nên các batch chỉ dùng model đã cấu hình. Kết quả batch giữ nguyên trạng thái
 từng item theo `custom_id` để bên gọi xử lý độc lập. [Tài liệu Anthropic](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback#server-side-fallback)
 
+Bên gọi dùng `unwrap_batch_result()` để kiểm trạng thái và `stop_reason` của item, hoặc
+`parse_batch_result()` để kiểm thêm schema Pydantic. Item đã huỷ hoặc hết hạn có lỗi riêng
+để bên gọi quyết định có gửi lại hay không.
+
 `aitutor.llm_usage` lưu token của mỗi message, kể cả khi Claude từ chối hoặc dừng ở giới hạn
 token. Chi phí dùng số token cấp cao nhất và bảng giá cấu hình, nên lượt fallback chỉ có
 trong `usage.iterations` không được cộng vào ước tính. `aitutor.llm_batches` giữ mã tác vụ
 và tham chiếu của từng `custom_id` để tải kết quả sau khi tiến trình gửi batch đã kết thúc.
+Nếu ghi usage cho `create()` hoặc `stream()` gặp lỗi SQLAlchemy, agent ghi log ERROR với
+mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi tiếp tục xử lý phản hồi.
 
 ## 8. Triển khai
 - `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).

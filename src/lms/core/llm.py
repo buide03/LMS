@@ -1,11 +1,13 @@
 """The project's Claude SDK interface and usage accounting."""
 
+import logging
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
 from re import fullmatch
+from typing import Literal
 
 import anthropic
 from anthropic.lib.streaming import BetaMessageStream, BetaMessageStreamEvent
@@ -31,7 +33,10 @@ from lms.core.models import LLMBatch, LLMUsage
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 DEFAULT_MAX_TOKENS = 16000
+DEFAULT_STREAM_MAX_TOKENS = 64000
 type SystemPrompt = str | Sequence[BetaTextBlockParam]
+
+logger = logging.getLogger(__name__)
 
 
 class LLMError(Exception):
@@ -72,6 +77,26 @@ class LLMParseError(LLMError):
 
 class LLMBatchError(LLMError):
     """The batch could not be associated with its locally stored metadata."""
+
+
+class LLMBatchItemError(LLMError):
+    """Claude returned an API error for an individual batch request."""
+
+    def __init__(self, error_type: str, detail: str, request_id: str | None) -> None:
+        self.error_type = error_type
+        self.detail = detail
+        self.request_id = request_id
+        super().__init__(
+            f"Claude batch item returned {error_type} (request ID: {request_id})"
+        )
+
+
+class LLMBatchItemNotCompleted(LLMError):
+    """A canceled or expired batch request can be considered for resubmission."""
+
+    def __init__(self, status: Literal["canceled", "expired"]) -> None:
+        self.status = status
+        super().__init__(f"Claude batch item was {status}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -186,9 +211,23 @@ def _usage_values(
 def _record_response(
     task: str, message: Message, ref: str | None, request_id: str | None
 ) -> None:
-    with get_session() as session, session.begin():
-        session.add(
-            LLMUsage(**_usage_values(task, message, ref=ref, request_id=request_id))
+    values = _usage_values(task, message, ref=ref, request_id=request_id)
+    try:
+        with get_session() as session, session.begin():
+            session.add(LLMUsage(**values))
+    except SQLAlchemyError as exc:
+        logger.error(
+            "Failed to record LLM usage task=%s ref=%s request_id=%s "
+            "input_tokens=%s output_tokens=%s cache_creation_input_tokens=%s "
+            "cache_read_input_tokens=%s error_type=%s",
+            task,
+            ref,
+            values["request_id"],
+            values["input_tokens"],
+            values["output_tokens"],
+            values["cache_creation_input_tokens"],
+            values["cache_read_input_tokens"],
+            type(exc).__name__,
         )
 
 
@@ -257,6 +296,12 @@ def parse[Output: BaseModel](
         max_tokens=max_tokens,
         ref=ref,
     )
+    return _parse_message(message, output_model)
+
+
+def _parse_message[Output: BaseModel](
+    message: Message, output_model: type[Output]
+) -> Output:
     output = "".join(block.text for block in message.content if block.type == "text")
     try:
         return output_model.model_validate_json(output)
@@ -300,7 +345,7 @@ def stream(
     tools: Sequence[BetaToolParam] | None = None,
     output_format: BetaJSONOutputFormatParam | None = None,
     effort: Effort | None = None,
-    max_tokens: int = DEFAULT_MAX_TOKENS,
+    max_tokens: int = DEFAULT_STREAM_MAX_TOKENS,
     ref: str | None = None,
 ) -> Iterator[LLMStream]:
     params = _message_params(
@@ -397,3 +442,20 @@ def batch_results(batch_id: str) -> dict[str, Result]:
         with get_session() as session, session.begin():
             session.execute(statement, rows)
     return results
+
+
+def unwrap_batch_result(result: Result) -> Message:
+    """Check an individual batch outcome before handing off its message."""
+    if result.type == "succeeded":
+        return _check_stop(result.message)
+    if result.type == "errored":
+        error = result.error.error
+        raise LLMBatchItemError(error.type, error.message, result.error.request_id)
+    raise LLMBatchItemNotCompleted(result.type)
+
+
+def parse_batch_result[Output: BaseModel](
+    result: Result, output_model: type[Output]
+) -> Output:
+    """Validate a successful batch response against its Pydantic model."""
+    return _parse_message(unwrap_batch_result(result), output_model)
