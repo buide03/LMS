@@ -1,0 +1,264 @@
+"""Persist review snapshots and their audit history in SQLite."""
+
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal, cast, get_args
+
+from lms.content.ocr import OCRArtifact
+from lms.content.review.loader import ItemType, Payload, ReviewSources, lessons, page_id
+from lms.content.schemas import BookTree, KcProposal, QuestionItem
+
+Status = Literal["draft", "approved", "rejected"]
+SCHEMAS = {
+    "page": OCRArtifact,
+    "lesson_tree": BookTree,
+    "kc_set": KcProposal,
+    "question": QuestionItem,
+}
+FIELDS = "item_type, item_id, status, payload_json, reviewer, updated_at, note, answer_checked"
+REVIEW_COLUMNS = """
+    item_type TEXT NOT NULL CHECK (item_type IN ('page', 'lesson_tree', 'kc_set', 'question')),
+    item_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'rejected')),
+    payload_json TEXT NOT NULL,
+    reviewer TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    note TEXT NOT NULL,
+    answer_checked INTEGER NOT NULL CHECK (answer_checked IN (0, 1))
+"""
+
+
+class ReviewError(ValueError):
+    """A review change violates an item or approval rule."""
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    item_type: ItemType
+    item_id: str
+    status: Status
+    payload_json: str
+    reviewer: str
+    updated_at: str
+    note: str
+    answer_checked: bool
+
+    @property
+    def payload(self) -> Payload:
+        return SCHEMAS[self.item_type].model_validate_json(self.payload_json)
+
+
+def requires_answer_check(question: QuestionItem) -> bool:
+    return question.answer_source == "ai_generated" or question.needs_verification
+
+
+def _item_from_row(row: tuple) -> ReviewItem:
+    return ReviewItem(*row[:-1], bool(row[-1]))
+
+
+class ReviewStore:
+    def __init__(self, path: Path, sources: ReviewSources) -> None:
+        self.path = path
+        self.sources = sources
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                f"CREATE TABLE IF NOT EXISTS review_item ({REVIEW_COLUMNS},"
+                " PRIMARY KEY (item_type, item_id))"
+            )
+            db.execute(
+                f"CREATE TABLE IF NOT EXISTS review_history ({REVIEW_COLUMNS},"
+                " id INTEGER PRIMARY KEY)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS review_history_item"
+                " ON review_history (item_type, item_id)"
+            )
+
+    def items(self) -> dict[tuple[ItemType, str], ReviewItem]:
+        with closing(sqlite3.connect(self.path)) as db:
+            items = map(_item_from_row, db.execute(f"SELECT {FIELDS} FROM review_item"))
+            return {(item.item_type, item.item_id): item for item in items}
+
+    def get(self, item_type: ItemType, item_id: str) -> ReviewItem | None:
+        with closing(sqlite3.connect(self.path)) as db:
+            return self._get(db, item_type, item_id)
+
+    @staticmethod
+    def _get(
+        db: sqlite3.Connection, item_type: ItemType, item_id: str
+    ) -> ReviewItem | None:
+        row = db.execute(
+            f"SELECT {FIELDS} FROM review_item WHERE item_type = ? AND item_id = ?",
+            (item_type, item_id),
+        ).fetchone()
+        return _item_from_row(row) if row else None
+
+    def history(self, item_type: ItemType, item_id: str) -> list[ReviewItem]:
+        with closing(sqlite3.connect(self.path)) as db:
+            return [
+                _item_from_row(row)
+                for row in db.execute(
+                    f"SELECT {FIELDS} FROM review_history"
+                    " WHERE item_type = ? AND item_id = ? ORDER BY id",
+                    (item_type, item_id),
+                )
+            ]
+
+    def effective(self, item_type: ItemType, item_id: str) -> Payload | None:
+        item = self.get(item_type, item_id)
+        if item:
+            return item.payload
+        original = self.sources.generated.get((item_type, item_id))
+        return original.model_copy(deep=True) if original is not None else None
+
+    def approve(
+        self,
+        item_type: ItemType,
+        item_id: str,
+        *,
+        reviewer: str,
+        payload: Payload | dict | None = None,
+        note: str = "",
+        answer_checked: bool = False,
+    ) -> ReviewItem:
+        return self.save(
+            item_type,
+            item_id,
+            "approved",
+            reviewer=reviewer,
+            payload=payload,
+            note=note,
+            answer_checked=answer_checked,
+        )
+
+    def save(
+        self,
+        item_type: ItemType,
+        item_id: str,
+        status: Status,
+        *,
+        reviewer: str,
+        payload: Payload | dict | None = None,
+        note: str = "",
+        answer_checked: bool = False,
+    ) -> ReviewItem:
+        if item_type not in SCHEMAS or status not in get_args(Status):
+            raise ReviewError("Loại nội dung hoặc trạng thái duyệt không hợp lệ.")
+        reviewer = reviewer.strip()
+        if status == "approved" and not reviewer:
+            raise ReviewError("Hãy nhập tên người duyệt trước khi duyệt.")
+
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = self._get(db, item_type, item_id)
+            original = self.sources.generated.get((item_type, item_id))
+            if original is None and (
+                item_type != "kc_set"
+                or ("lesson_tree", item_id) not in self.sources.generated
+            ):
+                raise ReviewError(f"Không tìm thấy nội dung cần duyệt: {item_id}.")
+            baseline = previous.payload if previous else original
+            payload = payload if payload is not None else baseline
+            if payload is None:
+                raise ReviewError("Hãy nhập nội dung trước khi lưu.")
+            schema = SCHEMAS[item_type]
+            value = schema.model_validate(
+                payload if isinstance(payload, dict) else payload.model_dump()
+            )
+            self._validate_identity(item_id, value, baseline)
+
+            checked = (
+                status == "approved"
+                and item_type == "question"
+                and answer_checked is True
+            )
+            if (
+                status == "approved"
+                and isinstance(value, QuestionItem)
+                and (
+                    requires_answer_check(value)
+                    or requires_answer_check(cast(QuestionItem, original))
+                )
+                and not checked
+            ):
+                raise ReviewError("Hãy tích «Đã kiểm đáp án» trước khi duyệt câu hỏi.")
+
+            payload_json = value.model_dump_json()
+            if previous and (
+                previous.status,
+                previous.payload_json,
+                previous.reviewer,
+                previous.note,
+                previous.answer_checked,
+            ) == (status, payload_json, reviewer, note, checked):
+                return previous
+
+            updated_at = datetime.now(UTC).isoformat()
+            fields = (
+                item_type,
+                item_id,
+                status,
+                payload_json,
+                reviewer,
+                updated_at,
+                note,
+                checked,
+            )
+            db.execute(
+                f"INSERT INTO review_item ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (item_type, item_id) DO UPDATE SET"
+                " status=excluded.status, payload_json=excluded.payload_json,"
+                " reviewer=excluded.reviewer, updated_at=excluded.updated_at,"
+                " note=excluded.note, answer_checked=excluded.answer_checked",
+                fields,
+            )
+            db.execute(
+                f"INSERT INTO review_history ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                fields,
+            )
+            return ReviewItem(*fields)
+
+    def _validate_identity(
+        self, item_id: str, value: Payload, baseline: Payload | None
+    ) -> None:
+        match value:
+            case OCRArtifact():
+                valid = item_id == page_id(self.sources.book_id, value.page_no)
+            case BookTree():
+                edited = lessons(value)
+                generated = lessons(self.sources.tree)
+                valid = (
+                    value.book_id == self.sources.book_id
+                    and [(lesson.lesson_id, lesson.lesson_type) for lesson in edited]
+                    == [(lesson.lesson_id, lesson.lesson_type) for lesson in generated]
+                    and all(
+                        1 <= lesson.page_start <= lesson.page_end <= 9999
+                        and len({section.anchor for section in lesson.sections})
+                        == len(lesson.sections)
+                        for lesson in edited
+                    )
+                )
+            case KcProposal():
+                valid = value.lesson_id == item_id and len(
+                    {kc.code for kc in value.kcs}
+                ) == len(value.kcs)
+            case QuestionItem():
+                source = cast(QuestionItem, baseline)
+                provenance_valid = value.answer_source == source.answer_source or (
+                    source.answer_source == "none"
+                    and value.answer_source == "teacher_review"
+                )
+                valid = (
+                    value.question_id == item_id
+                    and value.lesson_id == source.lesson_id
+                    and provenance_valid
+                    and value.needs_verification == source.needs_verification
+                )
+        if not valid:
+            raise ReviewError(
+                "Mã nội dung, dữ liệu nguồn hoặc ranh giới trang không hợp lệ."
+            )

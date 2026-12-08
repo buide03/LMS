@@ -123,7 +123,9 @@ QuestionType = Literal["mcq", "numeric", "short", "essay"]
 QuestionSourceKind = Literal[
     "example", "practice", "application", "question", "exercise"
 ]
-AnswerSource = Literal["book_solution", "book_answer_key", "ai_generated", "none"]
+AnswerSource = Literal[
+    "book_solution", "book_answer_key", "ai_generated", "teacher_review", "none"
+]
 
 
 class Choice(BaseModel):

@@ -19,7 +19,7 @@ uv run lms-content qa        --book <book_id>          # B4
 uv run lms-content structure --book <book_id>          # B5
 uv run lms-content kc        --book <book_id> [--lesson <id>] [--sync]  # B6
 uv run lms-content questions --book <book_id> [--lesson <id>] [--sync]  # B7
-uv run lms-content review                              # B8: mở Streamlit
+uv run --group review lms-content review              # B8: mở Streamlit
 uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
 uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
 ```
@@ -134,12 +134,13 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Mỗi đơn vị hoàn tất ghi nguyên tử một danh sách `QuestionItem` vào `questions/<lesson_id>.json` và có trạng thái `done` kể cả khi có cảnh báo riêng cho câu hỏi. `manifest.questions[lesson_id]` lưu trạng thái, `warnings` gồm `question_id` và `reason`, cùng số câu theo `type` và `answer_source`. CLI in hai nhóm số đếm và số cảnh báo cho mỗi đơn vị.
 
 ### B8 – `review` (issue #11) — Streamlit
-- Màn **Trang**: ảnh gốc ↔ bản OCR render (Markdown + KaTeX) cạnh nhau; sửa text block; danh sách lỗi QA.
-- Màn **Cấu trúc**: cây chương/bài/mục; đổi tên, gộp/tách mục, đổi ranh giới trang.
-- Màn **KC**: sửa/xoá/thêm KC, map anchor, tiên quyết, lỗi thường gặp.
-- Màn **Câu hỏi**: sửa đề/đáp án/lời giải/KC/độ khó; lọc `needs_verification`.
-- Mỗi đối tượng có trạng thái `draft | approved | rejected`, người duyệt, thời gian. Bản sửa lưu ở `review.sqlite` (bảng `review_item(item_type, item_id, status, payload_json, reviewer, updated_at)`) và **ghi đè** dữ liệu sinh tự động khi export.
-- Thanh tiến độ duyệt theo bài/chương. Một bài chỉ "sẵn sàng export" khi: mọi trang của bài approved, cây bài approved, KC approved, ≥ 1 câu hỏi approved và **không còn câu `needs_verification` nào ở trạng thái approved mà chưa được xác nhận**.
+- Cài Streamlit bằng nhóm tùy chọn `review`. CLI chạy Streamlit qua subprocess, bind `127.0.0.1`, ở chế độ headless. Giáo viên nhập tên người duyệt một lần mỗi phiên.
+- Màn **Trang** đặt ảnh `pages/pNNNN.png` cạnh bản OCR. `st.markdown` hiển thị Markdown và LaTeX qua KaTeX. Giáo viên sửa nội dung và loại block. Hàng đợi dùng điểm QA của B4 và hiển thị trích đoạn theo báo cáo.
+- Màn **Cấu trúc** cho đổi tiêu đề bài và mục, gộp hai mục liền nhau hoặc tách trước một block, và sửa ranh giới trang PDF. Khi đổi ranh giới, bỏ tham chiếu block ngoài khoảng mới và đưa block của các trang nội dung mới vào mép tương ứng. Bản sửa là một `BookTree` đã được Pydantic kiểm tra. Mỗi bản ghi theo mã bài chỉ áp dụng phần bài tương ứng.
+- Màn **KC** cho thêm, sửa, xóa KC và cập nhật mục, tiên quyết, lỗi thường gặp. Màn **Câu hỏi** lọc theo bài, `needs_verification` và `answer_source`, cho sửa đề, đáp án, lời giải, mã KC và độ khó. Đáp án giáo viên bổ sung cho câu còn trống có nguồn `teacher_review` trong dữ liệu review.
+- `review/loader.py` đọc đầu ra đã sinh theo schema. `review/store.py` lưu ảnh chụp dữ liệu cùng trạng thái `draft | approved | rejected` vào bảng `review_item(item_type, item_id, status, payload_json, reviewer, updated_at, note, answer_checked)` trong `review/review.sqlite` dưới thư mục dữ liệu. Mỗi thay đổi ghi một dòng vào `review_history` trong cùng giao dịch. `effective()` lấy dữ liệu từ bản ghi review nếu có, rồi mới dùng đầu ra tự động. Các tệp trong `work/` chỉ đọc.
+- Mã mục duyệt là `<book_id>:pNNNN` cho `page`, mã bài cho `lesson_tree` và `kc_set`, mã câu cho `question`. Store yêu cầu tên người duyệt cho mọi phê duyệt và yêu cầu `answer_checked=true` cho câu `ai_generated` hoặc `needs_verification=true`.
+- Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt, có ít nhất một câu được duyệt, và mọi câu được duyệt cần kiểm đáp án đều có xác nhận. `practice` và `chapter_review` được miễn duyệt bộ KC.
 
 ### B9 – `export` (issue #12)
 - Chỉ bài "sẵn sàng export". Sinh `LessonPack` (mục 4.5) + Moodle XML:
@@ -234,7 +235,7 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "choices": [],                           // mcq: [{"key":"A","text_md":"..."}]
   "answer": {"kind": "text", "value": "0,(3)", "tolerance": null},   // kind: choice | numeric | expression | text | none
   "solution_md": "Ta có $1:3=0,333\\ldots=0,(3)$.",
-  "answer_source": "book_answer_key",      // book_solution | book_answer_key | ai_generated | none
+  "answer_source": "book_answer_key",      // book_solution | book_answer_key | ai_generated | none | teacher_review (B8)
   "needs_verification": false,
   "kc_codes": ["G7.C2.L5.K1"],
   "difficulty": "easy",                    // easy | medium | hard
