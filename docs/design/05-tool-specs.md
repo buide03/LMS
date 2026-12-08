@@ -1,0 +1,202 @@
+# 05 – Tool specs (chuẩn Claude API)
+
+## 1. Quy ước chung
+- Định nghĩa tool đúng định dạng Messages API: `{name, description, input_schema, strict, eager_input_streaming}`.
+- `strict: true` cho mọi tool → mọi object `additionalProperties: false`, **mọi** property nằm trong `required`; trường tuỳ chọn khai báo kiểu `[T, "null"]`.
+- **Không** dùng `minimum`, `maximum`, `minLength`, `maxLength`, `pattern` phức tạp trong schema (không được hỗ trợ ở strict mode) → ràng buộc ghi trong `description` và **validate bằng Pydantic** phía server trước khi chạy.
+- `eager_input_streaming: true` cho tool dùng trong request streaming (Tutor). Vì input đến dần và không được API validate, harness **luôn** validate lại bằng Pydantic; input hỏng → trả `INVALID_ARGUMENT`.
+- `tool_choice` luôn `{"type":"auto"}` (Opus 5.5 không hỗ trợ `any`/`tool`).
+- Định nghĩa nguồn duy nhất: `src/lms/agent/tutor/tools/definitions.py` sinh từ model Pydantic (`model_json_schema()` + hậu xử lý strict) — file JSON dưới đây là hợp đồng; test so khớp hai bên.
+- Thứ tự tool trong request **cố định** (để giữ prompt cache).
+
+## 2. Envelope `tool_result`
+`content` là chuỗi JSON:
+```json
+{"ok": true,  "data": { }, "meta": {"source": "moodle|rag|memory|db", "as_of": "2026-12-08T10:00:00+07:00"}}
+{"ok": false, "error": {"code": "ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS", "message": "…", "retryable": false}}
+```
+- Khi `ok:false` → khối `tool_result` đặt `is_error: true`.
+- Mã lỗi: `NOT_FOUND`, `FORBIDDEN_SCOPE`, `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, `INVALID_ARGUMENT`, `TIMEOUT`, `RATE_LIMITED`, `INTERNAL`.
+- Nhiều tool_use trong 1 lượt → chạy song song, trả **tất cả** tool_result trong **một** user message.
+- Riêng `get_uploaded_work`: `content` là mảng `[ {type:"text", text:<envelope JSON>}, {type:"image", source:{type:"base64", media_type, data}} ]`.
+
+### Kiểu dùng chung `lesson_ref`
+```json
+{"kind":"section|video","cmid":340,"anchor":"c2-l5-s1","start_sec":null,"end_sec":null,"title":"1. Số thập phân…"}
+```
+
+## 3. Tool của Tutor
+
+```json
+[
+{"name":"search_course_knowledge",
+ "description":"Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải của câu đang làm dở tự động bị loại.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "query":{"type":"string","description":"Truy vấn tiếng Việt, cụ thể, có thuật ngữ Toán."},
+   "scope":{"type":"string","enum":["current_lesson","prior_lessons","whole_course"]},
+   "source_types":{"type":"array","items":{"type":"string","enum":["theory","worked_example","solution","transcript"]}},
+   "kc_codes":{"type":["array","null"],"items":{"type":"string"},"description":"Lọc theo KC nếu biết; null nếu không."},
+   "top_k":{"type":"integer","description":"1–8, mặc định 5."}},
+  "required":["query","scope","source_types","kc_codes","top_k"]}},
+
+{"name":"get_lesson_section",
+ "description":"Lấy nội dung một mục bài học (Markdown + LaTeX) theo cmid của Book và anchor của mục.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"cmid":{"type":"integer"},"anchor":{"type":"string"}},
+  "required":["cmid","anchor"]}},
+
+{"name":"find_lesson_refs_for_kc",
+ "description":"Trả về danh sách lesson_ref (mục bài đọc, và đoạn video nếu có) giảng một KC, để gắn link khi giảng lại.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"kc_code":{"type":"string","description":"Mã KC, ví dụ G7.C2.L5.K1."}},
+  "required":["kc_code"]}},
+
+{"name":"get_attempt_detail",
+ "description":"Lấy đề, câu trả lời của học sinh, số lần thử, KC và trạng thái của một câu trong lượt làm bài. Đáp án đúng và lời giải CHỈ được trả về khi attempt_state=finished.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"attempt_id":{"type":"integer"},"slot":{"type":"integer","description":"Số thứ tự câu trong lượt làm (bắt đầu từ 1)."}},
+  "required":["attempt_id","slot"]}},
+
+{"name":"get_uploaded_work",
+ "description":"Lấy ảnh bài làm học sinh tải lên (khối ảnh) cùng đề bài liên quan để đọc từng bước và tìm bước sai đầu tiên.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"upload_id":{"type":"string"}},
+  "required":["upload_id"]}},
+
+{"name":"get_practice_problem",
+ "description":"Lấy một bài tương tự đã được giáo viên duyệt theo KC (học sinh chưa làm), kèm lời giải để hướng dẫn. Dùng ở bậc 4 của thang gợi ý.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "kc_code":{"type":"string"},
+   "difficulty":{"type":"string","enum":["easier","same","harder"]},
+   "exclude_question_ids":{"type":"array","items":{"type":"string"}}},
+  "required":["kc_code","difficulty","exclude_question_ids"]}},
+
+{"name":"get_student_mastery",
+ "description":"Lấy mức thành thạo (0–1), số lần luyện và xu hướng 7 ngày của học sinh hiện tại theo KC.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"kc_codes":{"type":"array","items":{"type":"string"}}},
+  "required":["kc_codes"]}},
+
+{"name":"recall_student_memory",
+ "description":"Đọc thêm ghi nhớ dài hạn về học sinh hiện tại ngoài phần đã có trong <student_profile>.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "types":{"type":"array","items":{"type":"string","enum":["misconception","preference","goal","session_summary"]}},
+   "kc_codes":{"type":["array","null"],"items":{"type":"string"}},
+   "include_resolved":{"type":"boolean"},
+   "limit":{"type":"integer","description":"1–10."}},
+  "required":["types","kc_codes","include_resolved","limit"]}},
+
+{"name":"save_student_memory",
+ "description":"Lưu một ghi nhớ dài hạn có bằng chứng rõ: hiểu lầm lặp lại, sở thích cách học, hoặc mục tiêu học sinh tự nêu. Không lưu thông tin cá nhân, điểm số, cảm xúc nhất thời.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "type":{"type":"string","enum":["misconception","preference","goal"]},
+   "kc_code":{"type":["string","null"]},
+   "content":{"type":"string","description":"≤ 300 ký tự, mô tả khách quan."},
+   "evidence":{"type":"string","description":"Dẫn chứng trong phiên, ví dụ: 'sai dấu khi chuyển vế ở câu 3 và câu 5'."},
+   "confidence":{"type":"string","enum":["low","medium","high"]}},
+  "required":["type","kc_code","content","evidence","confidence"]}},
+
+{"name":"resolve_misconception",
+ "description":"Đánh dấu một hiểu lầm đã được khắc phục khi học sinh làm đúng lại phần đó.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"memory_id":{"type":"integer"},"evidence":{"type":"string"}},
+  "required":["memory_id","evidence"]}},
+
+{"name":"escalate_to_teacher",
+ "description":"Báo ngay cho giáo viên phụ trách: dấu hiệu tâm lý/an toàn, bế tắc sau đủ 4 bậc gợi ý, hoặc phát hiện nội dung bài học có lỗi.",
+ "strict":true,"eager_input_streaming":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "reason":{"type":"string","enum":["wellbeing_concern","persistent_struggle","content_error","inappropriate_behavior"]},
+   "urgency":{"type":"string","enum":["normal","high"]},
+   "summary":{"type":"string","description":"Tóm tắt khách quan ≤ 500 ký tự."}},
+  "required":["reason","urgency","summary"]}}
+]
+```
+
+### 3.1 Dữ liệu trả về (`data`) của từng tool
+| Tool | `data` |
+|---|---|
+| `search_course_knowledge` | `{results:[{chunk_id, source_type, content_md, kc_codes[], lesson_ref, score}]}` |
+| `get_lesson_section` | `{lesson_ref, content_md, kc_codes[]}` |
+| `find_lesson_refs_for_kc` | `{kc:{code,name}, refs:[lesson_ref]}` |
+| `get_attempt_detail` | `{attempt_state, question:{question_id, type, stem_md, choices[]}, student_response, tries, kc_codes[], correct_answer?, solution_md?}` — `correct_answer`/`solution_md` **vắng mặt** khi `inprogress` |
+| `get_uploaded_work` | text `{upload_id, question:{stem_md}, uploaded_at}` + khối ảnh |
+| `get_practice_problem` | `{question_id, stem_md, choices[], correct_answer, solution_md, kc_codes[], difficulty}` |
+| `get_student_mastery` | `{items:[{kc_code, p_mastery, attempts, correct, trend_7d}]}` |
+| `recall_student_memory` | `{items:[{memory_id, type, kc_code, content, status, last_seen_at}]}` |
+| `save_student_memory` | `{memory_id, deduplicated:boolean}` |
+| `resolve_misconception` | `{memory_id, status:"resolved"}` |
+| `escalate_to_teacher` | `{escalation_id, notified:boolean}` |
+
+## 4. Tool của trợ lý hỏi đáp giáo viên (giai đoạn sau, chỉ đọc trừ `record_intervention`)
+
+```json
+[
+{"name":"query_class_metrics",
+ "description":"Lấy chỉ số tổng hợp của lớp hoặc từng học sinh trong khoảng ngày, có thể lọc theo KC.",
+ "strict":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "courseid":{"type":"integer"},
+   "date_from":{"type":"string","format":"date"},
+   "date_to":{"type":"string","format":"date"},
+   "group_by":{"type":"string","enum":["class","student","kc","student_kc"]},
+   "kc_codes":{"type":["array","null"],"items":{"type":"string"}}},
+  "required":["courseid","date_from","date_to","group_by","kc_codes"]}},
+
+{"name":"list_alerts",
+ "description":"Liệt kê cảnh báo của lớp theo trạng thái và mức độ.",
+ "strict":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "courseid":{"type":"integer"},
+   "status":{"type":"array","items":{"type":"string","enum":["open","acknowledged","resolved","dismissed"]}},
+   "severity":{"type":"array","items":{"type":"string","enum":["info","warning","critical"]}}},
+  "required":["courseid","status","severity"]}},
+
+{"name":"get_student_timeline",
+ "description":"Dòng thời gian học tập của một học sinh: bài đã đọc, lượt làm bài, mastery, cảnh báo, can thiệp.",
+ "strict":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{"courseid":{"type":"integer"},"userid":{"type":"integer"},"days":{"type":"integer","description":"1–90."}},
+  "required":["courseid","userid","days"]}},
+
+{"name":"record_intervention",
+ "description":"Ghi lại một can thiệp giáo viên đã thực hiện cho học sinh để theo dõi hiệu quả.",
+ "strict":true,
+ "input_schema":{"type":"object","additionalProperties":false,
+  "properties":{
+   "alert_key":{"type":["string","null"]},
+   "userid":{"type":"integer"},
+   "action_type":{"type":"string","enum":["message_student","assign_review","meet","contact_parent","other"]},
+   "note":{"type":"string"}},
+  "required":["alert_key","userid","action_type","note"]}}
+]
+```
+Mọi tool kiểm `courseid` ∈ các course giáo viên dạy (từ JWT) — sai → `FORBIDDEN_SCOPE`.
+
+## 5. Structured outputs (không phải tool, cùng quy ước schema)
+| Tên | Dùng ở | Định nghĩa |
+|---|---|---|
+| `PageBlocks` | OCR (#5) | 02-content-pipeline §4.1 |
+| `KcProposal` | KC (#9) | 02-content-pipeline §4.3 |
+| `QuestionItem` | Câu hỏi (#10) | 02-content-pipeline §4.4 |
+| `InputGuardVerdict` `{label: on_topic|off_topic|wellbeing|abuse|injection, confidence: low|medium|high}` | G2 | 03-tutor-harness §5 |
+| `SessionSummary` `{summary, proposed_memories:[{type,kc_code,content,evidence,confidence}]}` | memory writer | 03-tutor-harness §4.2 |
+| `ClassReport` | báo cáo GV | 04-analytics-workflow §5.2 |
+| `JudgeVerdict` `{score_1_5, pass, reason}` | eval | 06-evals |

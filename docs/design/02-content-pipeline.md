@@ -1,0 +1,231 @@
+# 02 – Content pipeline: PDF scan → bài học có cấu trúc
+
+## 1. Mục tiêu
+Biến sách giáo khoa Toán THCS dạng **PDF scan** thành:
+1. Cây **Chương → Bài → Mục**, mỗi bài là `lesson.md` (Markdown + LaTeX) có anchor cho từng mục.
+2. **Knowledge Components (KC)** cho mỗi bài, quan hệ tiên quyết, map KC → mục.
+3. **Ngân hàng câu hỏi** (ví dụ + bài tập) kèm đáp án, lời giải, KC, độ khó.
+4. Sau khi giáo viên duyệt: **lesson pack JSON** (cho Tutor/RAG) và **Moodle XML** (cho Question bank).
+
+Nguyên tắc: mọi bước **idempotent, resume được**, cache theo hash; chi phí Claude được ghi vào `llm_usage`; **chỉ nội dung đã `approved` mới được export**.
+
+## 2. CLI & thư mục dữ liệu
+
+```
+uv run lms-content pages     --book <book_id>          # B1
+uv run lms-content ocr       --book <book_id> [--pages 1-20] [--sync]   # B2 (mặc định Batches API)
+uv run lms-content figures   --book <book_id>          # B3
+uv run lms-content qa        --book <book_id>          # B4
+uv run lms-content structure --book <book_id>          # B5
+uv run lms-content kc        --book <book_id> [--lesson <id>]           # B6
+uv run lms-content questions --book <book_id> [--lesson <id>]           # B7
+uv run lms-content review                              # B8: mở Streamlit
+uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
+uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
+```
+
+```
+data/
+├── raw/<book_id>.pdf                       # bản gốc (người dùng đặt vào)
+├── raw/books.yaml                          # khai báo sách: book_id, grade, title, file, answer_key_pages
+├── work/<book_id>/
+│   ├── manifest.json                       # trạng thái từng trang/bước
+│   ├── pages/p0001.png                     # B1
+│   ├── ocr/p0001.json                      # B2: PageBlocks
+│   ├── figures/p0012-b03.png               # B3
+│   ├── qa/report.json                      # B4
+│   ├── structure/tree.json                 # B5
+│   ├── lessons/<lesson_id>/lesson.md       # B5
+│   ├── kc/<lesson_id>.json                 # B6: KcProposal
+│   └── questions/<lesson_id>.json          # B7: list[QuestionItem]
+├── review/review.sqlite                    # B8: trạng thái duyệt + bản sửa
+└── export/<book_id>/
+    ├── lesson_packs/<lesson_id>.json       # B9
+    ├── moodle_xml/<lesson_id>.xml          # B9
+    └── assets/                             # hình đã duyệt
+```
+
+`books.yaml` ví dụ:
+```yaml
+- book_id: toan7-t1
+  grade: 7
+  title: "Toán 7 – Tập 1"
+  file: toan7-t1.pdf
+  toc_pages: [3, 4]            # trang mục lục (1-based, theo PDF)
+  answer_key_pages: [118, 126] # khoảng trang hướng dẫn/đáp số (nếu có), null nếu không
+```
+
+## 3. Các bước
+
+### B1 – `pages` (issue #4)
+- PyMuPDF render mỗi trang PNG **300 dpi**; ngoài ra sinh bản gửi Claude có cạnh dài **≤ 1568 px** (tiết kiệm token).
+- `manifest.json`: `{book_id, page_count, pages:[{page_no, file, sha256, width, height, steps:{ocr:"pending|done|failed", ...}}]}`.
+- Chạy lại: trang có `sha256` không đổi thì bỏ qua.
+
+### B2 – `ocr` (issue #5)
+- Mỗi trang 1 request: ảnh trang + prompt OCR; **structured output** theo `PageBlocks` (mục 4.1). effort `medium`.
+- Mặc định gửi qua **Message Batches API** (`custom_id = <book_id>:p<page_no>:<sha256[:12]>`), poll đến `ended`, ghi kết quả theo `custom_id`. `--sync` để chạy đồng bộ khi thử vài trang.
+- Cache: đã có `ocr/pNNNN.json` khớp `sha256` → bỏ qua. Trang lỗi/refusal → `steps.ocr = failed` + lý do, không chặn trang khác.
+- Prompt OCR (tóm tắt các yêu cầu bắt buộc):
+  - Chép **nguyên văn** tiếng Việt có dấu; không sửa, không giải bài.
+  - Công thức → LaTeX (`$...$` inline, `$$...$$` khối); phân số `\frac`, căn `\sqrt`, góc `\widehat{ABC}`, độ `^\circ`.
+  - Giữ thứ tự đọc; nhận diện heading (Chương/Bài/mục 1., 2.…), ví dụ, "?" / hoạt động, bài tập, đáp số.
+  - Hình vẽ → block `figure` với `bbox` chuẩn hoá [0..1] và mô tả ngắn `alt_text`.
+  - Bảng → Markdown table.
+  - Mỗi block có `confidence`; chỗ mờ/không chắc ghi `[?]` trong text và đặt `confidence: low`.
+
+### B3 – `figures` (issue #6)
+- Crop từ ảnh 300 dpi theo `bbox` (nới 2% lề), lưu `figures/<block_id>.png`; gắn đường dẫn vào block (`asset`).
+- `bbox` không hợp lệ (ngoài [0,1], diện tích < 0.5% trang) → đánh dấu cho review.
+
+### B4 – `qa` (issue #7)
+Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, severity: info|warn|error, message}]`):
+- LaTeX parse được (dùng `pylatexenc` hoặc KaTeX CLI; quy ước chọn 1 trong issue).
+- Ngoặc/dấu `$` cân bằng; không còn ký tự lạ (`�`).
+- Trang có ≥ 1 block `confidence: low` hoặc tỉ lệ `[?]` > 2%.
+- Trang `content` không có block nào / trang trống bất thường.
+- Kết quả được đẩy vào hàng chờ review (B8) với mức ưu tiên.
+
+### B5 – `structure` (issue #8)
+- Đọc trang mục lục (`toc_pages`) + toàn bộ heading → dựng `tree.json` (`BookTree`, mục 4.2).
+- Gộp block theo thứ tự trang thành `lessons/<lesson_id>/lesson.md`; mỗi mục có heading `## <tiêu đề> {#<anchor>}`.
+- Xử lý block nối trang (`continues_from_previous`).
+- Thuật toán ưu tiên quy tắc (regex "Chương", "Bài", "§", số mục) + đối chiếu mục lục; chỉ khi mâu thuẫn mới gọi Claude (effort `medium`) để phân xử, ghi lý do.
+- ID: `lesson_id = <book_id>.C<chương>.L<bài>` (vd `toan7-t1.C2.L5`), `anchor = c<chương>-l<bài>-s<mục>`.
+
+### B6 – `kc` (issue #9)
+- Mỗi bài 1 request: `lesson.md` + danh sách KC đã có của các bài trước (để đề xuất tiên quyết) → `KcProposal` (mục 4.3). effort `high`.
+- Ràng buộc: 3–8 KC/bài; mỗi KC map ≥ 1 anchor của bài; `prerequisites` chỉ trỏ tới KC đã tồn tại (bài trước hoặc cùng bài).
+- Đề xuất kèm `common_mistakes` (lỗi sai thường gặp) cho từng KC — dùng cho Tutor.
+
+### B7 – `questions` (issue #10)
+- Tách block `example` / `exercise` của bài thành `QuestionItem` (mục 4.4); gán KC từ `kc/<lesson_id>.json`.
+- Đáp án theo thứ tự ưu tiên: (1) lời giải ngay trong sách (ví dụ) → `answer_source=book_solution`; (2) phần đáp số cuối sách (`answer_key_pages`) khớp theo nhãn bài → `book_answer_key`; (3) không có → Claude giải (effort `high`), `answer_source=ai_generated`, **`needs_verification=true`**.
+- Phân loại `type`: có lựa chọn A–D → `mcq`; đáp số là số → `numeric`; biểu thức/ngắn → `short`; chứng minh/trình bày → `essay`.
+- Bài nhiều ý (a, b, c) → tách thành nhiều `QuestionItem` cùng `group_id`.
+
+### B8 – `review` (issue #11) — Streamlit
+- Màn **Trang**: ảnh gốc ↔ bản OCR render (Markdown + KaTeX) cạnh nhau; sửa text block; danh sách lỗi QA.
+- Màn **Cấu trúc**: cây chương/bài/mục; đổi tên, gộp/tách mục, đổi ranh giới trang.
+- Màn **KC**: sửa/xoá/thêm KC, map anchor, tiên quyết, lỗi thường gặp.
+- Màn **Câu hỏi**: sửa đề/đáp án/lời giải/KC/độ khó; lọc `needs_verification`.
+- Mỗi đối tượng có trạng thái `draft | approved | rejected`, người duyệt, thời gian. Bản sửa lưu ở `review.sqlite` (bảng `review_item(item_type, item_id, status, payload_json, reviewer, updated_at)`) và **ghi đè** dữ liệu sinh tự động khi export.
+- Thanh tiến độ duyệt theo bài/chương. Một bài chỉ "sẵn sàng export" khi: mọi trang của bài approved, cây bài approved, KC approved, ≥ 1 câu hỏi approved và **không còn câu `needs_verification` nào ở trạng thái approved mà chưa được xác nhận**.
+
+### B9 – `export` (issue #12)
+- Chỉ bài "sẵn sàng export". Sinh `LessonPack` (mục 4.5) + Moodle XML:
+
+| `type` | Moodle question type |
+|---|---|
+| mcq | `multichoice` (single) |
+| numeric | `numerical` (tolerance từ `answer.tolerance`) |
+| short | `shortanswer` |
+| essay | `essay` (cho phép đính kèm ảnh bài làm) |
+
+- Mỗi câu Moodle có tag `kc:<kc_code>` và `lms_qid:<question_id>`; category = `<book_id>/<lesson_id>`.
+- Kiểm XML hợp lệ với schema Moodle XML; test import ở M2 (#15).
+
+## 4. Schema dữ liệu (Pydantic, `src/lms/content/schemas.py`)
+
+> Dùng làm structured output cho Claude → mọi object `additionalProperties: false`, mọi trường trong `required`, trường tuỳ chọn kiểu `[T, null]`. Ràng buộc số/độ dài kiểm bằng Pydantic sau khi nhận.
+
+### 4.1 `PageBlocks` (đầu ra OCR mỗi trang)
+```json
+{
+  "page_no": 12,
+  "page_type": "content",                 // toc | content | answer_key | cover | blank | other
+  "printed_page_label": "45",             // số trang in trên sách, null nếu không thấy
+  "continues_from_previous": false,       // block đầu trang nối tiếp trang trước
+  "blocks": [
+    {
+      "id": "p0012-b03",
+      "kind": "exercise",                 // heading | paragraph | formula | figure | table | example | exercise | answer_key | note
+      "heading_level": null,              // 1=Chương, 2=Bài, 3=Mục, 4=tiểu mục; null nếu không phải heading
+      "label": "Bài 3",                   // "Ví dụ 2", "?1", "Bài 3", null
+      "text_md": "Tính: a) $\\frac{1}{2}+\\frac{1}{3}$; b) ...",
+      "alt_text": null,                   // mô tả hình (chỉ kind=figure)
+      "bbox": [0.08, 0.41, 0.92, 0.55],   // [x0,y0,x1,y1] chuẩn hoá 0..1; null nếu không cần
+      "confidence": "high"                // high | medium | low
+    }
+  ],
+  "notes": null
+}
+```
+
+### 4.2 `BookTree` (`structure/tree.json`)
+```json
+{
+  "book_id": "toan7-t1", "grade": 7, "title": "Toán 7 – Tập 1",
+  "chapters": [{
+    "chapter_no": 2, "title": "Số thực",
+    "lessons": [{
+      "lesson_id": "toan7-t1.C2.L5", "lesson_no": 5, "title": "Làm quen với số thập phân vô hạn tuần hoàn",
+      "page_start": 31, "page_end": 35,
+      "sections": [{"anchor": "c2-l5-s1", "title": "1. Số thập phân hữu hạn và vô hạn tuần hoàn", "block_ids": ["p0031-b02", "p0031-b03"]}]
+    }]
+  }]
+}
+```
+
+### 4.3 `KcProposal` (`kc/<lesson_id>.json`)
+```json
+{
+  "lesson_id": "toan7-t1.C2.L5",
+  "kcs": [{
+    "code": "G7.C2.L5.K1",
+    "name": "Nhận biết số thập phân vô hạn tuần hoàn",
+    "description": "Phân biệt số thập phân hữu hạn và vô hạn tuần hoàn; xác định chu kì.",
+    "section_anchors": ["c2-l5-s1"],
+    "prerequisites": ["G6.C1.L8.K2"],
+    "common_mistakes": ["Nhầm chu kì khi phần lặp bắt đầu sau vài chữ số"],
+    "example_block_ids": ["p0032-b04"]
+  }]
+}
+```
+Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
+
+### 4.4 `QuestionItem` (`questions/<lesson_id>.json` là `list[QuestionItem]`)
+```json
+{
+  "question_id": "toan7-t1.C2.L5.Q007",
+  "group_id": "toan7-t1.C2.L5.G003",       // các ý a,b,c cùng một bài; null nếu đơn
+  "lesson_id": "toan7-t1.C2.L5",
+  "source": {"kind": "exercise", "page_no": 34, "block_ids": ["p0034-b06"], "label": "Bài 2.18a"},
+  "type": "numeric",                       // mcq | numeric | short | essay
+  "stem_md": "Viết phân số $\\frac{1}{3}$ dưới dạng số thập phân.",
+  "choices": [],                           // mcq: [{"key":"A","text_md":"..."}]
+  "answer": {"kind": "text", "value": "0,(3)", "tolerance": null},   // kind: choice | numeric | expression | text | none
+  "solution_md": "Ta có $1:3=0,333\\ldots=0,(3)$.",
+  "answer_source": "book_answer_key",      // book_solution | book_answer_key | ai_generated | none
+  "needs_verification": false,
+  "kc_codes": ["G7.C2.L5.K1"],
+  "difficulty": "easy",                    // easy | medium | hard
+  "figure_assets": []
+}
+```
+
+### 4.5 `LessonPack` (`export/<book_id>/lesson_packs/<lesson_id>.json`)
+```json
+{
+  "schema_version": "1.0",
+  "lesson_id": "toan7-t1.C2.L5", "book_id": "toan7-t1", "grade": 7,
+  "chapter": {"no": 2, "title": "Số thực"},
+  "title": "Làm quen với số thập phân vô hạn tuần hoàn",
+  "sections": [{"anchor": "c2-l5-s1", "title": "...", "content_md": "...", "kc_codes": ["G7.C2.L5.K1"], "assets": []}],
+  "kcs": [ /* KcProposal.kcs đã duyệt */ ],
+  "worked_examples": [{"question_id": "...", "stem_md": "...", "solution_md": "...", "kc_codes": [], "anchor": "c2-l5-s1"}],
+  "practice_question_ids": ["toan7-t1.C2.L5.Q001", "..."],
+  "approved_by": "gv_nguyenvana", "approved_at": "2026-12-20T09:00:00+07:00",
+  "content_hash": "sha256:..."
+}
+```
+Lời giải của bài tập tự luyện **không** nằm trong lesson pack (tránh Tutor lộ đáp án); chúng vào RAG với cờ `answer_bearing=true` (xem 03-tutor-harness).
+
+## 5. Chi phí & giám sát
+- Mọi lời gọi ghi `llm_usage(task, book_id, page_no|lesson_id, model, input, output, cache_read, cache_write, batch_id, cost_usd_est)`.
+- `lms-content status` in tổng chi phí theo bước. Issue #5 phải báo cáo chi phí thực đo trên 20 trang mẫu.
+
+## 6. Đánh giá (chi tiết ở 06-evals)
+- OCR: 30 trang chuẩn do giáo viên gõ lại → **CER ≤ 3%**, **công thức đúng ≥ 95%**, heading/nhãn bài đúng ≥ 98%.
+- Structure: so cây với mục lục thật → 100% bài đúng ranh giới trang sau review.
+- Questions: tỉ lệ `ai_generated` đúng (giáo viên chấm) ≥ 90%; 100% câu `ai_generated` bị đánh `needs_verification`.

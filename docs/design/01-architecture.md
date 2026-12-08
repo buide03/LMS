@@ -1,0 +1,88 @@
+# 01 – Kiến trúc tổng thể
+
+## 1. Bối cảnh
+- Nội dung gốc: sách giáo khoa **Toán THCS dạng PDF scan**, chưa chia bài. Chưa có video (để milestone M6).
+- Quy mô: < 500 học sinh, tự host trên 1 VM.
+- Bài học giai đoạn đầu là **bài đọc** (Moodle Book) + **quiz tự luyện**; Tutor tham chiếu tới **mục bài học** (anchor). Thiết kế `lesson_ref` đã chừa chỗ cho video.
+
+## 2. Sơ đồ
+
+```
+PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → questions)
+                 │
+                 ▼
+        Công cụ review GV (Streamlit) ── duyệt ──► export: lesson pack JSON + Moodle XML
+                                                          │
+                                                          ▼  importer (CLI plugin)
+┌──────────────────── Moodle 4.5 ─────────────────────┐        ┌──────────── src/lms/agent (FastAPI) ────────────┐
+│ Course (1 lớp) → Section = 1 bài                    │  JWT   │ tutor/     harness chat (SSE)                   │
+│   ├─ Book: bài đọc, mỗi mục = 1 chapter (anchor)    │ ─────► │ rag/       hybrid retrieval (pgvector + FTS)    │
+│   ├─ Quiz tự luyện (MathJax)                        │        │ memory/    long-term memory học sinh            │
+│   └─ (M6) Video                                     │ ◄───── │ guards/    input / tool / output guardrails     │
+│ local_aitutor:                                      │  REST  │ analytics/ workflow 14 bước (state machine)     │
+│   • chat widget (AMD) trên Book & Quiz              │  (WS)  │ notify/    outbox → Email / Telegram / Zalo     │
+│   • web services chỉ đọc (ẩn đáp án khi đang làm)   │        └──────────────────────────────────────────────────┘
+│   • observers: attempt_submitted, module_updated    │                     │
+└─────────────────────────────────────────────────────┘     PostgreSQL 16 (pgvector, unaccent) · Redis · worker
+                                                              src/lms/core/llm.py ─► Claude API (claude-opus-5-5)
+```
+
+## 3. Thành phần
+
+| Thành phần | Công nghệ | Vai trò |
+|---|---|---|
+| Moodle | 4.5 LTS, PHP 8.2, PostgreSQL | LMS, bài đọc (Book), quiz, người dùng, vai trò |
+| `local_aitutor` | Moodle local plugin | Widget chat, web services, observers, bảng KC/mastery/memory |
+| `lms.content` | Python CLI + Streamlit | Số hoá sách, sinh cấu trúc/KC/câu hỏi, review, export |
+| `lms.agent` | FastAPI + worker (APScheduler) | Tutor, RAG, memory, guardrails, analytics, notify |
+| `lms.core` | Python | Config, `llm.py` (Claude SDK), DB session, logging |
+| PostgreSQL | 16 + pgvector + unaccent | DB chung: Moodle (schema `public`), agent (schema `aitutor`) |
+| Redis | 7 | Rate limit, ngân sách token, khoá phân tán, cache phiên |
+| Nginx | | Reverse proxy Moodle + agent, phục vụ asset |
+| Embedding/rerank | bge-m3, bge-reranker-v2-m3 (tự host, CPU được) | RAG tiếng Việt |
+
+## 4. Cấu trúc repo
+
+```
+.
+├── AGENTS.md, README.md, Makefile, pyproject.toml, uv.lock, .env.example
+├── src/lms/
+│   ├── core/        config.py, llm.py, db.py, logging.py, models/ (SQLAlchemy), migrations/ (Alembic)
+│   ├── content/     cli.py, pages.py, ocr.py, figures.py, qa.py, structure.py, kc.py, questions.py,
+│   │                export/{lesson_pack.py, moodle_xml.py}, review/app.py, schemas.py
+│   └── agent/       main.py, auth.py, moodle_client.py,
+│                    tutor/, rag/, memory/, guards/, analytics/, notify/
+├── moodle/local/aitutor/   version.php, db/, classes/, amd/, lang/, tests/
+├── tests/                   (pytest, phản chiếu src/lms)
+├── evals/                   content/, rag/, tutor/, analytics/, run_evals.py
+├── infra/                   docker-compose.yml, nginx/, postgres/init.sql, scripts/
+└── data/                    (gitignored) raw/, work/, review/, export/
+```
+
+## 5. Luồng dữ liệu chính
+1. **Xuất bản nội dung**: PDF → pipeline → review → export → importer tạo Course/Book/Quiz/Question bank + bảng KC trong Moodle; đồng thời RAG ingest lesson pack.
+2. **Học sinh học**: mở Book/Quiz → widget lấy JWT (ký bởi plugin, 5 phút) → gọi `agent /tutor/chat` (SSE) → agent gọi ngược Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
+3. **Sự kiện**: observer Moodle → webhook agent (`/events`) → cập nhật mastery, re-index RAG.
+4. **Thống kê**: worker chạy workflow theo lịch → đọc dữ liệu Moodle + agent → báo cáo → outbox → kênh thông báo.
+
+## 6. Xác thực & phân quyền
+- Widget → agent: JWT HS256 (secret chung `AITUTOR_JWT_SECRET`), claims `sub(userid), courseid, cmid, role, exp(5 phút), jti`.
+- Agent → Moodle: web service token của user dịch vụ `aitutor_service`, chỉ có quyền các hàm `local_aitutor_*` (đọc).
+- Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
+
+## 7. Mô hình LLM
+- Tất cả gọi qua `lms.core.llm`, model `claude-opus-5-5`, adaptive thinking, effort theo tác vụ:
+
+| Tác vụ | effort | Chế độ |
+|---|---|---|
+| OCR trang, trích câu hỏi | medium | Batches API |
+| Đề xuất KC | high | Batches API |
+| Tutor chat thường | low | streaming |
+| Tutor giảng lại / đọc ảnh bài làm | medium | streaming |
+| Phân loại input guard, tóm tắt memory | low | đồng bộ |
+| Báo cáo giáo viên | medium | Batches (digest) / đồng bộ (alert) |
+| LLM judge trong eval | medium | Batches |
+
+## 8. Triển khai
+- `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).
+- Backup: pg_dump hằng ngày + moodledata.

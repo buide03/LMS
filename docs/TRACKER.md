@@ -1,0 +1,50 @@
+# TRACKER — Tiến độ dự án
+
+_Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
+
+## 1. Tổng quan milestone
+
+| Milestone | Mục tiêu | Issues | Trạng thái | % |
+|---|---|---|---|---|
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | Ready | 0% |
+| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog | 0% |
+| M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
+| M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
+| M4 – Tutor | Harness, guardrails, mode bài tập, eval | #22–#25 | Chưa tạo issue | 0% |
+| M5 – Thống kê & thông báo | Workflow 14 bước, Email/Telegram/Zalo | #26–#31 | Chưa tạo issue | 0% |
+| M6 – Video | Chờ quyết định cách sản xuất | #32 | Hoãn | – |
+
+## 2. Đang làm / chờ review
+| Issue | Người làm | PR | Trạng thái | Ghi chú |
+|---|---|---|---|---|
+| – | | | | |
+
+## 3. Bị chặn / chờ người dùng
+| Việc | Chờ ai | Từ ngày |
+|---|---|---|
+| Đăng nhập `gh` để tạo issues/labels/Project | Người dùng | 2026-12-08 |
+| Đặt PDF sách vào `data/raw/` + khai báo `data/raw/books.yaml` | Người dùng | 2026-12-08 |
+| API key Anthropic cho môi trường dev (`ANTHROPIC_API_KEY` trong `.env`) | Người dùng | 2026-12-08 |
+
+## 4. Nhật ký quyết định
+| Ngày | Quyết định | Lý do |
+|---|---|---|
+| 2026-12-08 | Agent service: Python + FastAPI; một project Python (`src/lms/{core,content,agent}`) | Hệ sinh thái AI/RAG; pipeline và agent dùng chung `llm.py` |
+| 2026-12-08 | Bài học giai đoạn đầu là Moodle Book (bài đọc); video để M6 | Chưa có video; chỉ có PDF scan |
+| 2026-12-08 | Claude lập kế hoạch/spec/review/theo dõi; Codex viết code qua Issues + PR | Phân vai do người dùng chọn |
+| 2026-12-08 | LLM: `claude-opus-5-5`, adaptive thinking, effort theo tác vụ, server-side fallback | Mặc định chất lượng cao; tinh chỉnh chi phí sau khi có số đo |
+| 2026-12-08 | Thông báo GV: Email + Telegram trước, Zalo ZNS sau (P2) | ZNS cần OA và duyệt template |
+| 2026-12-08 | Workflow thống kê do code điều khiển, fail-closed, LLM chỉ diễn giải + grounding check | Tránh bỏ sót bước và thông báo nhầm |
+
+## 5. Rủi ro
+| Rủi ro | Mức | Giảm thiểu |
+|---|---|---|
+| Bản quyền sách giáo khoa scan | Cao | Người dùng xác nhận quyền sử dụng trước khi xuất bản |
+| OCR công thức Toán sai | Trung bình | Eval OCR (#13), QA tự động (#7), giáo viên duyệt (#11) |
+| Đáp án AI tự giải sai | Trung bình | `needs_verification`, chỉ export câu đã duyệt |
+| Tutor lộ đáp án | Cao | Chặn ở web service + RAG filter + leak_checker + eval 0 lần lộ |
+| Báo cáo GV sai số liệu / sai người | Cao | Grounding validator, recipients từ Moodle, shadow mode 2 tuần |
+| Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
+
+## 6. Nhật ký phiên làm việc
+- **2026-12-08** — Chốt kế hoạch tổng thể; khởi tạo repo với tài liệu thiết kế, `AGENTS.md`, template issue/PR, tracker. Tiếp theo: tạo labels/milestones/issues M0–M1 khi `gh` đã đăng nhập.
