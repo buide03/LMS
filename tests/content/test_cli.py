@@ -1,10 +1,13 @@
 import os
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from lms.content import cli
 from lms.content.manifest import read_manifest, write_manifest
 from lms.content.pages import book_manifest_path
 
@@ -23,7 +26,7 @@ def run_content(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_content_entry_point_renders_and_prints_progress(
-    data_root: Path, catalog_entry: dict
+    data_root: Path, catalog_entry: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     book_id = catalog_entry["book_id"]
     initial = run_content("status", "--book", book_id)
@@ -41,15 +44,17 @@ def test_content_entry_point_renders_and_prints_progress(
     manifest.pages[0].steps["figures"] = "done"
     write_manifest(path, manifest)
 
-    status = run_content("status", "--book", book_id)
-    assert status.returncode == 0, status.stderr
+    monkeypatch.setattr(cli, "ocr_cost", lambda book: Decimal("0.123456789"))
+    status = CliRunner().invoke(cli.app, ["status", "--book", book_id])
+    assert status.exit_code == 0, status.exception
     assert f"Sách {book_id} · Số trang PDF: 3" in status.stdout
-    assert [line.split() for line in status.stdout.splitlines()[1:]] == [
+    assert [line.split() for line in status.stdout.splitlines()[1:-1]] == [
         ["Bước", "Hoàn", "tất", "Chờ", "Lỗi"],
         ["Tách", "trang", "3", "0", "0"],
         ["FIGURES", "1", "2", "0"],
         ["OCR", "1", "1", "1"],
     ]
+    assert status.stdout.splitlines()[-1] == "Chi phí OCR ước tính: $0.123456789"
 
 
 def test_content_help_uses_utf8() -> None:

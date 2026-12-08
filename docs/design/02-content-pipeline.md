@@ -7,13 +7,13 @@ Biến sách giáo khoa Toán THCS dạng **PDF scan** thành:
 3. **Ngân hàng câu hỏi** (ví dụ + bài tập) kèm đáp án, lời giải, KC, độ khó.
 4. Sau khi giáo viên duyệt: **lesson pack JSON** (cho Tutor/RAG) và **Moodle XML** (cho Question bank).
 
-Nguyên tắc: mọi bước **idempotent, resume được**, cache theo hash; chi phí Claude được ghi vào `llm_usage`; **chỉ nội dung đã `approved` mới được export**.
+Nguyên tắc: mọi bước **idempotent, resume được**, cache theo hash; chi phí LLM được ghi vào `llm_usage`; **chỉ nội dung đã `approved` mới được export**.
 
 ## 2. CLI & thư mục dữ liệu
 
 ```
 uv run lms-content pages     --book <book_id>          # B1
-uv run lms-content ocr       --book <book_id> [--pages 1-20] [--sync]   # B2 (mặc định Batches API)
+uv run lms-content ocr       --book <book_id> [--pages 1-20,25] [--sync] [--retry-failed] [--force]  # B2
 uv run lms-content figures   --book <book_id>          # B3
 uv run lms-content qa        --book <book_id>          # B4
 uv run lms-content structure --book <book_id>          # B5
@@ -77,11 +77,13 @@ data/
 - Ghi manifest nguyên tử sau mỗi trang. `source_sha256` ở cấp manifest xác định phiên bản PDF đang xử lý, còn `source_sha256` và `llm_sha256` từng trang xác nhận phiên bản và ảnh nhỏ trong cache. Trang hợp lệ của cùng phiên bản được bỏ qua. Nếu PNG 300 dpi còn nguyên và ảnh nhỏ bị thiếu, tạo lại ảnh nhỏ từ PNG đã lưu.
 
 ### B2 – `ocr` (issue #5)
-- Mỗi trang 1 request: ảnh trang + prompt OCR; **structured output** theo `PageBlocks` (mục 4.1). effort `medium`.
-- Mặc định gửi qua **Message Batches API** qua `lms.core.llm.batch_submit` / `batch_results` / `parse_batch_result`; poll đến `ended`, ghi kết quả theo `custom_id`. `--sync` để chạy đồng bộ khi thử vài trang.
+- Mỗi trang 1 request với task `ocr`: `ImagePart` chứa `pNNNN.llm.png` (kiểm hash `llm_sha256` trước khi gửi) và prompt `src/lms/content/prompts/ocr_vi.md`; **structured output** theo `PageBlocks` (§4.1). Router chọn provider/effort; effort mặc định `medium`. Mặc định bỏ qua `skip_pages`; `--pages` chọn trang PDF vật lý, kể cả trang bỏ qua nếu chỉ định rõ.
+- Mặc định gửi batch qua `lms.core.llm.batch_submit` / `batch_results` / `parse_batch_result`; chờ kết quả theo `custom_id`. Dùng `--timeout` (mặc định 86400 giây) và `--poll-interval` (mặc định 30 giây) để điều chỉnh thời gian chờ; `--sync` gọi đồng bộ từng trang.
 - **Ràng buộc `custom_id` của API: `^[a-zA-Z0-9_-]{1,64}$`** (không có `:` hay `.`). Quy ước chung cho mọi bước dùng batch (B2, B5, B6, B7): `custom_id = <task>_<sha1(ref)[:16]>`, còn ID thật (vd `toan9-t1:p0012:<sha12>`, `toan9-t1.C1.L1`) đặt vào `BatchRequest.ref` — `lms.core.llm` lưu `ref` theo `custom_id` trong `aitutor.llm_batches`.
 - Batch **không có server-side fallback**: item `refusal` / `max_tokens` / `errored` / `expired` → đánh dấu `failed` và cho phép `--retry-failed` chạy lại bằng lời gọi đồng bộ (có fallback).
-- Cache: đã có `ocr/pNNNN.json` khớp `sha256` → bỏ qua. Trang lỗi/refusal → `steps.ocr = failed` + lý do, không chặn trang khác.
+- `manifest.batch` lưu nguyên tử `batch_id`, danh sách `pages` (`page_no`, `custom_id`, `source_sha256` của ảnh OCR), `prompt_sha`, `schema_sha` và `results_saved`. Khi chạy lại mà còn batch, lệnh chỉ tiếp tục batch đó, kể cả khi có tùy chọn mới; áp dụng lựa chọn mới ở lần gọi sau. Chỉ cleanup sau khi đã ghi nguyên tử tất cả đầu ra thành công, trạng thái trang và `results_saved`. Nếu việc dọn bị gián đoạn, lần chạy sau chỉ dọn lại, không tải lại kết quả. Không áp dụng kết quả cũ lên trang đã đổi ảnh.
+- Cache theo bộ `source_sha256` (hash của ảnh OCR đã gửi), `prompt_sha` (hash byte UTF-8 của prompt), `schema_sha` (hash JSON Schema của `PageBlocks` đã sắp khóa). Cả ba trường được ghi ở cấp gốc của `ocr/pNNNN.json`, bên cạnh dữ liệu `PageBlocks`. Bản cache theo khóa nằm trong `ocr/cache/<key>/pNNNN.json`; `--force` bỏ qua cache và không xóa bản cache của khóa khác. Trang lỗi/refusal → `steps.ocr = failed` + `error`, không chặn trang khác; `--retry-failed` chỉ gọi lại trang lỗi, kể cả trang từng được chọn ngoài danh sách mặc định.
+- `status` hiển thị số trang OCR hoàn tất/lỗi và tổng `cost_usd_est` của task `ocr` cho sách đó từ `llm_usage` (tất cả lượt đã ghi, kể cả chạy lại).
 - Prompt OCR (tóm tắt các yêu cầu bắt buộc):
   - Chép **nguyên văn** tiếng Việt có dấu; không sửa, không giải bài.
   - Công thức → LaTeX (`$...$` inline, `$$...$$` khối); phân số `\frac`, căn `\sqrt`, góc `\widehat{ABC}`, độ `^\circ`.

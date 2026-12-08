@@ -13,6 +13,7 @@ from lms.core.llm.errors import (
     LLMAPIError,
     LLMBatchError,
     LLMBatchItemError,
+    LLMBatchPending,
     LLMConnectionError,
     LLMError,
     LLMRateLimitError,
@@ -279,7 +280,7 @@ class AnthropicProvider:
         results = {}
         with (
             _sdk_errors(),
-            closing(self._client.beta.messages.batches.results(batch_id)) as entries,
+            closing(self._batch_entries(batch_id)) as entries,
         ):
             for entry in entries:
                 if entry.custom_id in results:
@@ -302,6 +303,22 @@ class AnthropicProvider:
                     item = BatchItemResult(result.type)
                 results[entry.custom_id] = item
         return BatchResults(results)
+
+    def _batch_entries(self, batch_id: str):
+        try:
+            return self._client.beta.messages.batches.results(batch_id)
+        except anthropic.AnthropicError as exc:
+            if (
+                type(exc) is anthropic.AnthropicError
+                and str(exc).startswith(
+                    "No `results_url` for the given batch; Has it finished processing?"
+                )
+                and str(exc).endswith((" in_progress", " canceling"))
+            ):
+                raise LLMBatchPending(
+                    f"Claude batch {batch_id} is not finished"
+                ) from exc
+            raise
 
     def batch_cleanup(self, batch_id: str) -> None:
         """No-op: Message Batches results expire on the provider's side."""

@@ -14,6 +14,7 @@ from lms.core.llm.errors import (
     LLMAPIError,
     LLMBatchError,
     LLMBatchItemError,
+    LLMBatchPending,
     LLMConnectionError,
     LLMError,
     LLMRateLimitError,
@@ -365,7 +366,7 @@ class OpenAIProvider:
                     ),
                 )
             if batch.status not in ("completed", "expired", "cancelled"):
-                raise LLMBatchError(
+                raise LLMBatchPending(
                     f"OpenAI batch {batch_id} is not finished (status {batch.status})"
                 )
             results = {}

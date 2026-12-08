@@ -901,8 +901,38 @@ def test_failed_openai_batch_returns_every_item(wire: Wire, errors, error_type) 
 @pytest.mark.parametrize("operation", [llm.batch_results, llm.batch_cleanup])
 def test_unfinished_openai_batch_raises(wire: Wire, status, operation) -> None:
     _openai_batch_status(wire, status)
-    with pytest.raises(llm.LLMBatchError, match=f"not finished.*{status}"):
+    error = llm.LLMBatchPending if operation is llm.batch_results else llm.LLMBatchError
+    with pytest.raises(error, match=f"not finished.*{status}"):
         operation("batch_status")
+    assert len(wire.sent) == 1
+
+
+@pytest.mark.parametrize("wire", ["anthropic"], indirect=True)
+@pytest.mark.parametrize("status", ["in_progress", "canceling"])
+def test_unfinished_claude_batch_raises_pending(wire: Wire, status: str) -> None:
+    wire.session.get.return_value = MagicMock(
+        provider="anthropic", task="ocr", refs={"first": None}
+    )
+    wire.reply(
+        {
+            "id": "batch_status",
+            "type": "message_batch",
+            "processing_status": status,
+            "created_at": "2026-01-01T00:00:00Z",
+            "expires_at": "2026-01-02T00:00:00Z",
+            "request_counts": {
+                "succeeded": 0,
+                "errored": 0,
+                "expired": 0,
+                "processing": 1,
+                "canceled": 0,
+            },
+            "results_url": None,
+        },
+        path="/v1/messages/batches/batch_status",
+    )
+    with pytest.raises(llm.LLMBatchPending):
+        llm.batch_results("batch_status")
     assert len(wire.sent) == 1
 
 
