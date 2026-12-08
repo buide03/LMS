@@ -7,7 +7,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
 | M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done (PR #14, #15, #16) | 100% |
-| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | In progress (#4, #17 xong; #5 đang làm) | 20% |
+| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | In progress (#4, #5, #17 xong; #6, #8 đang làm) | 30% |
 | M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
 | M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
 | M4 – Tutor | Harness, guardrails, mode bài tập, eval | #22–#25 | Chưa tạo issue | 0% |
@@ -17,7 +17,9 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 ## 2. Đang làm / chờ review
 | Issue | Người làm | PR | Trạng thái | Ghi chú |
 |---|---|---|---|---|
-| #5 page_ocr | Codex (qua 9router) | – | In progress | Làm rõ spec trong comment issue #5: provider-neutral, task `ocr`, `custom_id` theo 02 §B2, `batch_cleanup` |
+| #6 figure_extract | Codex (worktree `LMS-wt6`) | – | In progress | Spec làm rõ trong comment issue |
+| #8 structure_detect | Codex (worktree `LMS-wt8`) | – | In progress | Spec làm rõ trong comment issue; TOC trang 5 đã OCR |
+| #5 page_ocr | Codex | #20 | ✅ Merged 2026-12-08 | Chạy thật 20 trang `gpt-6-luna`: 20/20, ~$0,0013/trang sync, CER sơ bộ ~4,6% (chủ yếu khác quy ước) |
 | #17 đa provider LLM | Codex | #19 | ✅ Merged 2026-12-08 | Thêm `batch_cleanup()`; OpenAI ảnh `detail=high` |
 | #4 pdf_to_images | Codex | #18 | ✅ Merged 2026-12-08 | Chạy thật 122 trang/58 s |
 | #1 Monorepo skeleton | Codex | #14 | ✅ Merged 2026-12-08 | Follow-up: agent depends_on/healthcheck (#3), Moodle cron (M2) |
@@ -44,6 +46,8 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | **Hỗ trợ 2 provider LLM: Claude + OpenAI**, chọn theo task, interface trung lập `lms.core.llm` (07-llm-providers) | Người dùng có key OpenAI; muốn linh hoạt và so sánh bằng eval |
 | 2026-12-08 | Batch không dùng server-side fallback; item lỗi → retry đồng bộ | Batches API không nhận `fallbacks` (PR #16) |
 | 2026-12-08 | Codex CLI chạy qua 9router (`combo-woker`: Codex trước, Antigravity khi hết quota); Claude commit/push thay Codex vì sandbox không ghi được `.git` | Cấu hình máy người dùng |
+| 2026-12-08 | OCR dùng OpenAI `gpt-6-luna` (~$0,08/sách qua batch); quyết định cuối theo eval #13 | Chạy thật 20 trang đạt |
+| 2026-12-08 | Docker Desktop cài ở `D:\Docker` (dữ liệu WSL trên D); Postgres local mở 127.0.0.1:5432 qua override không commit | Ổ C đầy |
 | 2026-12-08 | Mở rộng schema: `lesson_type`, block kinds theo cấu trúc sách KNTT, `glossary`, `page_offset`, `skip_pages` | Khảo sát sách thật (02-content-pipeline §2.1) |
 
 ## 4b. Thông tin sách
@@ -63,6 +67,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
+- **2026-12-08 (5)** — Merge #20 (#5 OCR). Cài Docker lên D, bật Postgres, migrate. Giao song song #6 và #8 cho Codex (2 worktree).
 - **2026-12-08 (4)** — Merge #18 (#4) và #19 (#17, đa provider; review 2 vòng: sửa lượt assistant `output_text`, batch failed, `batch_cleanup`). Claude chép 21 trang gold nháp Chương I cho #13. Bắt đầu #5.
 - **2026-12-08** — Chốt kế hoạch tổng thể; khởi tạo repo với tài liệu thiết kế, `AGENTS.md`, template issue/PR, tracker. Tiếp theo: tạo labels/milestones/issues M0–M1 khi `gh` đã đăng nhập.
 - **2026-12-08 (3)** — Codex hoàn thành #1, mở PR #14 (22 file, Moodle 4.5.17, pgvector pg16, uv). Review: đạt, không lỗi chặn. Máy local thiếu `uv` trên PATH nên reviewer chưa chạy lại test.
