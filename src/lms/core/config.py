@@ -1,5 +1,6 @@
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
@@ -68,6 +69,7 @@ class Settings(BaseSettings):
     postgres_user: str = "lms"
     postgres_password: SecretStr | None = None
     redis_url: str = "redis://localhost:6379/0"
+    lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(
         "claude-opus-5-5",
