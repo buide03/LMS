@@ -9,6 +9,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY src/ src/
+COPY alembic.ini ./
 RUN uv sync --locked --no-dev --no-editable
 
 CMD ["uvicorn", "lms.agent.main:app", "--host", "0.0.0.0", "--port", "8000", "--root-path", "/agent"]

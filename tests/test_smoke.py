@@ -1,23 +1,33 @@
 from importlib.metadata import distribution
 from os import getenv
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 import lms
-from lms.agent.main import app
+from lms.agent import main as agent
 
 
 def test_package_imports() -> None:
     assert lms.__name__ == "lms"
 
 
-def test_health() -> None:
-    with TestClient(app) as client:
+def test_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = MagicMock()
+    redis = MagicMock()
+    redis.ping.return_value = True
+    monkeypatch.setattr(agent, "get_engine", lambda: engine)
+    monkeypatch.setattr(agent, "get_redis", lambda: redis)
+
+    with TestClient(agent.app) as client:
         response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "db": "ok", "redis": "ok"}
+    connection = engine.connect.return_value.__enter__.return_value
+    assert str(connection.execute.call_args.args[0]) == "SELECT 1"
+    redis.ping.assert_called_once_with()
 
 
 @pytest.mark.parametrize("command", ["lms-content", "lms-analytics"])

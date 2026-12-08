@@ -71,17 +71,26 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
 
 ## 7. Mô hình LLM
-- Tất cả gọi qua `lms.core.llm`, model `claude-opus-5-5`, adaptive thinking, effort theo tác vụ:
+- Tất cả gọi qua `lms.core.llm`. Model mặc định là `claude-opus-5-5`, dùng adaptive thinking và effort theo tác vụ.
 
-| Tác vụ | effort | Chế độ |
-|---|---|---|
-| OCR trang, trích câu hỏi | medium | Batches API |
-| Đề xuất KC | high | Batches API |
-| Tutor chat thường | low | streaming |
-| Tutor giảng lại / đọc ảnh bài làm | medium | streaming |
-| Phân loại input guard, tóm tắt memory | low | đồng bộ |
-| Báo cáo giáo viên | medium | Batches (digest) / đồng bộ (alert) |
-| LLM judge trong eval | medium | Batches |
+| Tác vụ | Khoá cấu hình | effort | Chế độ |
+|---|---|---|---|
+| OCR trang, trích câu hỏi | `ocr`, `question_extraction` | medium | Batches API |
+| Đề xuất KC | `kc` | high | Batches API |
+| Tutor chat thường | `tutor_chat` | low | streaming |
+| Tutor giảng lại / đọc ảnh bài làm | `tutor_explain` | medium | streaming |
+| Phân loại input guard, tóm tắt memory | `input_guard`, `memory_summary` | low | đồng bộ |
+| Báo cáo giáo viên | `teacher_report` | medium | Batches (digest) / đồng bộ (alert) |
+| LLM judge trong eval | `eval_judge` | medium | Batches |
+
+Lời gọi Messages trực tiếp dùng server-side fallback. Anthropic trả lỗi cho batch item có
+`fallbacks`, nên các batch chỉ dùng model đã cấu hình. Kết quả batch giữ nguyên trạng thái
+từng item theo `custom_id` để bên gọi xử lý độc lập. [Tài liệu Anthropic](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback#server-side-fallback)
+
+`aitutor.llm_usage` lưu token của mỗi message, kể cả khi Claude từ chối hoặc dừng ở giới hạn
+token. Chi phí dùng số token cấp cao nhất và bảng giá cấu hình, nên lượt fallback chỉ có
+trong `usage.iterations` không được cộng vào ước tính. `aitutor.llm_batches` giữ mã tác vụ
+và tham chiếu của từng `custom_id` để tải kết quả sau khi tiến trình gửi batch đã kết thúc.
 
 ## 8. Triển khai
 - `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).

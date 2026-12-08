@@ -42,13 +42,27 @@ services:
       context: ..
       dockerfile: infra/agent.Dockerfile
     environment:
+      DATABASE_URL: ${DATABASE_URL:-}
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_EFFORT_BY_TASK: ${LLM_EFFORT_BY_TASK:-}
+      LLM_PRICING: ${LLM_PRICING:-}
       AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
+      interval: 5s
+      timeout: 6s
+      retries: 12
 
   nginx:
     image: nginx:stable-alpine

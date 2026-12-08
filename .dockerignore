@@ -1,6 +1,7 @@
 *
 !pyproject.toml
 !uv.lock
+!alembic.ini
 !src/
 !src/lms/
 !src/lms/**
