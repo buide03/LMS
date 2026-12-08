@@ -27,6 +27,11 @@ namespace local_aitutor\external;
 
 use core_external\external_api;
 
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+
 /**
  * Tests for {@see \local_aitutor\external\get_lesson_context}.
  *
@@ -132,5 +137,43 @@ final class get_lesson_context_test extends \advanced_testcase {
         $this->setUser($student);
         $this->expectException(\required_capability_exception::class);
         get_lesson_context::execute(1);
+    }
+
+    /**
+     * Quiz context uses the visible Book and active questions of the specified student.
+     */
+    public function test_tutor_scope_includes_book_and_active_question_ids(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $student = $generator->create_and_enrol($course, 'student');
+        $book = $generator->create_module('book', ['course' => $course->id]);
+        $hidden = $generator->create_module('book', ['course' => $course->id, 'visible' => 0]);
+        $quizgenerator = $generator->get_plugin_generator('mod_quiz');
+        $quiz = $quizgenerator->create_instance(['course' => $course->id]);
+        $this->add_map($course->id, 'lesson-1', $book->cmid, 'theory-1', 'Theory');
+        $this->add_map($course->id, 'hidden', $hidden->cmid, 'theory-2', 'Hidden theory');
+        $this->add_map($course->id, 'lesson-1', $quiz->cmid, '', 'Quiz');
+
+        $qgen = $generator->get_plugin_generator('core_question');
+        $category = $qgen->create_question_category();
+        $question = $qgen->create_question('shortanswer', 'frogtoad', [
+            'category' => $category->id,
+            'idnumber' => 'lesson-1.Q001',
+        ]);
+        quiz_add_quiz_question($question->id, $quiz);
+        $this->setUser($student);
+        $quizgenerator->create_attempt($quiz->id, $student->id);
+        $this->setAdminUser();
+
+        $result = get_lesson_context::execute((int) $quiz->cmid, (int) $student->id);
+        $result = external_api::clean_returnvalue(get_lesson_context::execute_returns(), $result);
+        $this->assertSame('quiz', $result['module']);
+        $this->assertSame($course->fullname, $result['course_name']);
+        $this->assertSame([['cmid' => (int) $book->cmid, 'lesson_id' => 'lesson-1']], $result['books']);
+        $this->assertSame([['anchor' => 'theory-1', 'title' => 'Theory']], $result['sections']);
+        $this->assertEqualsCanonicalizing([(string) $question->id, 'lesson-1.Q001'], $result['inprogress_question_ids']);
+        $this->assertFalse($result['unmapped_active_questions']);
     }
 }

@@ -173,6 +173,35 @@ final class get_attempt_detail_test extends \advanced_testcase {
     }
 
     /**
+     * The privileged reply check returns a boolean while the answer remains hidden.
+     */
+    public function test_reply_check_normalises_text_for_the_verified_slot(): void {
+        $this->resetAfterTest();
+        [, $student, , $attemptid] = $this->create_fixture();
+        $cmid = (int) quiz_attempt::create($attemptid)->get_cmid();
+        $detail = get_attempt_detail::execute($attemptid, 1, (int) $student->id, $cmid, 'Try **ＦＲＯＧ**.');
+        $detail = external_api::clean_returnvalue(get_attempt_detail::execute_returns(), $detail);
+        $this->assertTrue($detail['answer_leak']);
+        $this->assertNull($detail['correct_answer']);
+        $this->assertNull($detail['solution']);
+
+        $safe = get_attempt_detail::execute($attemptid, 1, (int) $student->id, $cmid, 'What sound does it make?');
+        $this->assertFalse($safe['answer_leak']);
+    }
+
+    /**
+     * The owner cannot use an attempt from a different quiz activity.
+     */
+    public function test_rejects_attempt_from_another_activity(): void {
+        $this->resetAfterTest();
+        [, $student, , $attemptid] = $this->create_fixture();
+        $cmid = (int) quiz_attempt::create($attemptid)->get_cmid();
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('error_tutor_scope', 'local_aitutor'));
+        get_attempt_detail::execute($attemptid, 1, (int) $student->id, $cmid + 1);
+    }
+
+    /**
      * The guardrail holds for every state other than finished.
      *
      * @dataProvider unfinished_state_provider

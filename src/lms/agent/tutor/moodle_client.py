@@ -1,0 +1,127 @@
+"""Read scoped activity and attempt data from the restricted Moodle service."""
+
+from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
+from pydantic import BaseModel, Field, PositiveInt
+
+type ErrorCode = Literal["NOT_FOUND", "FORBIDDEN_SCOPE", "TIMEOUT", "INTERNAL"]
+
+
+class MoodleError(Exception):
+    def __init__(self, code: ErrorCode) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+class CourseBook(BaseModel):
+    cmid: PositiveInt
+    lesson_id: str
+
+
+class Section(BaseModel):
+    anchor: str
+    title: str
+
+
+class LessonContext(BaseModel):
+    courseid: PositiveInt
+    cmid: PositiveInt
+    lesson_id: str
+    title: str
+    sections: list[Section]
+    course_name: str
+    module: Literal["book", "quiz"]
+    books: list[CourseBook]
+    inprogress_question_ids: list[str]
+    unmapped_active_questions: bool
+
+
+class AttemptDetail(BaseModel):
+    attempt_state: Literal["inprogress", "overdue", "finished", "abandoned"]
+    question_id: str
+    question_type: str
+    question_text: str
+    choices: list[str] = Field(default_factory=list)
+    student_response: str
+    attempts_count: int
+    kc_codes: list[str]
+    correct_answer: str | None = None
+    solution: str | None = None
+    answer_leak: bool | None = None
+
+
+class MoodleClient:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        url: str,
+        token: str,
+        *,
+        ws_url: str | None = None,
+    ) -> None:
+        self.http = http
+        self.endpoint = (ws_url or url).rstrip("/") + "/webservice/rest/server.php"
+        self.host = urlsplit(url).netloc
+        self.token = token
+
+    async def _call[Result: BaseModel](
+        self, name: str, model: type[Result], **params: str | int
+    ) -> Result:
+        if not self.token:
+            raise MoodleError("INTERNAL")
+        try:
+            response = await self.http.post(
+                self.endpoint,
+                data={
+                    "wstoken": self.token,
+                    "wsfunction": f"local_aitutor_{name}",
+                    "moodlewsrestformat": "json",
+                    **params,
+                },
+                headers={"Host": self.host},
+                timeout=5.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if isinstance(payload, dict) and "exception" in payload:
+                match payload.get("errorcode"):
+                    case "error_attempt_not_owned" | "error_tutor_scope":
+                        raise MoodleError("FORBIDDEN_SCOPE")
+                    case (
+                        "error_lesson_not_found" | "invalidrecord" | "invalidparameter"
+                    ):
+                        raise MoodleError("NOT_FOUND")
+                    case _:
+                        raise MoodleError("INTERNAL")
+            return model.model_validate(payload)
+        except httpx.TimeoutException as exc:
+            raise MoodleError("TIMEOUT") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise MoodleError("INTERNAL") from exc
+
+    async def lesson_context(self, cmid: int, userid: int) -> LessonContext:
+        return await self._call(
+            "get_lesson_context", LessonContext, cmid=cmid, userid=userid
+        )
+
+    async def attempt_detail(
+        self,
+        attempt_id: int,
+        slot: int,
+        userid: int,
+        cmid: int,
+        *,
+        candidate: str | None = None,
+    ) -> AttemptDetail:
+        params = {} if candidate is None else {"candidate": candidate}
+        return await self._call(
+            "get_attempt_detail",
+            AttemptDetail,
+            attemptid=attempt_id,
+            slot=slot,
+            userid=userid,
+            cmid=cmid,
+            **params,
+        )

@@ -37,6 +37,7 @@ $string['chat_waiting'] = 'The AI Tutor is responding…';
 $string['enabled'] = 'Enable AI Tutor';
 $string['enabled_desc'] = 'Enable AI Tutor integration across supported courses and activities.';
 $string['error_attempt_not_owned'] = 'The specified user does not own this quiz attempt.';
+$string['error_tutor_scope'] = 'The activity is outside the Tutor session scope.';
 $string['error_invalid_jwt'] = 'Invalid JWT token.';
 $string['error_jwt_expired'] = 'JWT token has expired.';
 $string['error_lesson_not_found'] = 'No lesson mapping was found for the given course module.';

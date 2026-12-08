@@ -1,0 +1,319 @@
+"""Validate and dispatch the four demo Tutor tools."""
+
+import asyncio
+import json
+import logging
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from xml.sax.saxutils import escape
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+
+from lms.agent.rag.retrieve import Scope, retrieve
+from lms.agent.tutor.context_builder import TurnContext, get_pack, lesson_section_refs
+from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
+from lms.content.schemas import KcItem, LessonPack
+from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
+
+Source = Literal["theory", "worked_example", "solution", "transcript"]
+logger = logging.getLogger(__name__)
+
+
+class ToolInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+
+class Search(ToolInput):
+    query: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=2000,
+            description="Truy vấn tiếng Việt, cụ thể, có thuật ngữ Toán.",
+        ),
+    ]
+    scope: Annotated[
+        Scope,
+        Field(
+            description="prior_lessons gồm bài hiện tại và các bài đứng trước theo thứ tự trong khoá."
+        ),
+    ]
+    source_types: Annotated[
+        list[Source], Field(description="Liệt kê các loại nguồn được phép trả về.")
+    ]
+    kc_codes: Annotated[
+        list[str] | None, Field(description="Lọc theo KC nếu biết; null nếu không.")
+    ]
+    top_k: Annotated[int, Field(ge=1, le=8, description="1–8, mặc định 5.")]
+
+
+class GetSection(ToolInput):
+    cmid: PositiveInt
+    anchor: str = Field(min_length=1, max_length=100)
+
+
+class FindRefs(ToolInput):
+    kc_code: str = Field(
+        min_length=1, max_length=100, description="Mã KC, ví dụ G7.C2.L5.K1."
+    )
+
+
+class GetAttempt(ToolInput):
+    attempt_id: PositiveInt
+    slot: Annotated[
+        PositiveInt, Field(description="Số thứ tự câu trong lượt làm (bắt đầu từ 1).")
+    ]
+
+
+_TOOL_MODELS = {
+    "search_course_knowledge": (
+        Search,
+        "Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải của câu đang làm dở tự động bị loại.",
+    ),
+    "get_lesson_section": (
+        GetSection,
+        "Lấy nội dung một mục bài học (Markdown + LaTeX) theo cmid của Book và anchor của mục.",
+    ),
+    "find_lesson_refs_for_kc": (
+        FindRefs,
+        "Trả về danh sách lesson_ref (mục bài đọc, và đoạn video nếu có) giảng một KC, để gắn link khi giảng lại.",
+    ),
+    "get_attempt_detail": (
+        GetAttempt,
+        "Lấy đề, câu trả lời của học sinh, số lần thử, KC và trạng thái của một câu trong lượt làm bài. Đáp án đúng và lời giải CHỈ được trả về khi attempt_state=finished.",
+    ),
+}
+
+
+def _strict_schema(model: type[ToolInput]) -> dict[str, Any]:
+    schema = model.model_json_schema()
+    del schema["title"]
+    for field in schema["properties"].values():
+        for key in (
+            "title",
+            "minimum",
+            "maximum",
+            "exclusiveMinimum",
+            "minLength",
+            "maxLength",
+        ):
+            field.pop(key, None)
+        if "anyOf" in field:
+            value, null = field.pop("anyOf")
+            field.update(value)
+            field["type"] = [value["type"], null["type"]]
+    return schema
+
+
+TOOL_SPECS = tuple(
+    ToolSpec(name, description, _strict_schema(model))
+    for name, (model, description) in _TOOL_MODELS.items()
+)
+
+_ERROR_TEXT = {
+    "INVALID_ARGUMENT": "Tham số tra cứu không hợp lệ.",
+    "FORBIDDEN_SCOPE": "Dữ liệu nằm ngoài phạm vi của phiên học này.",
+    "NOT_FOUND": "Không tìm thấy nội dung cần tra cứu.",
+    "TIMEOUT": "Tra cứu mất quá nhiều thời gian.",
+    "INTERNAL": "Tạm thời không thể tra cứu nội dung.",
+}
+
+
+class TutorTools:
+    def __init__(
+        self, moodle: MoodleClient, directory: Path, context: TurnContext
+    ) -> None:
+        self.moodle = moodle
+        self.directory = directory
+        self.context = context
+
+    async def execute(self, call: ToolCallPart) -> ToolResultPart:
+        try:
+            model, _ = _TOOL_MODELS[call.name]
+            operation = model.model_validate(call.arguments)
+        except (KeyError, ValidationError):
+            return self._error(call.id, "INVALID_ARGUMENT")
+
+        try:
+            match operation:
+                case Search():
+                    source, data = "rag", await self._search(operation)
+                case GetSection():
+                    source, data = "db", await self._section(operation)
+                case FindRefs():
+                    source, data = "db", await self._refs(operation)
+                case GetAttempt():
+                    source, data = "moodle", self._attempt(operation)
+        except MoodleError as exc:
+            return self._error(call.id, exc.code)
+        except (RuntimeError, SQLAlchemyError) as exc:
+            logger.warning("tutor_tool_failed type=%s", type(exc).__name__)
+            return self._error(call.id, "INTERNAL")
+        return ToolResultPart(
+            call.id,
+            json.dumps(
+                {
+                    "ok": True,
+                    "data": data,
+                    "meta": {
+                        "source": source,
+                        "as_of": datetime.now().astimezone().isoformat(),
+                    },
+                },
+                ensure_ascii=False,
+            ),
+        )
+
+    @staticmethod
+    def _error(call_id: str, code: str) -> ToolResultPart:
+        content = {
+            "ok": False,
+            "error": {
+                "code": code,
+                "message": _ERROR_TEXT[code],
+                "retryable": code == "TIMEOUT",
+            },
+        }
+        return ToolResultPart(
+            call_id, json.dumps(content, ensure_ascii=False), is_error=True
+        )
+
+    async def _search(self, args: Search) -> dict:
+        ctx = self.context
+        lesson = ctx.lesson
+        books = {book.lesson_id: book.cmid for book in lesson.books}
+        if lesson.lesson_id not in books and args.scope != "whole_course":
+            raise MoodleError("NOT_FOUND")
+        untracked_attempt = (
+            ctx.protected
+            and ctx.attempt is not None
+            and ctx.attempt.question_id not in lesson.inprogress_question_ids
+        )
+        chunks = await run_in_threadpool(
+            retrieve,
+            args.query,
+            courseid=self.context.claims.courseid,
+            scope=args.scope,
+            inprogress_question_ids=lesson.inprogress_question_ids,
+            current_lesson_id=lesson.lesson_id,
+            source_types=args.source_types,
+            kc_codes=args.kc_codes,
+            top_k=args.top_k,
+            lesson_order=list(books),
+            allowed_lesson_ids=list(books),
+            exclude_answer_bearing=lesson.unmapped_active_questions
+            or untracked_attempt,
+        )
+        return {
+            "results": [
+                {
+                    "chunk_id": chunk.chunk_id,
+                    "source_type": chunk.source_type,
+                    "content_md": f"<retrieved>{escape(chunk.content_md)}</retrieved>",
+                    "kc_codes": list(chunk.kc_codes),
+                    "lesson_ref": {
+                        **asdict(chunk.lesson_ref),
+                        "cmid": books[chunk.lesson_id],
+                        "start_sec": None,
+                        "end_sec": None,
+                    },
+                    "score": chunk.score,
+                }
+                for chunk in chunks
+            ]
+        }
+
+    async def _section(self, args: GetSection) -> dict:
+        lesson, pack = await self._book(args.cmid)
+        ref = lesson_section_refs(lesson, pack).get(args.anchor)
+        if ref is None:
+            raise MoodleError("NOT_FOUND")
+        section = next(
+            section for section in pack.sections if section.anchor == args.anchor
+        )
+        return {
+            "lesson_ref": asdict(ref),
+            "content_md": section.content_md,
+            "kc_codes": section.kc_codes,
+        }
+
+    async def _book(self, cmid: int) -> tuple[LessonContext, LessonPack]:
+        ctx = self.context
+        book = next((book for book in ctx.lesson.books if book.cmid == cmid), None)
+        if book is None:
+            raise MoodleError("FORBIDDEN_SCOPE")
+        if cmid == ctx.lesson.cmid:
+            return ctx.lesson, ctx.pack
+        lesson = await self.moodle.lesson_context(cmid, ctx.claims.userid)
+        if (lesson.courseid, lesson.cmid, lesson.lesson_id, lesson.module) != (
+            ctx.claims.courseid,
+            cmid,
+            book.lesson_id,
+            "book",
+        ):
+            raise MoodleError("FORBIDDEN_SCOPE")
+        pack = await run_in_threadpool(get_pack, self.directory, lesson.lesson_id)
+        return lesson, pack
+
+    async def _refs(self, args: FindRefs) -> dict:
+        candidates = await asyncio.gather(
+            *(
+                run_in_threadpool(self._find_kc, book.lesson_id, args.kc_code)
+                for book in self.context.lesson.books
+            )
+        )
+        refs = []
+        name = None
+        for book, kc in zip(self.context.lesson.books, candidates, strict=True):
+            if kc is None:
+                continue
+            name = kc.name
+            lesson, pack = await self._book(book.cmid)
+            section_refs = lesson_section_refs(lesson, pack)
+            refs.extend(
+                asdict(ref)
+                for ref in section_refs.values()
+                if ref.anchor in kc.section_anchors
+            )
+        if name is None:
+            raise MoodleError("NOT_FOUND")
+        return {"kc": {"code": args.kc_code, "name": name}, "refs": refs}
+
+    def _find_kc(self, lesson_id: str, code: str) -> KcItem | None:
+        try:
+            pack = get_pack(self.directory, lesson_id)
+        except MoodleError as exc:
+            if exc.code == "NOT_FOUND":
+                return None
+            raise
+        return next((kc for kc in pack.kcs if kc.code == code), None)
+
+    def _attempt(self, args: GetAttempt) -> dict:
+        ctx = self.context
+        attempt = ctx.attempt
+        if attempt is None or (args.attempt_id, args.slot) != (
+            ctx.request.attempt_id,
+            ctx.slot,
+        ):
+            raise MoodleError("FORBIDDEN_SCOPE")
+        data = {
+            "attempt_state": attempt.attempt_state,
+            "question": {
+                "question_id": attempt.question_id,
+                "type": attempt.question_type,
+                "stem_md": attempt.question_text,
+                "choices": attempt.choices,
+            },
+            "student_response": f"<student_response>{escape(attempt.student_response)}</student_response>",
+            "tries": attempt.attempts_count,
+            "kc_codes": attempt.kc_codes,
+        }
+        if not ctx.protected:
+            data.update(
+                correct_answer=attempt.correct_answer, solution_md=attempt.solution
+            )
+        return data
