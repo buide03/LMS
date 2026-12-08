@@ -32,7 +32,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 | Thành phần | Công nghệ | Vai trò |
 |---|---|---|
 | Moodle | 4.5 LTS, PHP 8.2, PostgreSQL | LMS, bài đọc (Book), quiz, người dùng, vai trò |
-| `local_aitutor` | Moodle local plugin | Widget chat, web services, observers, bảng KC/mastery/memory |
+| `local_aitutor` | Moodle local plugin | Widget chat, web services, observers, bảng KC/mastery và ánh xạ bài học |
 | `lms.content` | Python CLI + Streamlit | Số hoá sách, sinh cấu trúc/KC/câu hỏi, review, export |
 | `lms.agent` | FastAPI + worker (APScheduler) | Tutor, RAG, memory, guardrails, analytics, notify |
 | `lms.core` | Python | Config, `llm.py` (Claude SDK), DB session, logging |
@@ -67,7 +67,9 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 
 ## 6. Xác thực & phân quyền
 - Widget → agent: JWT HS256 (secret chung `AITUTOR_JWT_SECRET`), claims `sub(userid), courseid, cmid, role, exp(5 phút), jti`.
-- Agent → Moodle: web service token của user dịch vụ `aitutor_service`, chỉ có quyền các hàm `local_aitutor_*` (đọc).
+- Moodle lưu secret dùng chung ở cấu hình plugin `local_aitutor/jwt_secret`.
+- Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
+  Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service chỉ công bố ba hàm đọc.
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
 
 ## 7. Mô hình LLM

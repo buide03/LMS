@@ -151,7 +151,7 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 |---|---|---|
 | **G1 Truy cập** | JWT 5 phút (jti chống replay), enrol/role, cmid ∈ course; 30 lượt/giờ/HS; ngân sách token/ngày/HS (mặc định 200k input-equivalent) | `auth.py`, Redis |
 | **G2 Đầu vào** | ≤ 2000 ký tự; redact PII; bọc `<student_message>`; phân loại bằng regex + Claude effort `low` (structured output `{label, confidence}`); `wellbeing` → phản hồi hỗ trợ + escalate tự động; `abuse` lặp 3 lần → khoá 1 giờ; `injection` → vẫn trả lời nhưng ghi `guard_event` | `guards/input_guard.py` |
-| **G3 Tool** | Pydantic validate; `get_attempt_detail` **không trả đáp án/lời giải khi attempt inprogress** (chặn cả ở web service Moodle); RAG lọc `answer_bearing`; chỉ đọc dữ liệu của chính HS; timeout 5s; lỗi → envelope `ok:false` + `is_error` | `guards/tool_policy.py`, `local_aitutor` |
+| **G3 Tool** | Pydantic validate; web service Moodle kiểm chủ lượt làm và đặt đáp án/lời giải thành `null` ở mọi trạng thái ngoài `finished`; RAG lọc `answer_bearing`; chỉ đọc dữ liệu của chính HS; timeout 5s; lỗi → envelope `ok:false` + `is_error` | `guards/tool_policy.py`, `local_aitutor` |
 | **G4 Đầu ra** | `leak_checker` khi attempt inprogress: chuẩn hoá đáp án đúng (số, phân số, biểu thức qua sympy; chữ A–D; chuỗi) và dò trong câu trả lời → nếu nghi vấn, LLM judge effort `low` xác nhận; LaTeX cân bằng; mọi `lesson:`/`video:` link tồn tại; ≤ 250 từ | `guards/output_guard.py`, `guards/leak_checker.py` |
 | **G5 Giám sát** | Log chat, tool call, usage, guard_event; dashboard tỉ lệ leak-blocked / refusal / escalation / chi phí; giáo viên duyệt ngẫu nhiên 5% hội thoại | bảng `chat_message`, `tool_call_log`, `guard_event`, `llm_usage` |
 

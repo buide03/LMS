@@ -145,6 +145,19 @@
 | `resolve_misconception` | `{memory_id, status:"resolved"}` |
 | `escalate_to_teacher` | `{escalation_id, notified:boolean}` |
 
+### 3.2 Web service Moodle dùng bởi agent
+
+- `local_aitutor_get_lesson_context(cmid)` trả `{courseid, cmid, lesson_id, title, sections:[{anchor,title}]}`.
+  Mỗi anchor khác rỗng trong `lesson_map` định danh một mục của bài. Các mục được trả theo thứ tự ghi ánh xạ.
+  Dòng anchor rỗng lưu tiêu đề bài. Nếu thiếu dòng này, Moodle dùng tên hoạt động khi có.
+- `local_aitutor_get_attempt_detail(attemptid, slot, userid)` trả
+  `{attempt_state, question_text, student_response, attempts_count, kc_codes, correct_answer, solution}`.
+  Agent lấy `userid` từ `sub` của JWT đã xác thực. Moodle kiểm tra giá trị này với chủ lượt làm bài.
+  Hai trường `correct_answer` và `solution` là `null` cho mọi trạng thái ngoài `finished`.
+  Khi đã nộp, chúng lần lượt lấy từ tóm tắt đáp án của Moodle và phản hồi chung của câu hỏi, nếu có.
+- `local_aitutor_get_enrolled_teachers(courseid)` trả danh sách `{userid, fullname, email, roles}`
+  của các tài khoản giáo viên còn hoạt động và có ghi danh hiệu lực trong khoá.
+
 ## 4. Tool của trợ lý hỏi đáp giáo viên (giai đoạn sau, chỉ đọc trừ `record_intervention`)
 
 ```json
