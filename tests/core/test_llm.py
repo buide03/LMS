@@ -15,18 +15,22 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from lms.core import llm
 from lms.core.config import Settings
+from lms.core.llm import router, usage
+from lms.core.llm.providers.anthropic import AnthropicProvider
 from lms.core.models import LLMBatch
 
-SYSTEM = [
+SYSTEM = [llm.TextPart("Trả lời ngắn gọn.", cache=True)]
+SYSTEM_WIRE = [
     {
         "type": "text",
         "text": "Trả lời ngắn gọn.",
         "cache_control": {"type": "ephemeral"},
     }
 ]
-MESSAGES = [{"role": "user", "content": "Một cộng một bằng mấy?"}]
-TOOL = {
+MESSAGES = [llm.Message("user", [llm.TextPart("Một cộng một bằng mấy?")])]
+TOOL_WIRE = {
     "name": "lookup",
+    "description": "Look up a number.",
     "input_schema": {
         "type": "object",
         "properties": {"number": {"type": "integer"}},
@@ -34,6 +38,7 @@ TOOL = {
         "additionalProperties": False,
     },
 }
+TOOL = llm.ToolSpec(**TOOL_WIRE)
 
 
 @pytest.fixture
@@ -42,11 +47,20 @@ def dependencies(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock]
     session = MagicMock()
     session.__enter__.return_value = session
     settings = Settings(
-        _env_file=None, llm_model="configured-model", llm_effort_by_task={}
+        _env_file=None,
+        anthropic_model="configured-model",
+        llm_effort_by_task={},
+        llm_default_provider="anthropic",
+        llm_provider_by_task={},
+        llm_cross_provider_fallback=False,
+        llm_pricing={},
     )
-    monkeypatch.setattr(llm, "_get_client", lambda: sdk)
-    monkeypatch.setattr(llm, "get_session", lambda: session)
-    monkeypatch.setattr(llm, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        router, "_provider", lambda _: AnthropicProvider("unused", client=sdk)
+    )
+    monkeypatch.setattr(usage, "get_session", lambda: session)
+    monkeypatch.setattr(router, "get_settings", lambda: settings)
+    monkeypatch.setattr(usage, "get_settings", lambda: settings)
     return sdk.beta.messages, session
 
 
@@ -89,11 +103,21 @@ def test_create_request_and_usage(dependencies) -> None:
     final._request_id = "req_provider"
     messages.create.return_value = final
 
-    assert llm.create("kc", system=SYSTEM, messages=MESSAGES, ref="book-1") is final
+    result = llm.create("kc", system=SYSTEM, messages=MESSAGES, ref="book-1")
+    assert (result.text, result.provider, result.request_id) == (
+        "2",
+        "anthropic",
+        "req_provider",
+    )
     assert messages.create.call_args.kwargs == {
         "model": "configured-model",
-        "system": SYSTEM,
-        "messages": MESSAGES,
+        "system": SYSTEM_WIRE,
+        "messages": [
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": MESSAGES[0].parts[0].text}],
+            }
+        ],
         "max_tokens": 16000,
         "thinking": {"type": "adaptive"},
         "output_config": {"effort": "high"},
@@ -123,11 +147,13 @@ def test_sdk_serializes_fallback_request_without_external_network(monkeypatch) -
     settings = Settings(
         _env_file=None,
         anthropic_api_key="example-test-key",
-        llm_model="configured-model",
+        anthropic_model="configured-model",
         llm_effort_by_task={},
+        llm_provider_by_task={},
+        llm_default_provider="anthropic",
     )
-    monkeypatch.setattr(llm, "get_settings", lambda: settings)
-    monkeypatch.setattr(llm, "get_session", lambda: session)
+    monkeypatch.setattr(router, "get_settings", lambda: settings)
+    monkeypatch.setattr(usage, "get_session", lambda: session)
     original_factory = anthropic.Anthropic
 
     def send(request: httpx2.Request) -> httpx2.Response:
@@ -151,15 +177,16 @@ def test_sdk_serializes_fallback_request_without_external_network(monkeypatch) -
                 **kwargs, http_client=http_client, base_url="https://example.invalid"
             )
         )
-        monkeypatch.setattr(llm.anthropic, "Anthropic", factory)
-        llm._get_client.cache_clear()
+        monkeypatch.setattr(anthropic, "Anthropic", factory)
+        router._client.cache_clear()
         try:
             result = llm.create("kc", system=SYSTEM, messages=MESSAGES)
-            assert result.id == "msg_123"
+            assert result.text == "2"
+            assert result.request_id == "req_wire_test"
             assert session.add.call_args.args[0].request_id == "req_wire_test"
             factory.assert_called_once_with(api_key="example-test-key")
         finally:
-            llm._get_client.cache_clear()
+            router._client.cache_clear()
 
 
 def test_create_tool_use_and_explicit_effort(dependencies) -> None:
@@ -170,19 +197,21 @@ def test_create_tool_use_and_explicit_effort(dependencies) -> None:
         "kc", system=SYSTEM, messages=MESSAGES, tools=[TOOL], effort="low"
     )
 
-    assert result.stop_reason == "tool_use"
+    assert result.stop == "tool_use"
     kwargs = messages.create.call_args.kwargs
     assert kwargs["output_config"]["effort"] == "low"
     assert kwargs["tool_choice"] == {"type": "auto"}
-    assert kwargs["tools"] == [{**TOOL, "strict": True}]
-    assert "strict" not in TOOL
+    assert kwargs["tools"] == [{**TOOL_WIRE, "strict": True}]
+    assert "strict" not in TOOL.input_schema
 
 
 def test_prefill_rejected_before_call(dependencies) -> None:
     messages, _ = dependencies
-    with pytest.raises(ValueError, match="must end with a user turn"):
+    with pytest.raises(ValueError, match="must end with a user or system turn"):
         llm.create(
-            "kc", system=SYSTEM, messages=[{"role": "assistant", "content": "2"}]
+            "kc",
+            system=SYSTEM,
+            messages=[llm.Message("assistant", [llm.TextPart("2")])],
         )
     messages.create.assert_not_called()
 
@@ -313,18 +342,19 @@ def test_usage_write_failure_preserves_response_and_logs_metadata(
         "ref": "book-1",
     }
 
-    with caplog.at_level(logging.ERROR, logger=llm.__name__):
+    with caplog.at_level(logging.ERROR, logger=usage.__name__):
         if mode == "create":
-            assert llm.create("tutor_chat", **kwargs) is final
+            assert llm.create("tutor_chat", **kwargs).text == "private model response"
             messages.create.assert_called_once()
         else:
             with llm.stream("tutor_chat", **kwargs) as result:
-                assert result.get_final_message() is final
-                assert result.get_final_message() is final
+                normalized = result.get_final_message()
+                assert normalized.text == "private model response"
+                assert result.get_final_message() is normalized
             source.get_final_message.assert_called_once_with()
 
     session.add.assert_called_once()
-    (record,) = [entry for entry in caplog.records if entry.name == llm.__name__]
+    (record,) = [entry for entry in caplog.records if entry.name == usage.__name__]
     assert record.levelno == logging.ERROR
     assert record.exc_info is None
     logged = record.getMessage()
@@ -343,7 +373,7 @@ def test_usage_write_failure_preserves_response_and_logs_metadata(
         "private system prompt",
         "private model response",
         "private SQL details",
-        MESSAGES[0]["content"],
+        MESSAGES[0].parts[0].text,
     ):
         assert private not in logged
 
@@ -352,19 +382,21 @@ def test_stream_uses_adaptive_thinking_and_records_once(dependencies) -> None:
     messages, session = dependencies
     stream = messages.stream.return_value.__enter__.return_value
     final = response("tool_use")
-    event = object()
-    stream.__iter__.return_value = iter([event])
-    stream.text_stream = iter(["2"])
+    event = SimpleNamespace(
+        type="content_block_delta", delta=SimpleNamespace(type="text_delta", text="2")
+    )
+    stream.__iter__.return_value = iter([event, event])
     stream.get_final_message.return_value = final
     stream.request_id = "req_stream"
 
     with llm.stream(
         "tutor_chat", system=SYSTEM, messages=MESSAGES, tools=[TOOL]
     ) as result:
-        assert list(result) == [event]
+        assert next(iter(result)) == llm.StreamEvent("text_delta", "2")
         assert list(result.text_stream) == ["2"]
-        assert result.get_final_message() is final
-        assert result.get_final_message() is final
+        normalized = result.get_final_message()
+        assert normalized.stop == "tool_use"
+        assert result.get_final_message() is normalized
 
     kwargs = messages.stream.call_args.kwargs
     assert kwargs["max_tokens"] == 64000
@@ -372,7 +404,9 @@ def test_stream_uses_adaptive_thinking_and_records_once(dependencies) -> None:
     assert kwargs["output_config"] == {"effort": "low"}
     assert kwargs["betas"] == ["server-side-fallback-2026-07-01"]
     assert kwargs["fallbacks"] == "default"
-    assert kwargs["tools"] == [{**TOOL, "strict": True, "eager_input_streaming": True}]
+    assert kwargs["tools"] == [
+        {**TOOL_WIRE, "strict": True, "eager_input_streaming": True}
+    ]
     assert kwargs["tool_choice"] == {"type": "auto"}
     stream.get_final_message.assert_called_once_with()
     session.add.assert_called_once()
@@ -410,10 +444,21 @@ def batch_result(
     )
 
 
+def neutral_batch_result(dependencies, raw: BetaMessageBatchIndividualResponse):
+    messages, session = dependencies
+    session.get.return_value = LLMBatch(
+        id="batch_123", task="ocr", provider="anthropic", refs={raw.custom_id: None}
+    )
+    messages.batches.results.return_value.__iter__.return_value = [raw]
+    return llm.batch_results("batch_123")[raw.custom_id]
+
+
 @pytest.mark.parametrize("stop_reason", ["end_turn", "tool_use"])
-def test_unwrap_batch_success_returns_message(stop_reason: str) -> None:
-    result = batch_result("first", response(stop_reason)).result
-    assert llm.unwrap_batch_result(result) is result.message
+def test_unwrap_batch_success_returns_message(dependencies, stop_reason: str) -> None:
+    raw = batch_result("first", response(stop_reason))
+    result = neutral_batch_result(dependencies, raw)
+    assert llm.unwrap_batch_result(result) is result.response
+    assert result.response.stop == stop_reason
 
 
 @pytest.mark.parametrize(
@@ -425,15 +470,16 @@ def test_unwrap_batch_success_returns_message(stop_reason: str) -> None:
     ],
 )
 def test_parse_batch_result_checks_stop_before_parsing_valid_json(
-    stop_reason: str, error: type[llm.LLMError]
+    dependencies, stop_reason: str, error: type[llm.LLMError]
 ) -> None:
-    result = batch_result("first", response(stop_reason, text='{"number":2}')).result
+    raw = batch_result("first", response(stop_reason, text='{"number":2}'))
+    result = neutral_batch_result(dependencies, raw)
     with pytest.raises(error):
         llm.parse_batch_result(result, Answer)
 
 
-def test_unwrap_batch_result_exposes_provider_error() -> None:
-    result = BetaMessageBatchIndividualResponse.model_validate(
+def test_unwrap_batch_result_exposes_provider_error(dependencies) -> None:
+    raw = BetaMessageBatchIndividualResponse.model_validate(
         {
             "custom_id": "first",
             "result": {
@@ -448,7 +494,8 @@ def test_unwrap_batch_result_exposes_provider_error() -> None:
                 },
             },
         }
-    ).result
+    )
+    result = neutral_batch_result(dependencies, raw)
 
     with pytest.raises(llm.LLMBatchItemError, match="invalid_request_error") as error:
         llm.unwrap_batch_result(result)
@@ -460,23 +507,27 @@ def test_unwrap_batch_result_exposes_provider_error() -> None:
 
 @pytest.mark.parametrize("status", ["canceled", "expired"])
 def test_unwrap_batch_result_raises_distinct_error_for_unfinished_item(
+    dependencies,
     status: str,
 ) -> None:
-    result = BetaMessageBatchIndividualResponse.model_validate(
+    raw = BetaMessageBatchIndividualResponse.model_validate(
         {"custom_id": "first", "result": {"type": status}}
-    ).result
+    )
+    result = neutral_batch_result(dependencies, raw)
     with pytest.raises(llm.LLMBatchItemNotCompleted, match=status) as error:
         llm.unwrap_batch_result(result)
     assert error.value.status == status
 
 
-def test_parse_batch_result_validates_json() -> None:
-    result = batch_result("first", response(text='{"number":2}')).result
+def test_parse_batch_result_validates_json(dependencies) -> None:
+    raw = batch_result("first", response(text='{"number":2}'))
+    result = neutral_batch_result(dependencies, raw)
     assert llm.parse_batch_result(result, Answer) == Answer(number=2)
 
 
-def test_parse_batch_result_rejects_json_with_wrong_schema() -> None:
-    result = batch_result("first", response(text='{"number":"not an integer"}')).result
+def test_parse_batch_result_rejects_json_with_wrong_schema(dependencies) -> None:
+    raw = batch_result("first", response(text='{"number":"not an integer"}'))
+    result = neutral_batch_result(dependencies, raw)
     with pytest.raises(llm.LLMParseError, match="did not match Answer"):
         llm.parse_batch_result(result, Answer)
 
@@ -489,6 +540,7 @@ def test_batch_results_match_custom_ids_and_write_idempotently(dependencies) -> 
     )
     assert batch_id == "batch_123"
     metadata = session.add.call_args.args[0]
+    assert metadata.provider == "anthropic"
     assert metadata.refs == {"first": "ref-first", "second": "ref-second"}
     params = messages.batches.create.call_args.kwargs
     assert [request["custom_id"] for request in params["requests"]] == [
@@ -507,10 +559,11 @@ def test_batch_results_match_custom_ids_and_write_idempotently(dependencies) -> 
     decoder.__iter__.return_value = [second, first]
     session.get.return_value = metadata
 
-    assert llm.batch_results(batch_id) == {
-        "first": first.result,
-        "second": second.result,
-    }
+    results = llm.batch_results(batch_id)
+    assert list(results) == ["second", "first"]
+    assert llm.unwrap_batch_result(results["second"]).request_id == "msg_second"
+    with pytest.raises(llm.LLMRefusal):
+        llm.unwrap_batch_result(results["first"])
     session.get.assert_called_once_with(LLMBatch, batch_id)
     statement, rows = session.execute.call_args.args
     assert "ON CONFLICT (batch_id, request_id) DO NOTHING" in str(statement)
@@ -528,14 +581,14 @@ def test_batch_results_match_custom_ids_and_write_idempotently(dependencies) -> 
 def test_batch_error_results_do_not_create_usage(dependencies) -> None:
     messages, session = dependencies
     session.get.return_value = LLMBatch(
-        id="batch_123", task="ocr", refs={"first": None}
+        id="batch_123", task="ocr", provider="anthropic", refs={"first": None}
     )
     expired = BetaMessageBatchIndividualResponse.model_validate(
         {"custom_id": "first", "result": {"type": "expired"}}
     )
     messages.batches.results.return_value.__iter__.return_value = [expired]
 
-    assert llm.batch_results("batch_123") == {"first": expired.result}
+    assert llm.batch_results("batch_123") == {"first": llm.BatchItemResult("expired")}
     session.execute.assert_not_called()
 
 
@@ -552,7 +605,7 @@ def test_batch_metadata_failure_exposes_submitted_id(dependencies) -> None:
     messages.batches.create.return_value = SimpleNamespace(id="batch_123")
     session.add.side_effect = SQLAlchemyError()
 
-    with pytest.raises(llm.LLMBatchError, match="Claude accepted batch batch_123"):
+    with pytest.raises(llm.LLMBatchError, match="anthropic accepted batch batch_123"):
         llm.batch_submit("ocr", [batch_request("first")])
 
 
@@ -568,7 +621,7 @@ def test_batch_results_require_metadata(dependencies) -> None:
 def test_batch_rejects_incomplete_or_inconsistent_results(dependencies, ids) -> None:
     messages, session = dependencies
     session.get.return_value = LLMBatch(
-        id="batch_123", task="ocr", refs={"first": None}
+        id="batch_123", task="ocr", provider="anthropic", refs={"first": None}
     )
     decoder = messages.batches.results.return_value
     decoder.__iter__.return_value = [

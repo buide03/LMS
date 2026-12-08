@@ -22,7 +22,7 @@ src/lms/core/llm/
     └── openai.py        # adapter mới
 ```
 
-`Provider` protocol: `create(req) -> LLMResponse`, `stream(req) -> ContextManager[LLMStream]`, `batch_submit(task, reqs) -> batch_id`, `batch_results(batch_id) -> dict[custom_id, BatchItemResult]`.
+`Provider` nhận request đã được router xác định model và effort. Adapter cung cấp `create(req)`, `stream(req)`, `batch_submit(requests_by_id)` và `batch_results(batch_id)`. Router trả `dict[custom_id, BatchItemResult]` từ API công khai và dùng metadata đã lưu để khôi phục trạng thái cho các ID vắng mặt khi OpenAI kết thúc batch ở trạng thái `expired` hoặc `cancelled`. Batch hoàn thành phải có đủ ID. [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch)
 
 ## 3. Kiểu trung lập (`types.py`)
 
@@ -40,6 +40,7 @@ src/lms/core/llm/
 | `BatchItemResult` | `status: succeeded \| errored \| canceled \| expired`, `response \| error` | `unwrap_batch_result` / `parse_batch_result` hoạt động trên kiểu này |
 
 Refusal và cắt cụt **không** là giá trị `stop` mà luôn raise `LLMRefusal` / `LLMTruncated` (giữ hành vi hiện tại).
+Trong batch, provider có thể xử lý request thành công nhưng model từ chối hoặc hết token. Item giữ trạng thái `succeeded` cùng lỗi trung lập, và `unwrap_batch_result` / `parse_batch_result` raise lỗi đó khi đọc item.
 
 ## 4. Routing & cấu hình
 
@@ -54,6 +55,7 @@ LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier 
 - Router trả `(provider, model, effort)` cho mỗi task; thiếu key của provider được chọn → `LLMError` rõ ràng ngay khi gọi.
 - **Một hội thoại gắn với một provider** (Tutor session lưu `provider` khi mở phiên). Không đổi provider giữa hội thoại vì `provider_state` không chuyển được.
 - **Fallback chéo provider**: mặc định **tắt**. Có thể bật cho task không trạng thái (`ocr`, `question_extraction`, `kc`, `eval_judge`) qua `LLM_CROSS_PROVIDER_FALLBACK=true`: khi refusal hoặc lỗi 5xx sau retry của SDK → gọi lại 1 lần bằng provider còn lại, ghi `llm_usage` cả hai lượt.
+- Fallback chéo áp dụng cho lời gọi có một lượt user gồm văn bản hoặc ảnh, không khai báo tool và không chỉ định `provider=`. Với stream, fallback chỉ diễn ra trước khi caller nhận event đầu tiên. Batch dùng một provider đã lưu lúc submit. Nếu lỗi HTTP không có usage, bản ghi cho lượt fallback tương ứng có số token bằng 0.
 
 ## 5. Ánh xạ hành vi theo provider
 
@@ -71,14 +73,16 @@ LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier 
 | Caching | `cache_control` tại `TextPart(cache=True)` | tự động theo tiền tố; có thể đặt `prompt_cache_key` ổn định theo (task, lesson) |
 | Fallback | server-side `fallbacks: "default"` (không dùng trong batch) | không có; dùng fallback chéo (mục 4) nếu bật |
 | Batch | Message Batches API | Batch API (file JSONL, `custom_id`, endpoint Responses) |
-| Lưu dữ liệu phía provider | – | `store=false` cho mọi request (có dữ liệu học sinh); giữ ngữ cảnh lập luận theo cách tài liệu OpenAI khuyến nghị cho `store=false` |
+| Lưu dữ liệu phía provider | – | `store=false` cho mọi request; nhận `reasoning.encrypted_content` và gửi lại các item trong `response.output` cùng lịch sử ở lượt kế tiếp. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) |
 | Ảnh | khối `image` base64 | `input_image` (data URL) |
 
 Ràng buộc schema tool/structured output trong 05-tool-specs (`additionalProperties: false`, mọi trường trong `required`, tuỳ chọn = `[T, "null"]`, không ràng buộc số/độ dài) **tương thích strict mode của cả hai provider** — giữ nguyên.
+Adapter Claude lưu nguyên lượt assistant. Khi có server-side fallback giữa lượt, adapter giữ vị trí khối `fallback` và loại các khối mà Claude không cho phép gửi lại trước điểm chuyển model. Tool call của model cũ bị loại khỏi `tool_calls`. [Claude refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback#continuing-the-conversation)
 
 ## 6. Usage & chi phí
 - Migration thêm cột `provider` (NOT NULL, mặc định `anthropic` cho dữ liệu cũ) và `reasoning_tokens` vào `aitutor.llm_usage`; `llm_batches` thêm `provider`.
 - Ước tính chi phí theo bảng giá cấu hình của provider đó; batch nhân `batch_multiplier` của provider.
+- `input_tokens` đếm token input thông thường. Adapter OpenAI tách token đọc và ghi cache khỏi tổng input; `reasoning_tokens` thuộc tổng output và đã được tính phí output. Điền bảng giá OpenAI theo model đã chọn để có ước tính chi phí. Giá mặc định bằng 0. [OpenAI Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 
 ## 7. Kiểm thử & đánh giá
 - Unit test mỗi adapter bằng mock transport của SDK tương ứng: request gửi đi đúng ánh xạ ở mục 5; refusal/cắt cụt/lỗi map đúng lỗi trung lập; tool loop 2 lượt; ảnh; structured output; batch khớp `custom_id`.

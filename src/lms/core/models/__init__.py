@@ -29,10 +29,12 @@ class LLMUsage(Base):
     task: Mapped[str] = mapped_column(Text)
     ref: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text, server_default="anthropic")
     request_id: Mapped[str] = mapped_column(Text)
     batch_id: Mapped[str | None] = mapped_column(Text)
     input_tokens: Mapped[int] = mapped_column(BigInteger)
     output_tokens: Mapped[int] = mapped_column(BigInteger)
+    reasoning_tokens: Mapped[int] = mapped_column(BigInteger, server_default="0")
     cache_creation_input_tokens: Mapped[int] = mapped_column(BigInteger)
     cache_read_input_tokens: Mapped[int] = mapped_column(BigInteger)
     stop_reason: Mapped[str | None] = mapped_column(Text)
@@ -46,4 +48,5 @@ class LLMBatch(Base):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     task: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text, server_default="anthropic")
     refs: Mapped[dict[str, str | None]] = mapped_column(JSONB)
