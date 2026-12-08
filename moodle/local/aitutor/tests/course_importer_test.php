@@ -233,6 +233,8 @@ final class course_importer_test extends \advanced_testcase {
         global $DB;
 
         $this->resetAfterTest();
+        // The importer owns a real transaction; PHPUnit's outer test transaction would turn its rollback into a no-op.
+        $this->preventResetByRollback();
         $this->setAdminUser();
         $course = $this->getDataGenerator()->create_course();
         $directory = $this->copy_fixture();
