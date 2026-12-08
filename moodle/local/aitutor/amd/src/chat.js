@@ -60,7 +60,11 @@ const appendInline = (parent, text, context, bold = true) => {
             const link = document.createElement('a');
             const url = new URL(context.bookUrl);
             url.searchParams.set('id', cmid);
-            if (Number(cmid) === context.cmid) {
+            const chapterId = context.chapterIds?.[cmid + '#' + anchor];
+            if (chapterId) {
+                url.searchParams.set('chapterid', chapterId);
+            }
+            if (Number(cmid) === context.cmid && document.getElementById(anchor)) {
                 link.dataset.lessonAnchor = anchor;
                 link.href = '#' + encodeURIComponent(anchor);
             } else {
@@ -365,3 +369,4 @@ export const init = async(context) => {
     });
     widget.hidden = false;
 };
+

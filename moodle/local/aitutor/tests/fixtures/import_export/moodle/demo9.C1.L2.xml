@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="category">
+    <category><text>$course$/demo9/demo9.C1.L2</text></category>
+  </question>
+  <question type="shortanswer">
+    <name><text>demo9.C1.L2.Q001</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Điền tên phép toán ngược với bình phương (số không âm).</p>]]></text></questiontext>
+    <generalfeedback format="html"><text><![CDATA[<p>Lời giải tổng hợp.</p>]]></text></generalfeedback>
+    <idnumber>demo9.C1.L2.Q001</idnumber>
+    <usecase>0</usecase>
+    <answer fraction="100" format="plain_text"><text>căn bậc hai</text></answer>
+    <tags>
+      <tag><text>kc:G9.C1.L2.K1</text></tag>
+      <tag><text>lms_qid:demo9.C1.L2.Q001</text></tag>
+    </tags>
+  </question>
+  <question type="essay">
+    <name><text>demo9.C1.L2.Q002</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Giải thích vì sao căn bậc hai của 25 bằng 5.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text><![CDATA[<p>Lời giải tổng hợp.</p>]]></text></generalfeedback>
+    <idnumber>demo9.C1.L2.Q002</idnumber>
+    <responseformat>editor</responseformat>
+    <attachments>1</attachments>
+    <tags>
+      <tag><text>kc:G9.C1.L2.K1</text></tag>
+      <tag><text>lms_qid:demo9.C1.L2.Q002</text></tag>
+    </tags>
+  </question>
+</quiz>
+

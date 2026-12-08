@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 30">
+  <path d="M5 10h110m-80-4v8m50-8v8" stroke="black" fill="none"/>
+  <text x="32" y="26">0</text>
+  <text x="82" y="26">1</text>
+</svg>
+

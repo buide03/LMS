@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<quiz>
+  <question type="category">
+    <category><text>$course$/demo9/demo9.C1.L1</text></category>
+  </question>
+  <question type="multichoice">
+    <name><text>demo9.C1.L1.Q001</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Căn bậc hai số học của 4 là bao nhiêu?</p>]]></text></questiontext>
+    <generalfeedback format="html"><text><![CDATA[<p>Lời giải tổng hợp.</p>]]></text></generalfeedback>
+    <single>true</single>
+    <shuffleanswers>false</shuffleanswers>
+    <answernumbering>ABCD</answernumbering>
+    <answer fraction="100" format="html"><text>2</text></answer>
+    <answer fraction="0" format="html"><text>4</text></answer>
+    <tags>
+      <tag><text>kc:G9.C1.L1.K1</text></tag>
+      <tag><text>lms_qid:demo9.C1.L1.Q001</text></tag>
+    </tags>
+  </question>
+  <question type="numerical">
+    <name><text>demo9.C1.L1.Q002</text></name>
+    <questiontext format="html"><text><![CDATA[<p>Tính căn bậc hai số học của 9.</p>]]></text></questiontext>
+    <generalfeedback format="html"><text><![CDATA[<p>Lời giải tổng hợp.</p>]]></text></generalfeedback>
+    <idnumber>demo9.C1.L1.Q002</idnumber>
+    <answer fraction="100" format="moodle_auto_format"><text>3</text><tolerance>0.01</tolerance></answer>
+    <tags>
+      <tag><text>kc:G9.C1.L1.K1</text></tag>
+      <tag><text>lms_qid:demo9.C1.L1.Q002</text></tag>
+    </tags>
+  </question>
+</quiz>
+

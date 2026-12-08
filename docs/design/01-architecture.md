@@ -60,7 +60,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 ```
 
 ## 5. Luồng dữ liệu chính
-1. **Xuất bản nội dung**: PDF → pipeline → review → export → importer tạo Course/Book/Quiz/Question bank + bảng KC trong Moodle; đồng thời RAG ingest lesson pack.
+1. **Xuất bản nội dung** đi từ PDF qua pipeline, review và export. Importer đưa bài đọc, quiz, câu hỏi và KC vào một khoá học Moodle có sẵn. RAG dùng lesson pack và `moodle_map.json` để gắn ID Moodle.
 2. **Học sinh học**: mở trang đọc Book hoặc trang làm/xem lại Quiz → Moodle chèn widget nếu plugin đã bật, có URL agent và người dùng có `local/aitutor:use` ở hoạt động đó. Widget lấy JWT qua AJAX rồi gửi yêu cầu SSE đến `POST /tutor/chat`. Agent dùng Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
 3. **Sự kiện**: observer Moodle → webhook agent (`/events`) → cập nhật mastery, re-index RAG.
 4. **Thống kê**: worker chạy workflow theo lịch → đọc dữ liệu Moodle + agent → báo cáo → outbox → kênh thông báo.
@@ -106,3 +106,4 @@ mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi ti�
 ## 8. Triển khai
 - `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).
 - Backup: pg_dump hằng ngày + moodledata.
+
