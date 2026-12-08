@@ -52,6 +52,20 @@ class OCRBatch(BaseModel):
     results_saved: bool = False
 
 
+class ManifestLesson(BaseModel):
+    steps: dict[str, StepStatus]
+    input_sha256: Digest | None = None
+    error: str | None = None
+
+
+class KcBatch(BaseModel):
+    batch_id: str
+    lesson_id: str
+    custom_id: str
+    input_sha256: Digest
+    results_saved: bool = False
+
+
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -60,6 +74,8 @@ class Manifest(BaseModel):
     pages: list[ManifestPage] = Field(default_factory=list)
     source_sha256: Digest | None = None
     batch: OCRBatch | None = None
+    lessons: dict[str, ManifestLesson] = Field(default_factory=dict)
+    kc_batch: KcBatch | None = None
 
     @model_validator(mode="after")
     def check_page_numbers(self) -> "Manifest":

@@ -94,6 +94,30 @@ class KcItem(BaseModel):
     example_block_ids: list[str] = Field(default_factory=list)
 
 
+class Kc(KcItem):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    section_anchors: list[str] = Field()
+    prerequisites: list[str] = Field()
+    common_mistakes: list[str] = Field()
+    example_block_ids: list[str] = Field()
+
+
+class GoalCoverage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    goal_index: int
+    kc_codes: list[str]
+
+
+class KcProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    lesson_id: str
+    kcs: list[Kc]
+    goal_coverage: list[GoalCoverage]
+
+
 class LessonPackChapter(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

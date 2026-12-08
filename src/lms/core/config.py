@@ -14,6 +14,7 @@ DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "ocr": "medium",
     "question_extraction": "medium",
     "kc": "high",
+    "kc_extract": "high",
     "tutor_chat": "low",
     "tutor_explain": "medium",
     "input_guard": "low",
