@@ -49,7 +49,7 @@ final class services_test extends \advanced_testcase {
     }
 
     /**
-     * Every declared function is read-only, resolvable and part of local_aitutor_service.
+     * The restricted agent service contains only the three read-only functions.
      */
     public function test_functions_are_read_only_and_in_service(): void {
         [$functions, $services] = $this->load_services();
@@ -59,7 +59,7 @@ final class services_test extends \advanced_testcase {
             'local_aitutor_get_attempt_detail',
             'local_aitutor_get_enrolled_teachers',
         ];
-        $this->assertEqualsCanonicalizing($expected, array_keys($functions));
+        $this->assertEqualsCanonicalizing([...$expected, 'local_aitutor_get_token'], array_keys($functions));
 
         $service = null;
         foreach ($services as $candidate) {
@@ -72,13 +72,30 @@ final class services_test extends \advanced_testcase {
         $this->assertSame(1, $service['restrictedusers']);
         $this->assertSame('local/aitutor:manage', $service['requiredcapability']);
 
-        foreach ($functions as $name => $definition) {
+        foreach ($service['functions'] as $name) {
+            $definition = $functions[$name];
             $this->assertSame('read', $definition['type'], $name);
             $this->assertFalse($definition['ajax'], $name);
             $this->assertTrue(class_exists($definition['classname']), $name);
             $info = \core_external\external_api::external_function_info($name);
             $this->assertNotEmpty($info->parameters_desc, $name);
         }
+    }
+
+    /**
+     * Token issuance is available only to Moodle sessions through AJAX.
+     */
+    public function test_token_is_an_ajax_function_outside_the_agent_service(): void {
+        [$functions, $services] = $this->load_services();
+
+        $definition = $functions['local_aitutor_get_token'];
+        $this->assertTrue($definition['ajax']);
+        $this->assertSame('local/aitutor:use', $definition['capabilities']);
+        foreach ($services as $service) {
+            $this->assertNotContains('local_aitutor_get_token', $service['functions']);
+        }
+        $info = \core_external\external_api::external_function_info('local_aitutor_get_token');
+        $this->assertArrayHasKey('cmid', $info->parameters_desc->keys);
     }
 
     /**

@@ -25,6 +25,7 @@ htmlcov/
 
 # Node / Moodle build
 node_modules/
+!moodle/local/aitutor/amd/build/
 
 # Eval outputs
 evals/**/results/

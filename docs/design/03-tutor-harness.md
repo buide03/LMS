@@ -8,7 +8,7 @@ Code: `src/lms/agent/{tutor,rag,memory,guards}/`. Tool spec: [05-tool-specs.md](
 
 ```
 POST /tutor/chat  (SSE)
-body: {session_id, mode: reading|exercise, message, lesson_ref?, attempt_id?, slot?, upload_id?}
+body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_id?, slot?, upload_id?}
  1. G1 auth.py      JWT hợp lệ; enrol; cmid ∈ course; rate limit 30 lượt/giờ; ngân sách token/ngày (Redis)
  2. G2 input_guard  ≤ 2000 ký tự; redact PII; phân loại {on_topic, off_topic, wellbeing, abuse, injection}
                     wellbeing → phản hồi hỗ trợ soạn sẵn + escalate_to_teacher tự động (không hỏi model)
@@ -26,6 +26,10 @@ body: {session_id, mode: reading|exercise, message, lesson_ref?, attempt_id?, sl
  6. Trả về: mode reading → stream token; mode exercise & attempt inprogress → kiểm xong mới gửi
  7. Hậu xử lý (async): log chat/tool/usage/guard_event; cập nhật hint_level; memory.writer khi phiên kết thúc
 ```
+
+Widget Moodle gửi `cmid` của trang hiện tại. Trên Quiz, widget gửi `attempt_id` và `slot` của câu hỏi được chọn qua liên kết, thao tác hoặc focus, mặc định là câu đầu tiên trên trang. Agent phải kiểm tra các ID này theo JWT và dữ liệu Moodle.
+
+Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới ID trên trang hiện tại nếu `cmid` trùng nhau, hoặc mở `/mod/book/view.php?id=<cmid>#<anchor>`.
 
 - Xử lý `stop_reason`: `refusal` → câu trả lời từ chối nhẹ nhàng + log `guard_event`; `max_tokens` → retry 1 lần với max_tokens gấp đôi (không chạy tool của lượt bị cắt); `tool_use` → chạy tool.
 - Phiên kết thúc khi: học sinh đóng widget, 20 phút không hoạt động, hoặc > 40 lượt (mở phiên mới, mang theo tóm tắt).

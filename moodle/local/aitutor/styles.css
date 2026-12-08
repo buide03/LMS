@@ -1,0 +1,19 @@
+/* Floating chat stays clear of the page content and fits narrow viewports. */
+.local-aitutor-chat {
+    inset-inline-end: 1rem;
+    bottom: 1rem;
+    z-index: 1030;
+}
+
+#local-aitutor-panel {
+    width: min(25rem, calc(100vw - 2rem));
+}
+
+.local-aitutor-chat .local-aitutor-messages {
+    max-height: min(22rem, 45vh);
+    overflow-wrap: anywhere;
+}
+
+.local-aitutor-chat [data-region="status"]:empty {
+    display: none;
+}
