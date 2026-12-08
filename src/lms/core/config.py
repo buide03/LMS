@@ -1,5 +1,6 @@
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
     postgres_user: str = "lms"
     postgres_password: SecretStr | None = None
     redis_url: str = "redis://localhost:6379/0"
+    lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     llm_model: str = "claude-opus-5-5"
     llm_effort_by_task: dict[str, Effort] = Field(default_factory=dict)

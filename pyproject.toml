@@ -11,8 +11,11 @@ dependencies = [
     "psycopg[binary]",
     "pydantic>=2",
     "pydantic-settings",
+    "pymupdf-lite",
+    "pyyaml",
     "redis",
     "sqlalchemy>=2",
+    "typer",
     "uvicorn",
 ]
 
