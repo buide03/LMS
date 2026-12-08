@@ -272,6 +272,8 @@ class course_importer {
         $section = $existing
             ? $DB->get_record('course_sections', ['id' => $existing->section], '*', MUST_EXIST)
             : course_create_section($course);
+        // A section created inside this request is missing from the cached modinfo until the cache is rebuilt.
+        rebuild_course_cache($course->id, true);
         if ($section->name !== $lesson['title']) {
             course_update_section($course, $section, ['name' => $lesson['title']]);
         }
