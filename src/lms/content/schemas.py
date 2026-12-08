@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from math import isfinite
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -116,6 +117,122 @@ class KcProposal(BaseModel):
     lesson_id: str
     kcs: list[Kc]
     goal_coverage: list[GoalCoverage]
+
+
+QuestionType = Literal["mcq", "numeric", "short", "essay"]
+QuestionSourceKind = Literal[
+    "example", "practice", "application", "question", "exercise"
+]
+AnswerSource = Literal["book_solution", "book_answer_key", "ai_generated", "none"]
+
+
+class Choice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: str
+    text_md: str
+
+
+class Answer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["choice", "numeric", "expression", "text", "none"]
+    value: str | None
+    tolerance: float | None
+
+    @model_validator(mode="after")
+    def check_value(self) -> "Answer":
+        value = self.value
+        if self.kind == "none":
+            if value is not None:
+                raise ValueError("An absent answer must have a null value")
+        elif not value or not value.strip():
+            raise ValueError("An answer requires a value")
+        elif self.kind == "numeric" and (
+            not re.fullmatch(
+                r"[+-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:[eE][+-]?[0-9]+)?",
+                value.strip(),
+            )
+            or not isfinite(float(value.replace(",", ".")))
+        ):
+            raise ValueError("Numeric answers require a finite number")
+        if self.tolerance is not None and (
+            self.kind != "numeric" or not isfinite(self.tolerance) or self.tolerance < 0
+        ):
+            raise ValueError(
+                "Tolerance must be a finite nonnegative number for numeric answers"
+            )
+        return self
+
+
+class Source(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: QuestionSourceKind
+    page_no: int
+    block_ids: list[str]
+    label: str | None
+
+
+def check_choices(question_type: QuestionType, choices: list[Choice]) -> None:
+    if question_type == "mcq":
+        keys = [choice.key for choice in choices]
+        if (
+            len(keys) < 2
+            or len(set(keys)) != len(keys)
+            or any(not re.fullmatch(r"[A-Z]", key) for key in keys)
+            or any(not choice.text_md.strip() for choice in choices)
+        ):
+            raise ValueError("MCQ requires at least two distinct, nonempty choices")
+    elif choices:
+        raise ValueError("Only MCQ can have choices")
+
+
+def check_question_answer(
+    question_type: QuestionType, choices: list[Choice], answer: Answer
+) -> None:
+    if answer.kind == "none":
+        return
+    if question_type == "mcq":
+        if answer.kind != "choice" or answer.value not in {
+            choice.key for choice in choices
+        }:
+            raise ValueError(
+                "MCQ requires exactly one answer key present in its choices"
+            )
+    elif question_type == "numeric" and answer.kind != "numeric":
+        raise ValueError("Numeric questions require a numeric answer")
+    elif question_type != "mcq" and answer.kind == "choice":
+        raise ValueError("Only MCQ can have a choice answer")
+
+
+class QuestionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    question_id: str
+    group_id: str | None
+    lesson_id: str
+    source: Source
+    type: QuestionType
+    stem_md: str
+    choices: list[Choice]
+    answer: Answer
+    solution_md: str | None
+    answer_source: AnswerSource
+    needs_verification: bool
+    kc_codes: list[str]
+    difficulty: Difficulty
+    figure_assets: list[str]
+
+    @model_validator(mode="after")
+    def check_item(self) -> "QuestionItem":
+        check_choices(self.type, self.choices)
+        check_question_answer(self.type, self.choices, self.answer)
+        if (self.answer.kind == "none") != (self.answer_source == "none"):
+            raise ValueError("Answer and answer source must agree")
+        if self.answer_source == "ai_generated" and not self.needs_verification:
+            raise ValueError("AI-generated answers require verification")
+        return self
 
 
 class LessonPackChapter(BaseModel):
