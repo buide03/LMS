@@ -19,7 +19,7 @@ test:
 	uv run --locked pytest
 
 eval:
-	@echo no evals yet
+	uv run --locked python -m evals.run_evals --suite content
 
 fmt:
 	uv run --locked ruff format .
