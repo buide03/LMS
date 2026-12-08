@@ -1,5 +1,7 @@
 # LMS Toán THCS – Moodle + AI Tutor
 
+[![Python CI](https://github.com/buide03/LMS/actions/workflows/python.yml/badge.svg?branch=main)](https://github.com/buide03/LMS/actions/workflows/python.yml)
+
 Hệ thống học tập Toán THCS xây trên Moodle, gồm:
 
 - **Content pipeline**: số hoá sách giáo khoa PDF scan thành bài học có cấu trúc (chương → bài → mục), Knowledge Components (KC) và ngân hàng câu hỏi; giáo viên duyệt trước khi xuất bản.

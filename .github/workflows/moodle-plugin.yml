@@ -1,0 +1,93 @@
+name: Moodle plugin CI
+
+on:
+  pull_request:
+    paths: ['moodle/**']
+  push:
+    branches: [main]
+    paths: ['moodle/**']
+
+permissions:
+  contents: read
+
+jobs:
+  detect-plugin:
+    name: Check for Moodle plugin
+    runs-on: ubuntu-24.04
+    outputs:
+      present: ${{ steps.plugin.outputs.present }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: plugin
+        name: Check for moodle/local/aitutor
+        shell: bash
+        run: |
+          if [[ -d moodle/local/aitutor ]]; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: Moodle plugin checks
+    needs: detect-plugin
+    if: needs.detect-plugin.outputs.present == 'true'
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: moodle-ci-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      # Keep the repository's moodle directory separate from the CI checkout of Moodle core.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.2"
+          extensions: curl, gd, intl, mbstring, pgsql, soap, xml, zip
+          ini-values: max_input_vars=5000
+          tools: composer:v2
+          coverage: none
+
+      - name: Install Moodle Plugin CI
+        run: |
+          composer create-project --no-interaction --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci '^4'
+          printf '%s\n' "$PWD/ci/bin" "$PWD/ci/vendor/bin" >> "$GITHUB_PATH"
+
+      - name: Install Moodle and the plugin
+        env:
+          DB: pgsql
+          MOODLE_BRANCH: MOODLE_405_STABLE
+        run: >
+          moodle-plugin-ci install --plugin ./source/moodle/local/aitutor
+          --db-host=127.0.0.1 --db-user=postgres --db-pass=moodle-ci-postgres
+
+      - name: Check Moodle coding style
+        run: moodle-plugin-ci phpcs --max-warnings 0
+
+      - name: Check PHPDoc
+        run: moodle-plugin-ci phpdoc --max-warnings 0
+
+      - name: Validate plugin structure
+        run: moodle-plugin-ci validate
+
+      - name: Run PHPUnit
+        run: moodle-plugin-ci phpunit --fail-on-warning

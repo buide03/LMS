@@ -29,6 +29,8 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = '-m "not live"'
+markers = ["live: tests that require live external services and are excluded by default"]
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint]
