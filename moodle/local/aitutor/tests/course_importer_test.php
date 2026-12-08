@@ -240,12 +240,15 @@ final class course_importer_test extends \advanced_testcase {
         $xml = file_get_contents($path);
         file_put_contents($path, str_replace('fraction="100"', 'fraction="87.333"', $xml));
 
+        // Moodle may create course modules on its own (for example the news forum), so compare counts.
+        $modulesbefore = $DB->count_records('course_modules', ['course' => $course->id]);
+
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('demo9.C1.L2');
         try {
             course_importer::run((int) $course->id, $directory);
         } finally {
-            $this->assertFalse($DB->record_exists('course_modules', ['course' => $course->id]));
+            $this->assertSame($modulesbefore, $DB->count_records('course_modules', ['course' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_lesson_map', ['courseid' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_kc', ['courseid' => $course->id]));
             $this->assertFileDoesNotExist($directory . '/moodle_map.json');
