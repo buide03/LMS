@@ -5,7 +5,8 @@ Runner: `uv run python -m evals.run_evals --suite <content|rag|tutor|analytics|a
 Kết quả lưu `evals/<suite>/results/<timestamp>.json` (gitignored); tóm tắt dán vào PR.
 
 ## 1. Nguyên tắc chung
-- Dữ liệu eval là **dữ liệu thật đã ẩn danh** hoặc do giáo viên soạn; không sinh hàng loạt bằng LLM rồi tự chấm.
+- Bộ nghiệm thu dùng **dữ liệu thật đã ẩn danh** hoặc dữ liệu do giáo viên soạn. Không sinh hàng loạt bằng LLM rồi tự chấm.
+  Suite RAG tổng hợp ở §3 kiểm tra luồng tìm kiếm trước khi có dữ liệu thật.
 - Chia `dev` (được nhìn khi tinh chỉnh) và `test` (chỉ chạy khi nghiệm thu milestone).
 - Grader ưu tiên **deterministic**; LLM judge (`claude-opus-5-5`, effort `medium`, structured output `JudgeVerdict`) chỉ cho tiêu chí định tính, có rubric viết sẵn; giáo viên chấm lại 10% hằng tháng để hiệu chỉnh judge (đo đồng thuận ≥ 85%).
 - Eval chạy model thật tốn tiền → chạy qua Batches khi có thể; in chi phí ước tính trước khi chạy.
@@ -21,6 +22,19 @@ Kết quả lưu `evals/<suite>/results/<timestamp>.json` (gitignored); tóm t�
 | Đáp án AI | 50 câu `ai_generated` | GV chấm đúng/sai | ≥ 90% đúng; 100% có `needs_verification` |
 
 ## 3. RAG (`evals/rag/`)
+
+Chạy bộ tổng hợp bằng `uv run python -m evals.run_evals --suite rag` sau khi
+áp dụng migration PostgreSQL. Runner cảnh báo và thoát thành công nếu không
+kết nối được DB. Corpus gồm ba bài và 21 truy vấn, mỗi truy vấn trỏ đến một
+chunk lý thuyết theo `lesson_id` và anchor. Bộ eval ghi Recall@5 và MRR cho
+FTS top 30 và hybrid sau bước chọn 20 ứng viên RRF. `FakeEmbedder` băm văn bản
+và `FakeReranker` giữ thứ tự RRF, vì vậy chỉ số phản ánh FTS và luồng hybrid
+trên dữ liệu tổng hợp. Chưa đặt ngưỡng Recall@5 hoặc MRR cho bộ này.
+Các truy vấn trùng nguyên văn lời giải của câu đang làm phải trả về 0 chunk
+đáp án đang bị ẩn.
+
+Ngưỡng dành cho bộ dữ liệu thật khi có:
+
 | Hạng mục | Dữ liệu | Ngưỡng |
 |---|---|---|
 | Truy hồi | 200 cặp (câu hỏi HS-style → chunk đúng), GV gán nhãn | Recall@5 ≥ 0.85, MRR ≥ 0.7 |

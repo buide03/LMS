@@ -1,0 +1,45 @@
+[
+  {
+    "lesson_id": "synthetic.phan-so",
+    "title": "Phân số",
+    "sections": [
+      {"anchor": "tu-va-mau", "title": "Tử số và mẫu số", "content_md": "Tử số đếm số phần được lấy. Mẫu số cho biết đơn vị được chia thành bao nhiêu phần bằng nhau và phải khác không.", "query": "mau so khac khong"},
+      {"anchor": "rut-gon", "title": "Rút gọn phân số", "content_md": "Chia cả tử và mẫu cho ước chung lớn nhất để thu được phân số tối giản.", "query": "Làm thế nào để được phân số tối giản?"},
+      {"anchor": "quy-dong", "title": "Quy đồng mẫu số", "content_md": "Có thể lấy bội chung nhỏ nhất của các mẫu làm mẫu chung khi quy đồng.", "query": "bội chung nhỏ nhất của các mẫu"},
+      {"anchor": "so-sanh", "title": "So sánh phân số cùng mẫu", "content_md": "Với hai phân số cùng mẫu dương, phân số có tử lớn hơn thì lớn hơn.", "query": "so sánh phân số cùng mẫu dương"},
+      {"anchor": "cong", "title": "Cộng phân số", "content_md": "Muốn cộng hai phân số cùng mẫu, ta cộng hai tử rồi giữ nguyên mẫu.", "query": "cộng hai tử giữ nguyên mẫu"},
+      {"anchor": "nhan", "title": "Nhân phân số", "content_md": "Tính tích của hai phân số bằng cách nhân tử với tử và mẫu với mẫu.", "query": "nhân tử với tử"},
+      {"anchor": "chia", "title": "Chia phân số", "content_md": "Muốn chia cho một phân số khác không, ta nhân với phân số nghịch đảo của số chia.", "query": "phân số nghịch đảo của số chia"}
+    ],
+    "solutions": [
+      {"question_id": "synthetic.phan-so.Q001", "solution_md": "Chia cả tử và mẫu của 18 phần 24 cho 6 để được 3 phần 4."},
+      {"question_id": "synthetic.phan-so.Q002", "solution_md": "Nhân 2 phần 5 với 5 phần 3 để được 2 phần 3."}
+    ]
+  },
+  {
+    "lesson_id": "synthetic.tam-giac",
+    "title": "Tam giác",
+    "sections": [
+      {"anchor": "tong-goc", "title": "Tổng ba góc", "content_md": "Trong một tam giác, tổng số đo ba góc trong bằng 180 độ.", "query": "tam giác tổng ba góc 180 độ"},
+      {"anchor": "canh", "title": "Bất đẳng thức tam giác", "content_md": "Độ dài mỗi cạnh nhỏ hơn tổng độ dài hai cạnh còn lại.", "query": "cạnh nhỏ hơn tổng hai cạnh"},
+      {"anchor": "tam-giac-can", "title": "Tam giác cân", "content_md": "Hai cạnh bên bằng nhau trong tam giác cân. Hai góc ở đáy của tam giác cân bằng nhau.", "query": "Hai góc ở đáy của tam giác cân có bằng nhau?"},
+      {"anchor": "tam-giac-deu", "title": "Tam giác đều", "content_md": "Tam giác đều có ba cạnh bằng nhau và mỗi góc bằng 60 độ.", "query": "mỗi góc 60 độ"},
+      {"anchor": "duong-cao", "title": "Đường cao từ một đỉnh", "content_md": "Đường cao đi qua một đỉnh và vuông góc với đường thẳng chứa cạnh đối diện.", "query": "đường cao vuông góc cạnh đối diện"},
+      {"anchor": "trung-tuyen", "title": "Đường trung tuyến", "content_md": "Đường trung tuyến nối một đỉnh với trung điểm của cạnh đối diện.", "query": "trung tuyến trung điểm cạnh đối diện"},
+      {"anchor": "dien-tich", "title": "Diện tích tam giác", "content_md": "Diện tích tam giác bằng một nửa tích độ dài đáy và chiều cao tương ứng.", "query": "diện tích chiều cao đáy tam giác"}
+    ]
+  },
+  {
+    "lesson_id": "synthetic.du-lieu",
+    "title": "Dữ liệu và biểu đồ",
+    "sections": [
+      {"anchor": "phan-loai", "title": "Dữ liệu định tính", "content_md": "Màu áo yêu thích là dữ liệu định tính vì câu trả lời biểu thị nhóm, chẳng hạn nhóm áo xanh.", "query": "màu áo yêu thích định tính"},
+      {"anchor": "tan-so", "title": "Tần số", "content_md": "Tần số của một giá trị là số lần giá trị đó xuất hiện trong mẫu dữ liệu.", "query": "số lần xuất hiện trong mẫu"},
+      {"anchor": "trung-binh", "title": "Số trung bình cộng", "content_md": "Tính số trung bình cộng bằng cách chia tổng các giá trị cho số quan sát.", "query": "chia tổng giá trị cho số quan sát"},
+      {"anchor": "trung-vi", "title": "Trung vị", "content_md": "Khi số quan sát lẻ, trung vị là giá trị nằm ở vị trí chính giữa sau khi sắp xếp dữ liệu.", "query": "Tìm trung vị thế nào khi có số lẻ quan sát?"},
+      {"anchor": "mot", "title": "Mốt của mẫu dữ liệu", "content_md": "Mốt là giá trị có tần số lớn nhất. Một mẫu dữ liệu có thể có nhiều mốt.", "query": "giá trị tần số lớn nhất"},
+      {"anchor": "bieu-do-cot", "title": "Biểu đồ cột", "content_md": "Chiều cao của mỗi cột biểu diễn số lượng tương ứng, đọc theo vạch chia trên trục dọc.", "query": "đọc chiều cao mỗi cột"},
+      {"anchor": "bieu-do-doan-thang", "title": "Biểu đồ đoạn thẳng", "content_md": "Nối các điểm dữ liệu theo thứ tự thời gian để quan sát xu hướng tăng hoặc giảm.", "query": "xu hướng tăng giảm theo thời gian"}
+    ]
+  }
+]

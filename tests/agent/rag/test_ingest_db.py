@@ -14,9 +14,19 @@ from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from evals.rag import rag_eval
 from lms.agent.rag.embed import EMBEDDING_DIM, FakeEmbedder
 from lms.agent.rag.ingest import ingest_lesson_pack, ingest_path
 from lms.agent.rag.models import RagChunk
+from lms.agent.rag.rerank import FakeReranker
+from lms.agent.rag.retrieve import (
+    LessonRef,
+    _filters,
+    _fts_query,
+    _read_candidates,
+    _vector_query,
+    retrieve,
+)
 from lms.content.schemas import (
     KcItem,
     LessonPack,
@@ -377,3 +387,177 @@ def test_ingest_directory_prunes_removed_pack_without_reembedding_other_pack(
     assert res_pruned.deleted == 2
     assert res_pruned.unchanged == 4
     assert embedder.call_count == 0
+
+
+@pytest.fixture
+def retrieval_corpus(clean_db: Engine) -> Engine:
+    with Session(clean_db) as session, session.begin():
+        embedder = FakeEmbedder()
+        for lesson_id in ("z-before", "m-current", "a-after"):
+            ingest_lesson_pack(
+                session,
+                embedder,
+                course_id=TEST_COURSE_ID,
+                pack=_build_pack(lesson_id=lesson_id),
+                solutions=_sample_solutions(lesson_id)
+                if lesson_id == "m-current"
+                else [],
+            )
+        ingest_lesson_pack(
+            session,
+            embedder,
+            course_id=TEST_COURSE_DIR_ID,
+            pack=_build_pack(lesson_id="other-course"),
+            solutions=_sample_solutions("other-course"),
+        )
+    return clean_db
+
+
+@pytest.mark.parametrize(
+    ("scope", "expected_lessons"),
+    [
+        ("current_lesson", {"m-current"}),
+        ("prior_lessons", {"z-before", "m-current"}),
+        ("whole_course", {"z-before", "m-current", "a-after"}),
+    ],
+)
+def test_retrieve_filters_course_and_scope_in_both_branches(
+    retrieval_corpus: Engine, scope: str, expected_lessons: set[str]
+) -> None:
+    query = "số thập phân"
+    embedder = FakeEmbedder()
+    params = {
+        "courseid": TEST_COURSE_ID,
+        "current_lesson_id": "m-current",
+        "lesson_order": ["z-before", "m-current", "a-after"],
+        "scope": scope,
+        "inprogress_question_ids": [],
+    }
+    filters = _filters(**params)
+    for statement in (
+        _vector_query(filters, embedder.embed([query])[0]),
+        _fts_query(filters, query),
+    ):
+        assert {
+            hit.lesson_id for hit in _read_candidates(retrieval_corpus, statement)
+        } == expected_lessons
+
+    hits = retrieve(
+        query,
+        **params,
+        engine=retrieval_corpus,
+        embedder=embedder,
+        reranker=FakeReranker(),
+    )
+    assert len(hits) == 5
+    assert {hit.lesson_id for hit in hits} <= expected_lessons
+
+
+def test_retrieve_applies_source_and_kc_filters_and_builds_section_ref(
+    retrieval_corpus: Engine,
+) -> None:
+    params = {
+        "courseid": TEST_COURSE_ID,
+        "scope": "current_lesson",
+        "current_lesson_id": "m-current",
+        "source_types": ["theory", "transcript"],
+        "kc_codes": ["unknown", "G7.C2.L5.K1"],
+        "inprogress_question_ids": ["m-current.Q001"],
+    }
+    query = "so thap phan"
+    embedder = FakeEmbedder()
+    filters = _filters(**params)
+    for statement in (
+        _vector_query(filters, embedder.embed([query])[0]),
+        _fts_query(filters, query),
+    ):
+        (candidate,) = _read_candidates(retrieval_corpus, statement)
+        assert candidate.id > 0
+
+    (hit,) = retrieve(
+        query,
+        **params,
+        engine=retrieval_corpus,
+        embedder=embedder,
+        reranker=FakeReranker(),
+    )
+    assert hit.source_type == "theory"
+    assert hit.lesson_ref == LessonRef(
+        "section", 340, "c2-l5-s1", "1. Số thập phân hữu hạn"
+    )
+    assert hit.chunk_id == candidate.id
+
+
+def test_retrieve_hides_exact_solution_match_from_both_branches(
+    retrieval_corpus: Engine,
+) -> None:
+    blocked, other = _sample_solutions("m-current")
+    query = blocked.solution_md
+    embedder = FakeEmbedder()
+    (query_vector,) = embedder.embed([query])
+    params = {
+        "courseid": TEST_COURSE_ID,
+        "scope": "whole_course",
+        "source_types": ["solution"],
+    }
+
+    unrestricted = _filters(**params, inprogress_question_ids=[])
+    restricted = _filters(**params, inprogress_question_ids=[blocked.question_id])
+    for build_statement in (_vector_query, _fts_query):
+        request = query_vector if build_statement is _vector_query else query
+        before = _read_candidates(
+            retrieval_corpus, build_statement(unrestricted, request)
+        )
+        after = _read_candidates(retrieval_corpus, build_statement(restricted, request))
+        assert before[0].content_md == query
+        assert query not in {hit.content_md for hit in after}
+        if build_statement is _vector_query:
+            assert [hit.content_md for hit in after] == [other.solution_md]
+
+    (hit,) = retrieve(
+        query,
+        **params,
+        inprogress_question_ids=[blocked.question_id],
+        engine=retrieval_corpus,
+        embedder=embedder,
+        reranker=FakeReranker(),
+    )
+    assert hit.content_md == other.solution_md
+    assert hit.lesson_ref == LessonRef("section", None, "", "m-current")
+
+    # A non-answer-bearing worked example stays visible for an active question ID.
+    (example,) = retrieve(
+        query,
+        courseid=TEST_COURSE_ID,
+        scope="current_lesson",
+        current_lesson_id="m-current",
+        source_types=["worked_example"],
+        inprogress_question_ids=["m-current.EX1"],
+        engine=retrieval_corpus,
+        embedder=embedder,
+        reranker=FakeReranker(),
+    )
+    assert example.source_type == "worked_example"
+
+
+def test_synthetic_rag_eval_reports_metrics_and_cleans_up_course(
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rag_eval, "get_engine", lambda: pg_engine)
+    report = rag_eval.run_rag_eval(tmp_path)
+    assert report is not None
+    assert report.query_count >= 20
+    assert report.attempt_count >= 1
+    assert report.answer_leaks == 0
+    (artifact,) = tmp_path.glob("rag-*.json")
+    results = json.loads(artifact.read_text(encoding="utf-8"))
+    for name in ("fts", "hybrid"):
+        assert 0 <= results[name]["recall_at_5"] <= 1
+        assert 0 <= results[name]["mrr"] <= 1
+    assert "FakeEmbedder" in results["limitation"]
+    courseid = int(artifact.stem.rsplit("-", 1)[-1])
+    with pg_engine.connect() as connection:
+        assert (
+            connection.scalar(select(RagChunk.id).where(RagChunk.courseid == courseid))
+            is None
+        )
