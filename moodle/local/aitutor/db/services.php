@@ -25,6 +25,14 @@
 defined('MOODLE_INTERNAL') || die();
 
 $functions = [
+    'local_aitutor_get_token' => [
+        'classname' => 'local_aitutor\\external\\get_token',
+        'methodname' => 'execute',
+        'description' => 'Issue a short-lived Tutor token for the current user and course module.',
+        'type' => 'read',
+        'ajax' => true,
+        'capabilities' => 'local/aitutor:use',
+    ],
     'local_aitutor_get_lesson_context' => [
         'classname' => 'local_aitutor\external\get_lesson_context',
         'methodname' => 'execute',

@@ -61,13 +61,14 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 
 ## 5. Luồng dữ liệu chính
 1. **Xuất bản nội dung**: PDF → pipeline → review → export → importer tạo Course/Book/Quiz/Question bank + bảng KC trong Moodle; đồng thời RAG ingest lesson pack.
-2. **Học sinh học**: mở Book/Quiz → widget lấy JWT (ký bởi plugin, 5 phút) → gọi `agent /tutor/chat` (SSE) → agent gọi ngược Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
+2. **Học sinh học**: mở trang đọc Book hoặc trang làm/xem lại Quiz → Moodle chèn widget nếu plugin đã bật, có URL agent và người dùng có `local/aitutor:use` ở hoạt động đó. Widget lấy JWT qua AJAX rồi gửi yêu cầu SSE đến `POST /tutor/chat`. Agent dùng Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
 3. **Sự kiện**: observer Moodle → webhook agent (`/events`) → cập nhật mastery, re-index RAG.
 4. **Thống kê**: worker chạy workflow theo lịch → đọc dữ liệu Moodle + agent → báo cáo → outbox → kênh thông báo.
 
 ## 6. Xác thực & phân quyền
 - Widget → agent: JWT HS256 (secret chung `AITUTOR_JWT_SECRET`), claims `sub(userid), courseid, cmid, role, exp(5 phút), jti`.
 - Moodle lưu secret dùng chung ở cấu hình plugin `local_aitutor/jwt_secret`.
+- `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget giữ JWT trong bộ nhớ của trang, lấy mới trước lượt gửi khi đã hết hạn và thử lấy lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
 - Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
   Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service chỉ công bố ba hàm đọc.
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
