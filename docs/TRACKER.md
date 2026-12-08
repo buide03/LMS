@@ -6,8 +6,8 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
-| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | Ready | 0% |
-| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog | 0% |
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | Ready (#1 giao Codex trước) | 0% |
+| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog (chờ #3) | 0% |
 | M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
 | M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
 | M4 – Tutor | Harness, guardrails, mode bài tập, eval | #22–#25 | Chưa tạo issue | 0% |
@@ -22,9 +22,10 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 ## 3. Bị chặn / chờ người dùng
 | Việc | Chờ ai | Từ ngày |
 |---|---|---|
-| Đăng nhập `gh` để tạo issues/labels/Project | Người dùng | 2026-12-08 |
-| Đặt PDF sách vào `data/raw/` + khai báo `data/raw/books.yaml` | Người dùng | 2026-12-08 |
-| API key Anthropic cho môi trường dev (`ANTHROPIC_API_KEY` trong `.env`) | Người dùng | 2026-12-08 |
+| API key Anthropic cho môi trường dev (`ANTHROPIC_API_KEY` trong `.env`) — cần trước #5 | Người dùng | 2026-12-08 |
+| Xác nhận quyền sử dụng nội dung SGK (bản quyền NXB Giáo dục Việt Nam 2024) | Người dùng | 2026-12-08 |
+| Giáo viên gõ lại 30 trang chuẩn cho eval OCR (#13) — gợi ý: trang PDF 6–25 (Chương I) + 10 trang rải rác | Người dùng | 2026-12-08 |
+| (Tuỳ chọn) `gh auth refresh -s project` để mình tạo GitHub Project board | Người dùng | 2026-12-08 |
 
 ## 4. Nhật ký quyết định
 | Ngày | Quyết định | Lý do |
@@ -36,15 +37,24 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | Thông báo GV: Email + Telegram trước, Zalo ZNS sau (P2) | ZNS cần OA và duyệt template |
 | 2026-12-08 | Workflow thống kê do code điều khiển, fail-closed, LLM chỉ diễn giải + grounding check | Tránh bỏ sót bước và thông báo nhầm |
 
+| 2026-12-08 | Sách đầu tiên: `toan9-t1` (Toán 9 Tập một, KNTT, 122 trang scan); chương thí điểm: Chương I (PDF 6–26) | Sách người dùng cung cấp |
+| 2026-12-08 | Mở rộng schema: `lesson_type`, block kinds theo cấu trúc sách KNTT, `glossary`, `page_offset`, `skip_pages` | Khảo sát sách thật (02-content-pipeline §2.1) |
+
+## 4b. Thông tin sách
+| book_id | Trang | Cấu trúc | Ghi chú |
+|---|---|---|---|
+| toan9-t1 | 122 (scan, không lớp text) | 5 chương, 17 bài, 6 luyện tập chung, 5 bài tập cuối chương, 2 hoạt động trải nghiệm | Không có đáp số cuối sách → mọi bài tập cần GV kiểm đáp án AI |
+
 ## 5. Rủi ro
 | Rủi ro | Mức | Giảm thiểu |
 |---|---|---|
 | Bản quyền sách giáo khoa scan | Cao | Người dùng xác nhận quyền sử dụng trước khi xuất bản |
 | OCR công thức Toán sai | Trung bình | Eval OCR (#13), QA tự động (#7), giáo viên duyệt (#11) |
-| Đáp án AI tự giải sai | Trung bình | `needs_verification`, chỉ export câu đã duyệt |
+| Đáp án AI tự giải sai — sách không có đáp số nên áp dụng cho ~mọi bài tập | Cao | `needs_verification`, chỉ export câu đã duyệt; ưu tiên UX màn duyệt câu hỏi (#11) |
 | Tutor lộ đáp án | Cao | Chặn ở web service + RAG filter + leak_checker + eval 0 lần lộ |
 | Báo cáo GV sai số liệu / sai người | Cao | Grounding validator, recipients từ Moodle, shadow mode 2 tuần |
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
 - **2026-12-08** — Chốt kế hoạch tổng thể; khởi tạo repo với tài liệu thiết kế, `AGENTS.md`, template issue/PR, tracker. Tiếp theo: tạo labels/milestones/issues M0–M1 khi `gh` đã đăng nhập.
+- **2026-12-08 (2)** — Đã tạo labels, 7 milestones, issues #1–#13. Khảo sát PDF `toan9-t1`, cập nhật spec content pipeline theo cấu trúc sách KNTT; tạo `data/raw/books.yaml` (local). Tiếp theo: giao #1 cho Codex.

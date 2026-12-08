@@ -45,15 +45,28 @@ data/
     └── assets/                             # hình đã duyệt
 ```
 
-`books.yaml` ví dụ:
+`books.yaml` (sách thật đầu tiên của dự án):
 ```yaml
-- book_id: toan7-t1
-  grade: 7
-  title: "Toán 7 – Tập 1"
-  file: toan7-t1.pdf
-  toc_pages: [3, 4]            # trang mục lục (1-based, theo PDF)
-  answer_key_pages: [118, 126] # khoảng trang hướng dẫn/đáp số (nếu có), null nếu không
+- book_id: toan9-t1
+  grade: 9
+  title: "Toán 9 – Tập một (Kết nối tri thức với cuộc sống)"
+  file: "09-sgk-toan-9-tap-mot (1).pdf"
+  page_offset: 1               # trang PDF = trang in + page_offset
+  toc_pages: [5]               # trang mục lục (1-based, theo PDF)
+  glossary_pages: [119, 120]   # bảng tra cứu từ ngữ, bảng giải thích thuật ngữ
+  answer_key_pages: null       # sách KHÔNG có phần đáp số
+  skip_pages: [1, 2, 3, 4, 121, 122]   # bìa, hướng dẫn sử dụng, lời nói đầu, trang bản quyền, bìa sau
+  pilot_chapter: 1
 ```
+
+### 2.1 Đặc điểm sách Kết nối tri thức (khảo sát `toan9-t1`)
+- **Bản scan thuần**: mỗi trang 1 ảnh, không có lớp text, không có outline PDF → bắt buộc OCR bằng vision.
+- **Đơn vị trong mục lục** không chỉ có "Bài": còn *Luyện tập chung*, *Bài tập cuối chương*, *Hoạt động thực hành trải nghiệm* → `lesson_type` (xem §4.2).
+- **Khung đầu bài** "Khái niệm, thuật ngữ" và "Kiến thức, kĩ năng" → nguồn chính cho KC (B6).
+- **Yếu tố sư phạm có nhãn**: `HĐ1, HĐ2…` (hoạt động khám phá), `Ví dụ n` (có phần **Giải**), `Luyện tập n`, `Vận dụng`, `Tranh luận`, `Thử thách nhỏ`, `?` (câu hỏi), `Chú ý`, `Em có biết?`, khung định nghĩa/định lí tô màu → `block.kind` mở rộng (§4.1).
+- **Bài tập cuối bài** đánh số `chương.số` (vd `1.1`, `1.2`); bài tập cuối chương có phần trắc nghiệm A–D và tự luận.
+- **Không có đáp số cuối sách** → mọi bài tập (trừ Ví dụ có Giải) là `ai_generated` + `needs_verification`; khối lượng duyệt đáp án của giáo viên lớn → công cụ review cần ưu tiên màn câu hỏi.
+- Header trang ghi phân môn "Đại số"/"Hình học" → lưu `strand` ở cấp chương.
 
 ## 3. Các bước
 
@@ -89,6 +102,8 @@ Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, seve
 ### B5 – `structure` (issue #8)
 - Đọc trang mục lục (`toc_pages`) + toàn bộ heading → dựng `tree.json` (`BookTree`, mục 4.2).
 - Gộp block theo thứ tự trang thành `lessons/<lesson_id>/lesson.md`; mỗi mục có heading `## <tiêu đề> {#<anchor>}`.
+- Trang trong `skip_pages` bị bỏ qua; `glossary_pages` sinh `glossary.json` (`[{term, definition_md, page}]`) dùng cho RAG.
+- Số trang in ↔ PDF: dùng `page_offset` trong books.yaml, đối chiếu thêm `printed_page_label` của OCR; lệch → cảnh báo.
 - Xử lý block nối trang (`continues_from_previous`).
 - Thuật toán ưu tiên quy tắc (regex "Chương", "Bài", "§", số mục) + đối chiếu mục lục; chỉ khi mâu thuẫn mới gọi Claude (effort `medium`) để phân xử, ghi lý do.
 - ID: `lesson_id = <book_id>.C<chương>.L<bài>` (vd `toan7-t1.C2.L5`), `anchor = c<chương>-l<bài>-s<mục>`.
@@ -97,12 +112,16 @@ Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, seve
 - Mỗi bài 1 request: `lesson.md` + danh sách KC đã có của các bài trước (để đề xuất tiên quyết) → `KcProposal` (mục 4.3). effort `high`.
 - Ràng buộc: 3–8 KC/bài; mỗi KC map ≥ 1 anchor của bài; `prerequisites` chỉ trỏ tới KC đã tồn tại (bài trước hoặc cùng bài).
 - Đề xuất kèm `common_mistakes` (lỗi sai thường gặp) cho từng KC — dùng cho Tutor.
+- Khung `lesson_goals` ("Kiến thức, kĩ năng") của bài được đưa vào prompt như **nguồn ưu tiên**: mỗi gạch đầu dòng trong khung phải được phủ bởi ≥ 1 KC.
+- Chỉ sinh KC cho `lesson_type = lesson`. Đơn vị `practice` / `chapter_review` không có KC riêng; câu hỏi của chúng gán KC từ các bài cùng chương (B7).
 
 ### B7 – `questions` (issue #10)
 - Tách block `example` / `exercise` của bài thành `QuestionItem` (mục 4.4); gán KC từ `kc/<lesson_id>.json`.
 - Đáp án theo thứ tự ưu tiên: (1) lời giải ngay trong sách (ví dụ) → `answer_source=book_solution`; (2) phần đáp số cuối sách (`answer_key_pages`) khớp theo nhãn bài → `book_answer_key`; (3) không có → Claude giải (effort `high`), `answer_source=ai_generated`, **`needs_verification=true`**.
 - Phân loại `type`: có lựa chọn A–D → `mcq`; đáp số là số → `numeric`; biểu thức/ngắn → `short`; chứng minh/trình bày → `essay`.
 - Bài nhiều ý (a, b, c) → tách thành nhiều `QuestionItem` cùng `group_id`.
+- Nguồn câu hỏi theo `kind`: `example` (có Giải → `book_solution`), `practice`, `application`, `question`, `exercise`. Block `activity` (HĐ) **không** thành câu hỏi luyện tập (là hoạt động khám phá, giữ trong bài đọc).
+- Đơn vị `practice` / `chapter_review`: gán `kc_codes` từ KC của các bài trong cùng chương; câu trắc nghiệm A–D của bài tập cuối chương → `mcq`.
 
 ### B8 – `review` (issue #11) — Streamlit
 - Màn **Trang**: ảnh gốc ↔ bản OCR render (Markdown + KaTeX) cạnh nhau; sửa text block; danh sách lỗi QA.
@@ -139,7 +158,10 @@ Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, seve
   "blocks": [
     {
       "id": "p0012-b03",
-      "kind": "exercise",                 // heading | paragraph | formula | figure | table | example | exercise | answer_key | note
+      "kind": "exercise",                 // heading | paragraph | formula | figure | table | definition_box | lesson_goals
+                                          // | activity (HĐ) | example (Ví dụ + Giải) | practice (Luyện tập) | application (Vận dụng,
+                                          // Tranh luận, Thử thách nhỏ) | question (?) | exercise (bài tập 1.1…) | note (Chú ý)
+                                          // | fun_fact (Em có biết?) | glossary | answer_key
       "heading_level": null,              // 1=Chương, 2=Bài, 3=Mục, 4=tiểu mục; null nếu không phải heading
       "label": "Bài 3",                   // "Ví dụ 2", "?1", "Bài 3", null
       "text_md": "Tính: a) $\\frac{1}{2}+\\frac{1}{3}$; b) ...",
@@ -157,9 +179,11 @@ Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, seve
 {
   "book_id": "toan7-t1", "grade": 7, "title": "Toán 7 – Tập 1",
   "chapters": [{
-    "chapter_no": 2, "title": "Số thực",
+    "chapter_no": 2, "title": "Số thực", "strand": "algebra",          // algebra | geometry | experiential
     "lessons": [{
       "lesson_id": "toan7-t1.C2.L5", "lesson_no": 5, "title": "Làm quen với số thập phân vô hạn tuần hoàn",
+      "lesson_type": "lesson",                // lesson | practice (Luyện tập chung) | chapter_review (Bài tập cuối chương) | experiential
+      // lesson_id cho đơn vị không phải "Bài": <book>.C<ch>.P<n> (luyện tập chung), <book>.C<ch>.R (cuối chương), <book>.X<n> (trải nghiệm)
       "page_start": 31, "page_end": 35,
       "sections": [{"anchor": "c2-l5-s1", "title": "1. Số thập phân hữu hạn và vô hạn tuần hoàn", "block_ids": ["p0031-b02", "p0031-b03"]}]
     }]
