@@ -20,6 +20,7 @@ Hệ thống học tập Toán THCS xây trên Moodle, gồm:
 | [docs/design/04-analytics-workflow.md](docs/design/04-analytics-workflow.md) | Workflow thống kê 14 bước, memory, guardrails |
 | [docs/design/05-tool-specs.md](docs/design/05-tool-specs.md) | Định nghĩa tool chuẩn Claude API |
 | [docs/design/06-evals.md](docs/design/06-evals.md) | Bộ đánh giá và ngưỡng nghiệm thu |
+| [docs/design/07-llm-providers.md](docs/design/07-llm-providers.md) | Đa provider LLM: Claude + OpenAI |
 
 ## Quy trình làm việc
 

@@ -71,6 +71,8 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
 
 ## 7. Mô hình LLM
+> Hệ thống hỗ trợ **Claude và OpenAI**, chọn provider theo task — xem [07-llm-providers.md](07-llm-providers.md). Bảng dưới là effort mặc định (dùng chung cho cả hai provider).
+
 - Tất cả gọi qua `lms.core.llm`. Model mặc định là `claude-opus-5-5`, dùng adaptive thinking và effort theo tác vụ.
 
 | Tác vụ | Khoá cấu hình | effort | Chế độ |

@@ -6,7 +6,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
-| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | In progress (#1 xong; #2, #3 Ready) | 33% |
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done (PR #14, #15, #16) | 100% |
 | M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export | #4–#13 | Backlog (chờ #3) | 0% |
 | M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
 | M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
@@ -38,6 +38,8 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | Workflow thống kê do code điều khiển, fail-closed, LLM chỉ diễn giải + grounding check | Tránh bỏ sót bước và thông báo nhầm |
 
 | 2026-12-08 | Sách đầu tiên: `toan9-t1` (Toán 9 Tập một, KNTT, 122 trang scan); chương thí điểm: Chương I (PDF 6–26) | Sách người dùng cung cấp |
+| 2026-12-08 | **Hỗ trợ 2 provider LLM: Claude + OpenAI**, chọn theo task, interface trung lập `lms.core.llm` (07-llm-providers) | Người dùng có key OpenAI; muốn linh hoạt và so sánh bằng eval |
+| 2026-12-08 | Batch không dùng server-side fallback; item lỗi → retry đồng bộ | Batches API không nhận `fallbacks` (PR #16) |
 | 2026-12-08 | Mở rộng schema: `lesson_type`, block kinds theo cấu trúc sách KNTT, `glossary`, `page_offset`, `skip_pages` | Khảo sát sách thật (02-content-pipeline §2.1) |
 
 ## 4b. Thông tin sách

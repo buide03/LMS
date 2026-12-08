@@ -1,0 +1,91 @@
+# 07 – Đa provider LLM: Claude (Anthropic) + OpenAI
+
+## 1. Mục tiêu
+- Hệ thống gọi được **cả Claude và OpenAI** qua **một interface trung lập** `lms.core.llm`.
+- Chọn provider **theo tác vụ** bằng cấu hình (vd OCR dùng provider A, Tutor dùng provider B), và so sánh chất lượng/chi phí bằng cùng bộ eval.
+- Code nghiệp vụ (content pipeline, Tutor, analytics, eval) **không import SDK của provider** và không dùng kiểu dữ liệu riêng của provider.
+
+## 2. Cấu trúc module
+
+```
+src/lms/core/llm/
+├── __init__.py          # API công khai (giữ tên hàm hiện có): create, stream, parse,
+│                        # batch_submit, batch_results, unwrap_batch_result, parse_batch_result,
+│                        # các lỗi LLM*, các kiểu trung lập
+├── types.py             # kiểu trung lập (mục 3)
+├── errors.py            # LLMError, LLMRefusal, LLMTruncated, LLMAPIError, ... (giữ nguyên tên)
+├── router.py            # chọn provider + model + effort theo task
+├── usage.py             # ghi aitutor.llm_usage (lỗi DB không làm hỏng lời gọi)
+└── providers/
+    ├── base.py          # Protocol Provider
+    ├── anthropic.py     # refactor từ llm.py hiện tại, giữ nguyên hành vi đã review (PR #16)
+    └── openai.py        # adapter mới
+```
+
+`Provider` protocol: `create(req) -> LLMResponse`, `stream(req) -> ContextManager[LLMStream]`, `batch_submit(task, reqs) -> batch_id`, `batch_results(batch_id) -> dict[custom_id, BatchItemResult]`.
+
+## 3. Kiểu trung lập (`types.py`)
+
+| Kiểu | Trường | Ghi chú |
+|---|---|---|
+| `TextPart` | `text`, `cache: bool = False` | `cache=True` đánh dấu **cuối phần tiền tố tĩnh** cần cache (Anthropic → `cache_control`; OpenAI → caching tự động, bỏ qua cờ) |
+| `ImagePart` | `media_type`, `data_b64` | Ảnh trang sách, ảnh bài làm |
+| `ToolCallPart` | `id`, `name`, `arguments: dict` | Do model sinh |
+| `ToolResultPart` | `tool_call_id`, `content: str \| list[TextPart \| ImagePart]`, `is_error` | Envelope JSON theo 05-tool-specs §2 |
+| `Message` | `role: user \| assistant \| system`, `parts`, `provider_state: dict \| None` | `system` trong `messages` = chỉ dẫn vận hành giữa hội thoại (Anthropic: mid-conversation system message; OpenAI: message role developer). `provider_state` giữ nguyên dữ liệu riêng provider của lượt assistant (khối thinking của Claude, reasoning item của OpenAI) để gửi lại **không sửa đổi** |
+| `ToolSpec` | `name`, `description`, `input_schema` | Schema theo 05-tool-specs; adapter tự thêm `strict`, `eager_input_streaming` (Anthropic khi stream), định dạng function tool (OpenAI) |
+| `LLMRequest` | `task`, `system: str \| list[TextPart]`, `messages`, `tools`, `output_model: type[BaseModel] \| None`, `effort`, `max_tokens`, `ref` | |
+| `Usage` | `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `reasoning_tokens` | Chuẩn hoá từ usage của từng provider |
+| `LLMResponse` | `provider`, `model`, `request_id`, `text`, `tool_calls`, `stop: end_turn \| tool_use`, `usage`, `assistant_message: Message` | `assistant_message` dùng để nối vào lịch sử (đã kèm `provider_state`) |
+| `BatchItemResult` | `status: succeeded \| errored \| canceled \| expired`, `response \| error` | `unwrap_batch_result` / `parse_batch_result` hoạt động trên kiểu này |
+
+Refusal và cắt cụt **không** là giá trị `stop` mà luôn raise `LLMRefusal` / `LLMTruncated` (giữ hành vi hiện tại).
+
+## 4. Routing & cấu hình
+
+```
+LLM_DEFAULT_PROVIDER=anthropic            # anthropic | openai
+LLM_PROVIDER_BY_TASK={"ocr":"openai"}     # JSON, tuỳ chọn, ghi đè theo task
+ANTHROPIC_API_KEY=...   ANTHROPIC_MODEL=claude-opus-5-5
+OPENAI_API_KEY=...      OPENAI_MODEL=     # bắt buộc khi dùng openai; không hard-code trong code
+LLM_EFFORT_BY_TASK={...}                  # low | medium | high, dùng chung cho 2 provider
+LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier theo provider
+```
+- Router trả `(provider, model, effort)` cho mỗi task; thiếu key của provider được chọn → `LLMError` rõ ràng ngay khi gọi.
+- **Một hội thoại gắn với một provider** (Tutor session lưu `provider` khi mở phiên). Không đổi provider giữa hội thoại vì `provider_state` không chuyển được.
+- **Fallback chéo provider**: mặc định **tắt**. Có thể bật cho task không trạng thái (`ocr`, `question_extraction`, `kc`, `eval_judge`) qua `LLM_CROSS_PROVIDER_FALLBACK=true`: khi refusal hoặc lỗi 5xx sau retry của SDK → gọi lại 1 lần bằng provider còn lại, ghi `llm_usage` cả hai lượt.
+
+## 5. Ánh xạ hành vi theo provider
+
+| Khái niệm trung lập | Anthropic (giữ như PR #16) | OpenAI (xác minh với tài liệu chính thức trước khi code) |
+|---|---|---|
+| SDK | `anthropic` | `openai` (SDK chính thức), **Responses API** |
+| effort | `output_config.effort` + `thinking: adaptive` | `reasoning.effort` |
+| system | `system` | `instructions` (hoặc message developer đầu tiên) |
+| system giữa hội thoại | `role: system` trong `messages` | message `developer` |
+| Structured output | `output_config.format` json_schema | `text.format` json_schema, `strict: true` |
+| Tool | `strict: true`, `tool_choice: auto`, `eager_input_streaming` khi stream | function tool `strict: true`, `tool_choice: auto` |
+| Kết quả tool | khối `tool_result` (tất cả trong 1 user message) | item `function_call_output` theo `call_id` |
+| Refusal | `stop_reason: refusal` → `LLMRefusal` | nội dung loại refusal → `LLMRefusal` |
+| Cắt cụt | `stop_reason: max_tokens` → `LLMTruncated` | response `incomplete` do giới hạn output → `LLMTruncated` |
+| Caching | `cache_control` tại `TextPart(cache=True)` | tự động theo tiền tố; có thể đặt `prompt_cache_key` ổn định theo (task, lesson) |
+| Fallback | server-side `fallbacks: "default"` (không dùng trong batch) | không có; dùng fallback chéo (mục 4) nếu bật |
+| Batch | Message Batches API | Batch API (file JSONL, `custom_id`, endpoint Responses) |
+| Lưu dữ liệu phía provider | – | `store=false` cho mọi request (có dữ liệu học sinh); giữ ngữ cảnh lập luận theo cách tài liệu OpenAI khuyến nghị cho `store=false` |
+| Ảnh | khối `image` base64 | `input_image` (data URL) |
+
+Ràng buộc schema tool/structured output trong 05-tool-specs (`additionalProperties: false`, mọi trường trong `required`, tuỳ chọn = `[T, "null"]`, không ràng buộc số/độ dài) **tương thích strict mode của cả hai provider** — giữ nguyên.
+
+## 6. Usage & chi phí
+- Migration thêm cột `provider` (NOT NULL, mặc định `anthropic` cho dữ liệu cũ) và `reasoning_tokens` vào `aitutor.llm_usage`; `llm_batches` thêm `provider`.
+- Ước tính chi phí theo bảng giá cấu hình của provider đó; batch nhân `batch_multiplier` của provider.
+
+## 7. Kiểm thử & đánh giá
+- Unit test mỗi adapter bằng mock transport của SDK tương ứng: request gửi đi đúng ánh xạ ở mục 5; refusal/cắt cụt/lỗi map đúng lỗi trung lập; tool loop 2 lượt; ảnh; structured output; batch khớp `custom_id`.
+- **Bộ test hợp đồng chung** (`tests/core/llm/test_contract.py`) chạy cùng kịch bản trên cả hai adapter (mock) → cùng kiểu kết quả.
+- Test live theo provider: `@pytest.mark.live` + `@pytest.mark.provider("openai"|"anthropic")`, skip khi thiếu key.
+- `evals/run_evals.py --provider anthropic|openai|all` để so sánh; quyết định provider cho từng task dựa trên kết quả eval + chi phí, ghi vào TRACKER.
+
+## 8. Riêng tư
+- Dữ liệu học sinh gửi tới provider nào cũng phải qua cùng guardrail (ẩn danh cho analytics, redact PII cho chat).
+- Ghi rõ trong chính sách quyền riêng tư của trường: dữ liệu học tập được xử lý bởi Anthropic và/hoặc OpenAI.

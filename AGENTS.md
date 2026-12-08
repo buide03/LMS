@@ -11,7 +11,7 @@
 ## 2. Cấu trúc repo (xem `docs/design/01-architecture.md`)
 ```
 pyproject.toml            # một project Python duy nhất (uv), package `lms` dưới src/
-src/lms/core/             # config, llm.py (MỌI lời gọi Claude), db, logging
+src/lms/core/             # config, llm/ (MỌI lời gọi LLM: Claude + OpenAI), db, logging
 src/lms/content/          # content pipeline (PDF → bài học, KC, câu hỏi, export)
 src/lms/agent/            # FastAPI: tutor/, rag/, memory/, guards/, analytics/, notify/
 moodle/local/aitutor/     # Moodle plugin (PHP)
@@ -27,9 +27,19 @@ data/                     # gitignored: raw PDF, work, export
 - Moodle 4.5 LTS (PHP 8.2+). Plugin theo Moodle coding style, kiểm bằng `moodle-plugin-ci` (phpcs, PHPUnit).
 - Không thêm dependency mới nếu issue không cho phép; nếu bắt buộc, giải thích trong PR.
 
-## 4. Gọi Claude API — quy tắc bắt buộc
-- **Chỉ** dùng SDK chính thức `anthropic` (Python). Không dùng OpenAI-compatible shim, không gọi HTTP thô.
-- **Mọi** lời gọi đi qua `lms.core.llm` (không tạo `anthropic.Anthropic()` ở nơi khác).
+## 4. Gọi LLM (Claude + OpenAI) — quy tắc bắt buộc
+Thiết kế đa provider: `docs/design/07-llm-providers.md`.
+
+### 4.0 Quy tắc chung
+- Code nghiệp vụ **chỉ** dùng API trung lập của `lms.core.llm` (`create`, `stream`, `parse`, `batch_*`, kiểu trong `lms.core.llm.types`). **Không** import `anthropic` hay `openai` ngoài `src/lms/core/llm/providers/`.
+- Mỗi provider dùng **SDK chính thức** của nó (`anthropic`, `openai`). Không dùng shim "OpenAI-compatible" để gọi Claude hay ngược lại, không gọi HTTP thô.
+- Provider, model, effort lấy từ cấu hình theo task (router); không hard-code tên model trong code nghiệp vụ.
+- Một hội thoại gắn với một provider; lượt assistant được nối lại vào lịch sử **nguyên vẹn** (kể cả `provider_state`).
+- Schema tool/structured output theo 05-tool-specs (strict-compatible cho cả hai provider).
+- Refusal → `LLMRefusal`, cắt cụt → `LLMTruncated`, ở mọi provider. Lỗi ghi `llm_usage` không làm hỏng lời gọi đã thành công.
+- Test không gọi API thật; test live đánh dấu `@pytest.mark.live` và skip khi thiếu key.
+
+### 4.1 Adapter Anthropic (Claude)
 - Model mặc định: `claude-opus-5-5`. Không tự đổi model; model và `effort` lấy từ config/spec.
 - `thinking={"type": "adaptive"}`; **không** gửi `budget_tokens`, `temperature`, `top_p`, `top_k`; không gửi `thinking={"type":"disabled"}` (Opus 5.5 trả 400).
 - `output_config={"effort": "low"|"medium"|"high"}` theo spec (mặc định của Opus 5.5 là `medium`; luôn đặt tường minh).
@@ -44,6 +54,14 @@ data/                     # gitignored: raw PDF, work, export
 - Việc không cần trả ngay (OCR hàng loạt, báo cáo đêm) dùng **Message Batches API**; kết quả khớp theo `custom_id`, không theo thứ tự.
 - Bắt lỗi theo chuỗi cụ thể → chung: `RateLimitError` → `APIStatusError` → `APIConnectionError`. SDK đã tự retry 2 lần; không tự viết vòng retry cho lỗi mạng.
 - Test **không** gọi API thật: mock `lms.core.llm` hoặc dùng fixture ghi sẵn. Test gọi API thật đánh dấu `@pytest.mark.live` và bị skip trong CI.
+
+### 4.2 Adapter OpenAI
+- SDK chính thức `openai`, **Responses API**; batch qua **Batch API**. Đọc tài liệu chính thức của OpenAI cho đúng tên tham số trước khi code; không đoán.
+- Model lấy từ `OPENAI_MODEL` (bắt buộc khi task được route sang openai).
+- effort → `reasoning.effort`; structured output → JSON schema `strict: true`; tool → function tool `strict: true`, `tool_choice: auto`.
+- `store=false` cho mọi request.
+- Refusal (nội dung loại refusal) → `LLMRefusal`; response `incomplete` do giới hạn output → `LLMTruncated`.
+- Map lỗi SDK sang cùng lỗi trung lập (`LLMRateLimitError`, `LLMAPIError`, `LLMConnectionError`); để SDK tự retry.
 
 ## 5. An toàn & dữ liệu
 - Không commit secret, `.env`, PDF, ảnh trang sách, dữ liệu học sinh. Cấu hình qua biến môi trường (`.env.example` liệt kê đủ khoá, giá trị giả).
@@ -64,6 +82,6 @@ data/                     # gitignored: raw PDF, work, export
 2. Logic đúng, có test cho nhánh lỗi.
 3. Guardrail thực thi bằng code.
 4. Không lộ đáp án, không rò dữ liệu học sinh, không secret.
-5. Gọi Claude đúng mục 4.
+5. Gọi LLM đúng mục 4 (chỉ qua API trung lập; adapter đúng quy tắc provider).
 6. CI xanh; eval đạt ngưỡng (nếu có).
 7. `docs/design` được cập nhật nếu thiết kế thay đổi.

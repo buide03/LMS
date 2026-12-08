@@ -1,6 +1,8 @@
 # 05 – Tool specs (chuẩn Claude API)
 
 ## 1. Quy ước chung
+> Đa provider: trong code, tool được khai báo bằng `ToolSpec(name, description, input_schema)` trung lập (07-llm-providers §3). JSON dưới đây là hợp đồng schema; các trường `strict`, `eager_input_streaming` do **adapter** thêm theo provider (OpenAI: function tool `strict: true`).
+
 - Định nghĩa tool đúng định dạng Messages API: `{name, description, input_schema, strict, eager_input_streaming}`.
 - `strict: true` cho mọi tool → mọi object `additionalProperties: false`, **mọi** property nằm trong `required`; trường tuỳ chọn khai báo kiểu `[T, "null"]`.
 - **Không** dùng `minimum`, `maximum`, `minLength`, `maxLength`, `pattern` phức tạp trong schema (không được hỗ trợ ở strict mode) → ràng buộc ghi trong `description` và **validate bằng Pydantic** phía server trước khi chạy.
