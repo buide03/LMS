@@ -1,0 +1,217 @@
+"""Build the static lesson prompt and server-owned session state."""
+
+import json
+import re
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from xml.sax.saxutils import escape
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from starlette.concurrency import run_in_threadpool
+
+from lms.agent.rag.ingest import IngestError, load_lesson_pack
+from lms.agent.tutor.auth import Claims
+from lms.agent.tutor.moodle_client import (
+    AttemptDetail,
+    LessonContext,
+    MoodleClient,
+    MoodleError,
+)
+from lms.content.schemas import LessonPack
+from lms.core.llm import Message, TextPart
+
+
+class RequestedRef(BaseModel):
+    cmid: PositiveInt
+    anchor: str = Field(max_length=100)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    session_id: str = Field(min_length=1, max_length=128)
+    mode: Literal["reading", "exercise"]
+    cmid: PositiveInt
+    message: str = Field(min_length=1, max_length=2000)
+    lesson_ref: RequestedRef | None = None
+    attempt_id: PositiveInt | None = None
+    slot: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def validate_attempt(self) -> "ChatRequest":
+        if (self.mode == "exercise") != (self.attempt_id is not None):
+            raise ValueError("Bài tập cần mã lượt làm bài.")
+        if self.slot is not None and self.attempt_id is None:
+            raise ValueError("Số thứ tự câu hỏi cần đi kèm mã lượt làm bài.")
+        return self
+
+
+@dataclass(frozen=True)
+class LessonRef:
+    cmid: int
+    anchor: str
+    title: str
+    kind: Literal["section"] = "section"
+    start_sec: None = None
+    end_sec: None = None
+
+
+@dataclass(frozen=True)
+class TurnContext:
+    claims: Claims
+    request: ChatRequest
+    lesson: LessonContext
+    pack: LessonPack
+    slot: int | None
+    attempt: AttemptDetail | None
+    lesson_ref: LessonRef | None
+    system: list[TextPart]
+    user_message: Message
+
+    @property
+    def protected(self) -> bool:
+        return self.attempt is not None and (
+            self.attempt.attempt_state != "finished"
+            or self.attempt.question_id in self.lesson.inprogress_question_ids
+        )
+
+
+@lru_cache(maxsize=128)
+def _read_pack(path: Path, modified_at: int) -> LessonPack:
+    return load_lesson_pack(path)
+
+
+def get_pack(directory: Path, lesson_id: str) -> LessonPack:
+    if not re.fullmatch(r"[\w.-]+", lesson_id):
+        raise MoodleError("NOT_FOUND")
+    path = directory / f"{lesson_id}.json"
+    try:
+        pack = _read_pack(path, path.stat().st_mtime_ns)
+    except FileNotFoundError as exc:
+        raise MoodleError("NOT_FOUND") from exc
+    except (IngestError, OSError) as exc:
+        raise MoodleError("INTERNAL") from exc
+    if pack.lesson_id != lesson_id:
+        raise MoodleError("INTERNAL")
+    return pack
+
+
+@lru_cache
+def _prompt() -> str:
+    return (Path(__file__).parent / "prompts" / "system_vi.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def lesson_section_refs(
+    lesson: LessonContext, pack: LessonPack
+) -> dict[str, LessonRef]:
+    book_cmid = next(
+        (book.cmid for book in lesson.books if book.lesson_id == lesson.lesson_id), None
+    )
+    if lesson.module == "book":
+        book_cmid = lesson.cmid
+    if book_cmid is None:
+        return {}
+    titles = {section.anchor: section.title for section in lesson.sections}
+    return {
+        section.anchor: LessonRef(book_cmid, section.anchor, titles[section.anchor])
+        for section in pack.sections
+        if section.anchor in titles
+    }
+
+
+def _lesson_prompt(pack: LessonPack, refs: dict[str, LessonRef]) -> str:
+    content = {
+        "lesson_id": pack.lesson_id,
+        "title": pack.title,
+        "sections": [
+            {
+                "lesson_ref": asdict(refs[section.anchor]),
+                "content_md": section.content_md,
+            }
+            for section in pack.sections
+            if section.anchor in refs
+        ],
+        "worked_examples": [
+            {"stem_md": item.stem_md, "explanation_md": item.solution_md}
+            for item in pack.worked_examples
+            if item.question_id not in pack.practice_question_ids
+        ],
+    }
+    return json_data("lesson_pack", content)
+
+
+def json_data(tag: str, data: object) -> str:
+    return f"<{tag}>{escape(json.dumps(data, ensure_ascii=False))}</{tag}>"
+
+
+async def build_context(
+    moodle: MoodleClient, directory: Path, claims: Claims, request: ChatRequest
+) -> TurnContext:
+    lesson = await moodle.lesson_context(claims.cmid, claims.userid)
+    expected_module = "book" if request.mode == "reading" else "quiz"
+    if (lesson.courseid, lesson.cmid, lesson.module) != (
+        claims.courseid,
+        claims.cmid,
+        expected_module,
+    ):
+        raise MoodleError("FORBIDDEN_SCOPE")
+
+    pack = await run_in_threadpool(get_pack, directory, lesson.lesson_id)
+    refs = lesson_section_refs(lesson, pack)
+    lesson_ref = next(iter(refs.values()), None)
+    if request.lesson_ref:
+        lesson_ref = refs.get(request.lesson_ref.anchor)
+        if lesson_ref is None or lesson_ref.cmid != request.lesson_ref.cmid:
+            raise MoodleError("FORBIDDEN_SCOPE")
+
+    slot = None
+    attempt = None
+    if request.attempt_id is not None:
+        slot = request.slot or 1
+        attempt = await moodle.attempt_detail(
+            request.attempt_id, slot, claims.userid, claims.cmid
+        )
+
+    state = {
+        "mode": request.mode,
+        "courseid": claims.courseid,
+        "cmid": claims.cmid,
+        "lesson_id": lesson.lesson_id,
+        "lesson_ref": asdict(lesson_ref) if lesson_ref else None,
+        "attempt_id": request.attempt_id,
+        "attempt_state": attempt.attempt_state if attempt else None,
+        "question_slot": slot,
+        "hint_level": 1,
+        "tries_on_slot": attempt.attempts_count if attempt else 0,
+    }
+    user_message = Message(
+        "user",
+        [
+            TextPart(json_data("session_state", state)),
+            TextPart(f"<student_message>{escape(request.message)}</student_message>"),
+        ],
+    )
+    # Replace only template variables. The example link placeholders are literal.
+    system_prompt = (
+        _prompt()
+        .replace("{grade_level}", str(pack.grade))
+        .replace("{course_name}", escape(lesson.course_name))
+    )
+    return TurnContext(
+        claims,
+        request,
+        lesson,
+        pack,
+        slot,
+        attempt,
+        lesson_ref,
+        [
+            TextPart(system_prompt, cache=True),
+            TextPart(_lesson_prompt(pack, refs), cache=True),
+        ],
+        user_message,
+    )

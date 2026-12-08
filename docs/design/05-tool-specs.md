@@ -150,11 +150,13 @@
 - `local_aitutor_get_lesson_context(cmid)` trả `{courseid, cmid, lesson_id, title, sections:[{anchor,title}]}`.
   Mỗi anchor khác rỗng trong `lesson_map` định danh một mục của bài. Các mục được trả theo thứ tự ghi ánh xạ.
   Dòng anchor rỗng lưu tiêu đề bài. Nếu thiếu dòng này, Moodle dùng tên hoạt động khi có.
+  Khi agent truyền thêm `userid` từ JWT, Moodle trả tên khoá, loại hoạt động, các Book đã ánh xạ mà người học được xem theo thứ tự khoá, và tập mã câu hỏi đang làm. Với Quiz đã ánh xạ, các mục lấy từ Book hiển thị cùng bài. Mã câu hỏi lấy từ Moodle và `idnumber` đã import. Cờ `unmapped_active_questions` báo cho RAG loại toàn bộ lời giải nếu thiếu ánh xạ.
 - `local_aitutor_get_attempt_detail(attemptid, slot, userid)` trả
   `{attempt_state, question_text, student_response, attempts_count, kc_codes, correct_answer, solution}`.
   Agent lấy `userid` từ `sub` của JWT đã xác thực. Moodle kiểm tra giá trị này với chủ lượt làm bài.
   Hai trường `correct_answer` và `solution` là `null` cho mọi trạng thái ngoài `finished`.
   Khi đã nộp, chúng lần lượt lấy từ tóm tắt đáp án của Moodle và phản hồi chung của câu hỏi, nếu có.
+  Agent truyền thêm `cmid` từ JWT để Moodle kiểm tra Quiz của lượt làm. Web service trả mã, loại câu hỏi và các lựa chọn trắc nghiệm theo thứ tự hiển thị. Sau khi sinh câu trả lời cho lượt chưa nộp, agent có thể gọi lại cùng phạm vi với `candidate`. Moodle trả `answer_leak` là `true`, `false` hoặc `null` khi không xác minh được. Tool của model không nhận tham số `candidate`.
 - `local_aitutor_get_enrolled_teachers(courseid)` trả danh sách `{userid, fullname, email, roles}`
   của các tài khoản giáo viên còn hoạt động và có ghi danh hiệu lực trong khoá.
 

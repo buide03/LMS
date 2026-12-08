@@ -35,6 +35,14 @@ Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown tr
 - Phiên kết thúc khi: học sinh đóng widget, 20 phút không hoạt động, hoặc > 40 lượt (mở phiên mới, mang theo tóm tắt).
 - Model `claude-opus-5-5`; effort `low` cho mode reading, `medium` khi giảng lại (hint ≥ 3) hoặc đọc ảnh bài làm. Dùng mid-conversation effort message nếu đổi effort giữa phiên để không mất cache.
 
+### Bản demo #37
+
+- Agent dùng một JWT cho mỗi lượt. Widget #22 đã làm mới token và thử lại một lần khi nhận 401.
+- Moodle cung cấp ánh xạ Book/Quiz và các Book đã ánh xạ theo thứ tự khoá học. Agent đọc `<lesson_id>.json` đã duyệt trong `TUTOR_LESSON_PACK_DIR`. Ngữ cảnh dùng các mục đã ánh xạ và ví dụ mẫu, bỏ các ví dụ trùng mã bài luyện tập.
+- Mode đọc thu các mảnh từ luồng LLM và gửi SSE sau khi lượt sinh văn bản cuối hoàn tất. Widget ghép các mảnh nối tiếp, nên agent giữ lại các mảnh đến khi biết kết quả không bị cắt, từ chối hoặc thay bằng lượt tool.
+- Mode bài tập kiểm tra cả câu trả lời qua Moodle khi lượt làm chưa nộp. Moodle so với đáp án của đúng câu hỏi và trả một cờ. Phát hiện trùng hoặc thiếu kết quả xác minh thì dùng ngay câu an toàn ở §5.
+- Phiên lưu trong tiến trình agent, tách theo người dùng, khoá, hoạt động và mã phiên. Phiên mới bắt đầu sau 20 phút không hoạt động hoặc sau 40 lượt. Xoá lịch sử của phạm vi cũ khi tập câu cần ẩn hoặc quyền xem Book thay đổi.
+
 ### 1.1 `<session_state>` (do harness tạo, model chỉ tin trạng thái nộp bài từ đây)
 ```json
 {"mode":"exercise","courseid":12,"cmid":345,"lesson_id":"toan7-t1.C2.L5",
@@ -124,6 +132,7 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.
 - Loại mọi chunk `answer_bearing=true` có `question_id` thuộc **bất kỳ quiz nào học sinh đang có attempt `inprogress`**.
+- Bản demo lấy cả ID Moodle và `idnumber` đã import cho các lượt `inprogress` hoặc `overdue`. Nếu thiếu ánh xạ câu đang làm, loại toàn bộ chunk `answer_bearing`. Chỉ tìm trong các bài có Book đã ánh xạ mà người học được xem.
 - `scope`: `current_lesson` chỉ lấy bài hiện tại, `prior_lessons` lấy các bài trước
   và bài hiện tại theo `lesson_order` do caller truyền từ Moodle, `whole_course` lấy toàn khoá.
 - Khi truyền `source_types` hoặc `kc_codes`, chunk phải khớp ít nhất một giá trị

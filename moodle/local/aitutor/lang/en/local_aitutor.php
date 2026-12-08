@@ -41,6 +41,7 @@ $string['error_invalid_jwt'] = 'Invalid JWT token.';
 $string['error_jwt_expired'] = 'JWT token has expired.';
 $string['error_lesson_not_found'] = 'No lesson mapping was found for the given course module.';
 $string['error_missing_jwt_secret'] = 'JWT secret is not configured.';
+$string['error_tutor_scope'] = 'The activity is outside the Tutor session scope.';
 $string['jwt_secret'] = 'JWT shared secret';
 $string['jwt_secret_desc'] = 'Shared HS256 secret used to sign short-lived tokens for the Agent service.';
 $string['pluginname'] = 'AI Tutor';

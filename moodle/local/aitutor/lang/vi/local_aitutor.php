@@ -41,6 +41,7 @@ $string['error_invalid_jwt'] = 'Token JWT không hợp lệ.';
 $string['error_jwt_expired'] = 'Token JWT đã hết hạn.';
 $string['error_lesson_not_found'] = 'Không tìm thấy ánh xạ bài học cho hoạt động học tập này.';
 $string['error_missing_jwt_secret'] = 'Chưa cấu hình khoá bí mật JWT.';
+$string['error_tutor_scope'] = 'Hoạt động nằm ngoài phạm vi của phiên Trợ giảng AI.';
 $string['jwt_secret'] = 'Khoá bí mật JWT';
 $string['jwt_secret_desc'] = 'Khoá bí mật dùng chung chuẩn HS256 để ký token ngắn hạn gửi tới dịch vụ Agent.';
 $string['pluginname'] = 'Trợ giảng AI';
