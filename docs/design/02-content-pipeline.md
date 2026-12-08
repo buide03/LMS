@@ -77,7 +77,9 @@ data/
 
 ### B2 – `ocr` (issue #5)
 - Mỗi trang 1 request: ảnh trang + prompt OCR; **structured output** theo `PageBlocks` (mục 4.1). effort `medium`.
-- Mặc định gửi qua **Message Batches API** (`custom_id = <book_id>:p<page_no>:<sha256[:12]>`), poll đến `ended`, ghi kết quả theo `custom_id`. `--sync` để chạy đồng bộ khi thử vài trang.
+- Mặc định gửi qua **Message Batches API** qua `lms.core.llm.batch_submit` / `batch_results` / `parse_batch_result`; poll đến `ended`, ghi kết quả theo `custom_id`. `--sync` để chạy đồng bộ khi thử vài trang.
+- **Ràng buộc `custom_id` của API: `^[a-zA-Z0-9_-]{1,64}$`** (không có `:` hay `.`). Quy ước chung cho mọi bước dùng batch (B2, B5, B6, B7): `custom_id = <task>_<sha1(ref)[:16]>`, còn ID thật (vd `toan9-t1:p0012:<sha12>`, `toan9-t1.C1.L1`) đặt vào `BatchRequest.ref` — `lms.core.llm` lưu `ref` theo `custom_id` trong `aitutor.llm_batches`.
+- Batch **không có server-side fallback**: item `refusal` / `max_tokens` / `errored` / `expired` → đánh dấu `failed` và cho phép `--retry-failed` chạy lại bằng lời gọi đồng bộ (có fallback).
 - Cache: đã có `ocr/pNNNN.json` khớp `sha256` → bỏ qua. Trang lỗi/refusal → `steps.ocr = failed` + lý do, không chặn trang khác.
 - Prompt OCR (tóm tắt các yêu cầu bắt buộc):
   - Chép **nguyên văn** tiếng Việt có dấu; không sửa, không giải bài.
