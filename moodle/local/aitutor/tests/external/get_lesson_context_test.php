@@ -151,7 +151,7 @@ final class get_lesson_context_test extends \advanced_testcase {
         $book = $generator->create_module('book', ['course' => $course->id]);
         $hidden = $generator->create_module('book', ['course' => $course->id, 'visible' => 0]);
         $quizgenerator = $generator->get_plugin_generator('mod_quiz');
-        $quiz = $quizgenerator->create_instance(['course' => $course->id]);
+        $quiz = $quizgenerator->create_instance(['course' => $course->id, 'sumgrades' => 1, 'grade' => 10]);
         $this->add_map($course->id, 'lesson-1', $book->cmid, 'theory-1', 'Theory');
         $this->add_map($course->id, 'hidden', $hidden->cmid, 'theory-2', 'Hidden theory');
         $this->add_map($course->id, 'lesson-1', $quiz->cmid, '', 'Quiz');
