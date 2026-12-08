@@ -58,6 +58,7 @@ class RetrievedChunk:
     content_md: str
     score: float
     lesson_ref: LessonRef
+    kc_codes: tuple[str, ...] = ()
 
 
 def rrf_merge(rankings: list[list[int]], k: int = 60) -> list[int]:
@@ -78,6 +79,8 @@ def _filters(
     lesson_order: list[str] | None = None,
     source_types: Sequence[str] | None = None,
     kc_codes: Sequence[str] | None = None,
+    allowed_lesson_ids: Sequence[str] | None = None,
+    exclude_answer_bearing: bool = False,
 ) -> list[ColumnElement[bool]]:
     inprogress_qids = bindparam(
         "inprogress_qids", list(inprogress_question_ids), type_=ARRAY(Text)
@@ -88,6 +91,10 @@ def _filters(
             and_(RagChunk.answer_bearing, RagChunk.question_id == any_(inprogress_qids))
         ),
     ]
+    if exclude_answer_bearing:
+        filters.append(RagChunk.answer_bearing.is_(False))
+    if allowed_lesson_ids is not None:
+        filters.append(RagChunk.lesson_id.in_(allowed_lesson_ids))
     if scope == "current_lesson":
         if not current_lesson_id:
             raise ValueError("current_lesson requires current_lesson_id")
@@ -147,6 +154,8 @@ def retrieve(
     kc_codes: Sequence[str] | None = None,
     top_k: int = 5,
     lesson_order: list[str] | None = None,
+    allowed_lesson_ids: Sequence[str] | None = None,
+    exclude_answer_bearing: bool = False,
     engine: Engine | None = None,
     embedder: Embedder = _EMBEDDER,
     reranker: Reranker = _RERANKER,
@@ -162,6 +171,8 @@ def retrieve(
         source_types=source_types,
         kc_codes=kc_codes,
         inprogress_question_ids=inprogress_question_ids,
+        allowed_lesson_ids=allowed_lesson_ids,
+        exclude_answer_bearing=exclude_answer_bearing,
     )
     if not query.strip():
         return []
@@ -196,6 +207,7 @@ def retrieve(
                 source_type=row.source_type,
                 content_md=row.content_md,
                 score=score,
+                kc_codes=tuple(meta.get("kc_codes") or ()),
                 lesson_ref=LessonRef(
                     kind="section",
                     cmid=meta.get("cmid"),

@@ -59,6 +59,10 @@ services:
       LLM_EFFORT_BY_TASK: ${LLM_EFFORT_BY_TASK:-}
       LLM_PRICING: ${LLM_PRICING:-}
       AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:-}
+      MOODLE_URL: ${MOODLE_URL:-http://localhost}
+      MOODLE_WS_URL: ${MOODLE_WS_URL:-http://moodle}
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
+      TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-./lesson_packs}
     depends_on:
       postgres:
         condition: service_healthy

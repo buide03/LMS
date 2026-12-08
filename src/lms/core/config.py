@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     postgres_user: str = "lms"
     postgres_password: SecretStr | None = None
     redis_url: str = "redis://localhost:6379/0"
+    aitutor_jwt_secret: SecretStr | None = None
+    moodle_url: str = "http://localhost"
+    moodle_ws_url: str | None = None
+    moodle_ws_token: SecretStr | None = None
+    tutor_lesson_pack_dir: Path = Path("lesson_packs")
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(

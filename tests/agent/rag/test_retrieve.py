@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from lms.agent.rag import retrieve as rag
 from lms.agent.rag.embed import FakeEmbedder
@@ -103,3 +104,29 @@ def test_retrieve_skips_reranking_without_candidates(
     assert embedder.call_count == 0
     assert rag.retrieve("phân số", **params) == []
     reranker.score.assert_not_called()
+
+
+def test_both_queries_filter_unmapped_answers_and_unavailable_lessons(monkeypatch):
+    read = Mock(return_value=[])
+    monkeypatch.setattr(rag, "_read_candidates", read)
+    assert (
+        rag.retrieve(
+            "phân số",
+            courseid=1,
+            scope="whole_course",
+            inprogress_question_ids=["question-1"],
+            exclude_answer_bearing=True,
+            allowed_lesson_ids=["visible"],
+            engine=Mock(),
+            embedder=FakeEmbedder(),
+            reranker=Mock(),
+        )
+        == []
+    )
+    assert read.call_count == 2
+    for call in read.call_args_list:
+        statement = call.args[1].compile(dialect=postgresql.dialect())
+        assert "answer_bearing IS false" in str(statement)
+        assert "lesson_id IN" in str(statement)
+        assert statement.params["inprogress_qids"] == ["question-1"]
+        assert ["visible"] in statement.params.values()

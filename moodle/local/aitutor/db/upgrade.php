@@ -32,13 +32,13 @@ function xmldb_local_aitutor_upgrade($oldversion): bool {
     global $DB;
     $dbman = $DB->get_manager();
 
-    if ($oldversion < 2026120900) {
+    if ($oldversion < 2026120902) {
         $table = new xmldb_table('local_aitutor_lesson_map');
         $field = new xmldb_field('chapterid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'title');
         if (!$dbman->field_exists($table, $field)) {
             $dbman->add_field($table, $field);
         }
-        upgrade_plugin_savepoint(true, 2026120900, 'local', 'aitutor');
+        upgrade_plugin_savepoint(true, 2026120902, 'local', 'aitutor');
     }
 
     return true;
