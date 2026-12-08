@@ -20,6 +20,7 @@ test:
 
 eval:
 	uv run --locked python -m evals.run_evals --suite content
+	uv run --locked python -m evals.run_evals --suite rag
 
 fmt:
 	uv run --locked ruff format .

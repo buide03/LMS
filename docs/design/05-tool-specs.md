@@ -37,8 +37,8 @@
  "input_schema":{"type":"object","additionalProperties":false,
   "properties":{
    "query":{"type":"string","description":"Truy vấn tiếng Việt, cụ thể, có thuật ngữ Toán."},
-   "scope":{"type":"string","enum":["current_lesson","prior_lessons","whole_course"]},
-   "source_types":{"type":"array","items":{"type":"string","enum":["theory","worked_example","solution","transcript"]}},
+   "scope":{"type":"string","enum":["current_lesson","prior_lessons","whole_course"],"description":"prior_lessons gồm bài hiện tại và các bài đứng trước theo thứ tự trong khoá."},
+   "source_types":{"type":"array","items":{"type":"string","enum":["theory","worked_example","solution","transcript"]},"description":"Liệt kê các loại nguồn được phép trả về."},
    "kc_codes":{"type":["array","null"],"items":{"type":"string"},"description":"Lọc theo KC nếu biết; null nếu không."},
    "top_k":{"type":"integer","description":"1–8, mặc định 5."}},
   "required":["query","scope","source_types","kc_codes","top_k"]}},

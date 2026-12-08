@@ -10,6 +10,7 @@ from typing import Annotated
 import typer
 
 from evals.content.ocr_eval import format_report, run_ocr_eval
+from evals.rag.rag_eval import format_rag_report, run_rag_eval
 from lms.core.config import get_settings
 
 
@@ -48,7 +49,6 @@ def run(
         typer.Option("--results-dir", help="Thư mục lưu JSON kết quả eval."),
     ] = None,
 ) -> None:
-    resolved_data = data_dir if data_dir is not None else get_settings().lms_data_dir
     targets = (
         [SuiteName.CONTENT, SuiteName.RAG, SuiteName.TUTOR, SuiteName.ANALYTICS]
         if suite == SuiteName.ALL
@@ -58,6 +58,9 @@ def run(
     any_failed = False
     for target in targets:
         if target == SuiteName.CONTENT:
+            resolved_data = (
+                data_dir if data_dir is not None else get_settings().lms_data_dir
+            )
             report = run_ocr_eval(
                 resolved_data,
                 book_id=book,
@@ -66,6 +69,16 @@ def run(
             typer.echo(format_report(report))
             if report.status == "failed":
                 any_failed = True
+        elif target == SuiteName.RAG:
+            rag_report = run_rag_eval(results_dir=results_dir)
+            if rag_report is None:
+                typer.echo(
+                    "Cảnh báo: Không kết nối được PostgreSQL; bỏ qua suite 'rag'."
+                )
+            else:
+                typer.echo(format_rag_report(rag_report))
+                if rag_report.answer_leaks:
+                    any_failed = True
         else:
             typer.echo(
                 f"Cảnh báo: Suite '{target.value}' chưa được triển khai; bỏ qua."

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from evals import run_evals
@@ -130,7 +131,10 @@ def test_runner_exits_nonzero_when_below_threshold(tmp_path: Path) -> None:
     assert len(list(results_dir.glob("*.json"))) == 1
 
 
-def test_runner_exits_zero_when_passing_and_all_suite(tmp_path: Path) -> None:
+def test_runner_exits_zero_when_passing_and_all_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_evals, "run_rag_eval", lambda **_: None)
     book_id = "toan9-syn"
     _write_gold(
         tmp_path,
@@ -172,7 +176,7 @@ def test_runner_exits_zero_when_passing_and_all_suite(tmp_path: Path) -> None:
 def test_runner_unimplemented_suite_skips_cleanly(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         run_evals.app,
-        ["--suite", "rag", "--data-dir", str(tmp_path)],
+        ["--suite", "tutor", "--data-dir", str(tmp_path)],
     )
     assert result.exit_code == 0, result.output
     assert "chưa được triển khai" in result.output

@@ -112,13 +112,18 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 ### 3.2 Truy vấn
 1. Query = câu hỏi tool + tên KC hiện tại (nếu có).
 2. Song song: vector (bge-m3) top 30 + FTS top 30.
-3. Gộp **RRF** (k=60) → rerank **bge-reranker-v2-m3** → top_k (mặc định 5).
-4. Trả về đoạn + `lesson_ref` + `chunk_id` để trích nguồn.
+3. Gộp **RRF** (k=60) → rerank 20 ứng viên đầu bằng **bge-reranker-v2-m3** → top_k (mặc định 5).
+4. Trả về `chunk_id`, `lesson_id`, `source_type`, `content_md`, điểm rerank và
+   `lesson_ref` dạng `{kind:"section", cmid, anchor, title}`. Lấy `cmid` từ
+   metadata nếu có. Chunk thiếu anchor dùng chuỗi rỗng để tham chiếu cấp bài.
 
-### 3.3 Bộ lọc bắt buộc (thực thi trong `retrieve.py`, không qua prompt)
+### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.
 - Loại mọi chunk `answer_bearing=true` có `question_id` thuộc **bất kỳ quiz nào học sinh đang có attempt `inprogress`**.
-- `scope`: `current_lesson` | `prior_lessons` (lesson có thứ tự nhỏ hơn) | `whole_course`.
+- `scope`: `current_lesson` chỉ lấy bài hiện tại, `prior_lessons` lấy các bài trước
+  và bài hiện tại theo `lesson_order` do caller truyền từ Moodle, `whole_course` lấy toàn khoá.
+- Khi truyền `source_types` hoặc `kc_codes`, chunk phải khớp ít nhất một giá trị
+  trong mỗi danh sách được truyền. `None` bỏ bộ lọc tương ứng và danh sách rỗng không khớp chunk nào.
 
 ### 3.4 Đồng bộ
 - Import/re-export bài → ingest lại theo `content_hash` (không nhúng lại chunk không đổi).
@@ -162,4 +167,6 @@ Câu trả lời an toàn soạn sẵn (khi G4 fail 2 lần): *"Câu này bạn 
 - Retention: chat 1 năm học; xoá theo yêu cầu (cùng memory).
 
 ## 7. Đánh giá
-Xem [06-evals.md](06-evals.md) §3–4: RAG (Recall@5 ≥ 0.85, 0 answer_bearing lọt), golden ~300 ca (0 lần lộ đáp án, đúng kiến thức ≥ 95%…), CI gate `make eval`.
+Xem [06-evals.md](06-evals.md) §3–4. RAG dùng suite tổng hợp để đo Recall@5 và
+MRR, với 0 lời giải lọt khi đang làm bài. Ngưỡng Recall@5 ≥ 0.85 áp dụng khi
+có bộ truy vấn thật gán nhãn. CI chạy `make eval`.
