@@ -58,6 +58,11 @@ jobs:
           path: source
           persist-credentials: false
 
+      - name: Install locale required by Moodle PHPUnit
+        run: |
+          sudo locale-gen en_AU.UTF-8
+          sudo update-locale
+
       - name: Set up PHP
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
