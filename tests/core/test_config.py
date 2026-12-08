@@ -61,6 +61,7 @@ def test_defaults_and_database_connection_fields(
         "ocr": "medium",
         "question_extraction": "medium",
         "kc": "high",
+        "kc_extract": "high",
         "tutor_chat": "low",
         "tutor_explain": "medium",
         "input_guard": "low",

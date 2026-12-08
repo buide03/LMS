@@ -40,7 +40,7 @@ class BookConfig(BaseModel):
 _catalog = TypeAdapter(list[BookConfig])
 
 
-def load_book(data_dir: Path, book_id: str) -> BookConfig:
+def load_book(data_dir: Path, book_id: str, *, require_pdf: bool = True) -> BookConfig:
     raw_dir = (data_dir / "raw").resolve()
     catalog_file = raw_dir / "books.yaml"
     try:
@@ -72,6 +72,6 @@ def load_book(data_dir: Path, book_id: str) -> BookConfig:
         raise BookConfigError(
             f"Trường file của sách {book_id} phải là đường dẫn tương đối trong {raw_dir}"
         )
-    if not pdf_path.is_file():
+    if require_pdf and not pdf_path.is_file():
         raise BookConfigError(f"Không tìm thấy tệp PDF của sách {book_id}: {pdf_path}")
     return book.model_copy(update={"file": pdf_path})

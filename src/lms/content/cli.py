@@ -162,6 +162,60 @@ def status(book: BookOption) -> None:
     typer.echo(f"Chi phí OCR ước tính: {cost}")
 
 
+@app.command(help="Dựng cây chương, bài, mục và xuất bài học Markdown từ OCR.")
+def structure(book: BookOption) -> None:
+    from lms.content.structure import StructureError, run_structure
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        tree = run_structure(load_book(data_dir, book, require_pdf=False), data_dir)
+    except (BookConfigError, PageRenderError, StructureError, llm.LLMError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(OSError(f"Không thể đọc hoặc ghi cấu trúc sách {book} tại {data_dir}."))
+    count = sum(len(chapter.lessons) for chapter in tree.chapters)
+    typer.echo(
+        f"Đã dựng cấu trúc sách {book}: {len(tree.chapters)} chương, {count} bài."
+    )
+
+
+@app.command(help="Đề xuất thành phần kiến thức (KC) cho bài học.")
+def kc(
+    book: BookOption,
+    lesson: Annotated[
+        str | None, typer.Option("--lesson", help="Mã đầy đủ của bài học.")
+    ] = None,
+    sync: Annotated[bool, typer.Option("--sync", help="Gọi đồng bộ từng bài.")] = False,
+) -> None:
+    from lms.content.kc import KcError, run_kc
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        processed = run_kc(
+            load_book(data_dir, book, require_pdf=False),
+            data_dir,
+            lesson_id=lesson,
+            sync=sync,
+        )
+    except (
+        BookConfigError,
+        ManifestError,
+        PageRenderError,
+        KcError,
+        llm.LLMError,
+    ) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(KcError(f"Không thể đọc hoặc ghi KC của sách {book} tại {data_dir}."))
+    totals = Counter(record.steps["kc"] for record in processed.values())
+    typer.echo(f"KC sách {book}: hoàn tất {totals['done']}, lỗi {totals['failed']}.")
+    for lesson_id, record in processed.items():
+        if record.error:
+            typer.echo(f"{lesson_id}: {record.error}", err=True)
+    if totals["failed"]:
+        raise typer.Exit(1)
+
+
 def main() -> None:
     """Emit Vietnamese CLI output in UTF-8, including when it is redirected."""
     sys.stdout.reconfigure(encoding="utf-8")
