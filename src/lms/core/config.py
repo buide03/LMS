@@ -3,11 +3,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL, make_url
 
 Effort = Literal["low", "medium", "high"]
+ProviderName = Literal["anthropic", "openai"]
 
 DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "ocr": "medium",
@@ -22,15 +23,35 @@ DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
 }
 
 
-class LLMPricing(BaseModel):
+class TokenPricing(BaseModel):
     """Estimated USD per million tokens and the batch rate multiplier."""
+
+    input_per_mtok: Decimal = Field(Decimal(0), ge=0)
+    output_per_mtok: Decimal = Field(Decimal(0), ge=0)
+    cache_read_per_mtok: Decimal = Field(Decimal(0), ge=0)
+    batch_multiplier: Decimal = Field(Decimal("0.5"), ge=0, le=1)
+
+
+class LLMPricing(TokenPricing):
+    """Rates for the default Anthropic model."""
 
     input_per_mtok: Decimal = Field(Decimal(4), ge=0)
     output_per_mtok: Decimal = Field(Decimal(20), ge=0)
     cache_creation_5m_per_mtok: Decimal = Field(Decimal(5), ge=0)
     cache_creation_1h_per_mtok: Decimal = Field(Decimal(8), ge=0)
     cache_read_per_mtok: Decimal = Field(Decimal("0.20"), ge=0)
-    batch_multiplier: Decimal = Field(Decimal("0.5"), ge=0, le=1)
+
+
+class OpenAIPricing(TokenPricing):
+    """No rates are assumed for an operator-selected OpenAI model."""
+
+    cache_creation_30m_per_mtok: Decimal = Field(Decimal(0), ge=0)
+    cache_creation_12h_per_mtok: Decimal = Field(Decimal(0), ge=0)
+
+
+class ProviderPricing(BaseModel):
+    anthropic: LLMPricing = Field(default_factory=LLMPricing)
+    openai: OpenAIPricing = Field(default_factory=OpenAIPricing)
 
 
 class Settings(BaseSettings):
@@ -39,6 +60,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
+        populate_by_name=True,
     )
 
     database_url: SecretStr | None = None
@@ -49,9 +71,24 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
-    llm_model: str = "claude-opus-5-5"
+    anthropic_model: str = Field(
+        "claude-opus-5-5",
+        validation_alias=AliasChoices("ANTHROPIC_MODEL", "LLM_MODEL"),
+    )
+    openai_api_key: SecretStr | None = None
+    openai_model: str | None = None
+    llm_default_provider: ProviderName = "anthropic"
+    llm_provider_by_task: dict[str, ProviderName] = Field(default_factory=dict)
+    llm_cross_provider_fallback: bool = False
     llm_effort_by_task: dict[str, Effort] = Field(default_factory=dict)
-    llm_pricing: LLMPricing = Field(default_factory=LLMPricing)
+    llm_pricing: ProviderPricing = Field(default_factory=ProviderPricing)
+
+    @field_validator("llm_pricing", mode="before")
+    @classmethod
+    def accept_legacy_pricing(cls, value: object) -> object:
+        if isinstance(value, dict) and value.keys() <= LLMPricing.model_fields.keys():
+            return {"anthropic": value}
+        return value
 
     @property
     def sqlalchemy_url(self) -> URL:

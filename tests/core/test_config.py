@@ -11,6 +11,7 @@ def test_dotenv_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         "DATABASE_URL",
         "REDIS_URL",
         "LLM_MODEL",
+        "ANTHROPIC_MODEL",
         "ANTHROPIC_API_KEY",
         "LLM_EFFORT_BY_TASK",
         "LLM_PRICING",
@@ -34,11 +35,11 @@ def test_dotenv_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.sqlalchemy_url.host == "postgres"
     assert settings.redis_url == "redis://redis:6379/1"
     assert settings.anthropic_api_key.get_secret_value() == "example-test-key"
-    assert settings.llm_model == "example-model"
+    assert settings.anthropic_model == "example-model"
     assert settings.effort_for("ocr") == "high"
     assert settings.effort_for("tutor_chat") == "low"
-    assert settings.llm_pricing.input_per_mtok == Decimal(7)
-    assert settings.llm_pricing.output_per_mtok == Decimal(20)
+    assert settings.llm_pricing.anthropic.input_per_mtok == Decimal(7)
+    assert settings.llm_pricing.anthropic.output_per_mtok == Decimal(20)
 
 
 def test_defaults_and_database_connection_fields(
@@ -50,7 +51,7 @@ def test_defaults_and_database_connection_fields(
         postgres_host="postgres",
         postgres_password="test:p@ss/#",
         llm_effort_by_task={},
-        llm_model="claude-opus-5-5",
+        anthropic_model="claude-opus-5-5",
     )
 
     assert settings.sqlalchemy_url.password == "test:p@ss/#"
