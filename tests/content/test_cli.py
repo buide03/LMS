@@ -48,12 +48,14 @@ def test_content_entry_point_renders_and_prints_progress(
     status = CliRunner().invoke(cli.app, ["status", "--book", book_id])
     assert status.exit_code == 0, status.exception
     assert f"Sách {book_id} · Số trang PDF: 3" in status.stdout
-    assert [line.split() for line in status.stdout.splitlines()[1:-1]] == [
+    assert [line.split() for line in status.stdout.splitlines()[1:-2]] == [
         ["Bước", "Hoàn", "tất", "Chờ", "Lỗi"],
         ["Tách", "trang", "3", "0", "0"],
         ["FIGURES", "1", "2", "0"],
         ["OCR", "1", "1", "1"],
+        ["QA", "0", "3", "0"],
     ]
+    assert status.stdout.splitlines()[-2] == "QA: 0 trang có lỗi, 0 trang có cảnh báo."
     assert status.stdout.splitlines()[-1] == "Chi phí OCR ước tính: $0.123456789"
 
 

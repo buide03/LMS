@@ -100,13 +100,11 @@ data/
 - Ghi nguyên tử từng tệp. Sidecar hợp lệ có hash JSON OCR khớp thì bỏ qua; nếu OCR đổi, tính lại crop nhưng chỉ ghi PNG khi nội dung đổi. `steps.figures`: `pending` nếu chưa có OCR, `failed` nếu thiếu đầu vào đã đánh dấu hoàn tất hoặc không xử lý được trang, `done` khi đã có sidecar tương ứng (kể cả trang có cảnh báo).
 
 ### B4 – `qa` (issue #7)
-Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, severity: info|warn|error, message}]`):
-- Đọc cảnh báo bbox từ `issues` trong sidecar B3 tương ứng với JSON OCR hiện tại.
-- LaTeX parse được (dùng `pylatexenc` hoặc KaTeX CLI; quy ước chọn 1 trong issue).
-- Ngoặc/dấu `$` cân bằng; không còn ký tự lạ (`�`).
-- Trang có ≥ 1 block `confidence: low` hoặc tỉ lệ `[?]` > 2%.
-- Trang `content` không có block nào / trang trống bất thường.
-- Kết quả được đẩy vào hàng chờ review (B8) với mức ưu tiên.
+Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNNNN.json` cho các trang `ocr: done` của PDF hiện tại. Nếu có `ocr/pNNNN.assets.json`, đọc `issues[]` (`{block_id, code, message}`) để chuyển thành cảnh báo `figure_issues`; bỏ qua nếu không có sidecar.
+- Kiểm tra cặp dấu `$`/`$$` trên toàn block và ngoặc `{}`, `()`, `[]` không escape trong từng đoạn toán. Dùng `pylatexenc` kiểm tra cú pháp, gồm cặp `\begin{X}` và `\end{X}`. Thông báo nêu rõ lệnh đóng môi trường còn thiếu. Chấp nhận `1{,}5`, `\dfrac`, `\ `, `\begin{cases}...\end{cases}`, `\widehat{}` và `^\circ`.
+- Báo lỗi khi có ký tự `�` hoặc ký tự điều khiển ngoài tab và xuống dòng, hoặc khi trang `content` không có block. Cảnh báo block `confidence: low` và trang có số dấu `[?]` trên tổng số ký tự `text_md` > 2%. Trong block `exercise`/`example`/`practice`, `math_signal` tìm biểu thức ngoài các đoạn toán có toán tử giữa hai toán hạng hoặc tích viết liền kiểu `3x`. `latex_suspicious` cảnh báo công thức có chữ tiếng Việt có dấu ngoài `\text{}`.
+- Ghi danh sách phẳng `qa/report.json` (`[{page_no, block_id, check, severity: info|warn|error, message}]`, `block_id: null` cho phát hiện cấp trang). Phát hiện có ngữ cảnh văn bản OCR kèm trích đoạn tối đa 80 ký tự trong `message`. Gom theo trang, xếp theo tổng điểm giảm dần (`error=3`, `warn=2`, `info=1`), cùng điểm thì trang nhỏ trước. CLI in tóm tắt theo thứ tự này cho hàng chờ duyệt (B8).
+- `steps.qa`: `pending` nếu chưa có OCR hoàn tất, `done` nếu đã kiểm (kể cả khi có phát hiện), `failed` nếu không xử lý được đầu vào hoặc không lưu được báo cáo. `status` đếm số trang phân biệt có `error` và có `warn`; một trang có thể thuộc cả hai nhóm.
 
 ### B5 – `structure` (issue #8)
 - Đọc trang mục lục (`toc_pages`) + toàn bộ heading → dựng `tree.json` (`BookTree`, mục 4.2).

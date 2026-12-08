@@ -32,10 +32,18 @@ class ManifestPage(BaseModel):
     sha256: Digest
     width: PositiveInt
     height: PositiveInt
-    steps: dict[str, StepStatus] = Field(default_factory=lambda: {"ocr": "pending"})
+    steps: dict[str, StepStatus] = Field(
+        default_factory=lambda: {"ocr": "pending", "qa": "pending"}
+    )
     source_sha256: Digest | None = None
     llm_sha256: Digest | None = None
     error: str | None = None
+
+    @model_validator(mode="after")
+    def ensure_step_defaults(self) -> "ManifestPage":
+        self.steps.setdefault("ocr", "pending")
+        self.steps.setdefault("qa", "pending")
+        return self
 
 
 class OCRBatchPage(BaseModel):
