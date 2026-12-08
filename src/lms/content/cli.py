@@ -102,6 +102,30 @@ def ocr(
     typer.echo(f"OCR sách {book}: hoàn tất {totals['done']}, lỗi {totals['failed']}.")
 
 
+@app.command(help="Cắt hình từ ảnh trang theo tọa độ OCR.")
+def figures(book: BookOption) -> None:
+    from lms.content.figures import FigureError, run_figures
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        processed = run_figures(load_book(data_dir, book), data_dir)
+    except (BookConfigError, ManifestError, PageRenderError, FigureError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(
+            FigureError(
+                f"Không thể đọc hoặc ghi dữ liệu của sách {book} tại {data_dir}."
+            )
+        )
+    totals = Counter(page.steps["figures"] for page in processed)
+    typer.echo(
+        f"Cắt hình sách {book}: hoàn tất {totals['done']}, "
+        f"chờ {totals['pending']}, lỗi {totals['failed']}."
+    )
+    if totals["failed"]:
+        raise typer.Exit(1)
+
+
 @app.command(help="Xem số trang và tiến độ xử lý.")
 def status(book: BookOption) -> None:
     data_dir = get_settings().lms_data_dir

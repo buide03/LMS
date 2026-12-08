@@ -31,7 +31,8 @@ data/
 ├── work/<book_id>/
 │   ├── manifest.json                       # trạng thái từng trang/bước
 │   ├── pages/p0001.png                     # B1
-│   ├── ocr/p0001.json                      # B2: PageBlocks
+│   ├── ocr/p0001.json                      # B2: OCRArtifact (PageBlocks + hash)
+│   ├── ocr/p0001.assets.json               # B3: tài sản hình và cảnh báo bbox
 │   ├── figures/p0012-b03.png               # B3
 │   ├── qa/report.json                      # B4
 │   ├── structure/tree.json                 # B5
@@ -93,11 +94,14 @@ data/
   - Mỗi block có `confidence`; chỗ mờ/không chắc ghi `[?]` trong text và đặt `confidence: low`.
 
 ### B3 – `figures` (issue #6)
-- Crop từ ảnh 300 dpi theo `bbox` (nới 2% lề), lưu `figures/<block_id>.png`; gắn đường dẫn vào block (`asset`).
-- `bbox` không hợp lệ (ngoài [0,1], diện tích < 0.5% trang) → đánh dấu cho review.
+- Đọc `ocr/pNNNN.json` (`OCRArtifact`), chỉ xét block `kind = figure` có `bbox`. Kiểm tra hash của `pages/pNNNN.png` 300 dpi với `manifest.pages[].sha256` trước khi crop; nếu có `llm_sha256`, đối chiếu với hash ảnh nguồn của OCR để tránh dùng kết quả cũ.
+- Nới mỗi mép 2% theo chiều rộng/cao của bbox, làm tròn ra ngoài tới pixel rồi kẹp vào biên ảnh. Lưu `figures/<block_id>.png` và ghi sidecar `ocr/pNNNN.assets.json` độc lập, không sửa JSON OCR. `source_sha256` trong sidecar là hash byte của **JSON OCR**; mỗi mục `figures` có `{block_id, asset, bbox_used, sha256}`. `asset` tương đối theo thư mục làm việc của sách, `bbox_used` là tọa độ chuẩn hoá của vùng crop thực tế.
+- Sidecar ghi `issues: [{block_id, code, message}]` để B4 đọc. Bbox sai định dạng, cạnh không dương (`invalid_bbox`) hoặc tọa độ ngoài [0,1] (`bbox_out_of_bounds`) không được crop. Bbox có diện tích < 0,5% trang (`bbox_too_small`) hoặc tỉ lệ cạnh theo pixel > 20 (`bbox_aspect_ratio`) vẫn được crop nhưng cần review.
+- Ghi nguyên tử từng tệp. Sidecar hợp lệ có hash JSON OCR khớp thì bỏ qua; nếu OCR đổi, tính lại crop nhưng chỉ ghi PNG khi nội dung đổi. `steps.figures`: `pending` nếu chưa có OCR, `failed` nếu thiếu đầu vào đã đánh dấu hoàn tất hoặc không xử lý được trang, `done` khi đã có sidecar tương ứng (kể cả trang có cảnh báo).
 
 ### B4 – `qa` (issue #7)
 Kiểm tra tự động, ghi `qa/report.json` (`[{page_no, block_id, check, severity: info|warn|error, message}]`):
+- Đọc cảnh báo bbox từ `issues` trong sidecar B3 tương ứng với JSON OCR hiện tại.
 - LaTeX parse được (dùng `pylatexenc` hoặc KaTeX CLI; quy ước chọn 1 trong issue).
 - Ngoặc/dấu `$` cân bằng; không còn ký tự lạ (`�`).
 - Trang có ≥ 1 block `confidence: low` hoặc tỉ lệ `[?]` > 2%.
