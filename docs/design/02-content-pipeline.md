@@ -72,8 +72,9 @@ data/
 
 ### B1 – `pages` (issue #4)
 - PyMuPDF render mỗi trang PNG **300 dpi**; ngoài ra sinh bản gửi Claude có cạnh dài **≤ 1568 px** (tiết kiệm token).
-- `manifest.json`: `{book_id, page_count, pages:[{page_no, file, sha256, width, height, steps:{ocr:"pending|done|failed", ...}}]}`.
-- Chạy lại: trang có `sha256` không đổi thì bỏ qua.
+- B1 giữ số trang vật lý của PDF, kể cả trang trong `skip_pages`. Dùng `LMS_DATA_DIR` để đặt thư mục dữ liệu, mặc định `./data`.
+- `manifest.json`: `{book_id, page_count, pages:[{page_no, file, sha256, width, height, steps:{ocr:"pending|done|failed", ...}}]}`. `file` là đường dẫn tương đối từ thư mục làm việc của sách. `sha256` là hash của PNG 300 dpi.
+- Ghi manifest nguyên tử sau mỗi trang. `source_sha256` ở cấp manifest xác định phiên bản PDF đang xử lý, còn `source_sha256` và `llm_sha256` từng trang xác nhận phiên bản và ảnh nhỏ trong cache. Trang hợp lệ của cùng phiên bản được bỏ qua. Nếu PNG 300 dpi còn nguyên và ảnh nhỏ bị thiếu, tạo lại ảnh nhỏ từ PNG đã lưu.
 
 ### B2 – `ocr` (issue #5)
 - Mỗi trang 1 request: ảnh trang + prompt OCR; **structured output** theo `PageBlocks` (mục 4.1). effort `medium`.

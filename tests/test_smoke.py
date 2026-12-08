@@ -30,10 +30,9 @@ def test_health(monkeypatch: pytest.MonkeyPatch) -> None:
     redis.ping.assert_called_once_with()
 
 
-@pytest.mark.parametrize("command", ["lms-content", "lms-analytics"])
-def test_placeholder_commands(command: str, capsys: pytest.CaptureFixture[str]) -> None:
+def test_analytics_placeholder(capsys: pytest.CaptureFixture[str]) -> None:
     entry_points = distribution("lms").entry_points
-    (entry_point,) = entry_points.select(group="console_scripts", name=command)
+    (entry_point,) = entry_points.select(group="console_scripts", name="lms-analytics")
 
     with pytest.raises(SystemExit) as error:
         entry_point.load()()
