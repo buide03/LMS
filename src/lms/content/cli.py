@@ -3,10 +3,20 @@ from collections import Counter
 from typing import Annotated, NoReturn
 
 import typer
+from sqlalchemy.exc import SQLAlchemyError
 
 from lms.content.books import BookConfigError, load_book
 from lms.content.manifest import ManifestError, read_manifest
+from lms.content.ocr import (
+    DEFAULT_BATCH_TIMEOUT,
+    DEFAULT_POLL_INTERVAL,
+    TASK,
+    OCRError,
+    ocr_cost,
+    run_ocr,
+)
 from lms.content.pages import PageRenderError, book_manifest_path, render_book
+from lms.core import llm
 from lms.core.config import get_settings
 
 app = typer.Typer(
@@ -38,6 +48,60 @@ def pages(book: BookOption) -> None:
     typer.echo(f"Đã chuẩn bị {manifest.page_count} trang PDF cho sách {book}.")
 
 
+@app.command(help="OCR các trang PDF đã tách sang JSON có cấu trúc.")
+def ocr(
+    book: BookOption,
+    pages: Annotated[
+        str | None, typer.Option("--pages", help="Khoảng trang PDF, ví dụ 1-20,25.")
+    ] = None,
+    sync: Annotated[
+        bool, typer.Option("--sync", help="Gọi đồng bộ từng trang thay vì gửi batch.")
+    ] = False,
+    retry_failed: Annotated[
+        bool, typer.Option("--retry-failed", help="Chạy lại các trang OCR bị lỗi.")
+    ] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Bỏ qua cache và OCR lại các trang đã chọn.")
+    ] = False,
+    timeout: Annotated[
+        float,
+        typer.Option("--timeout", help="Thời gian chờ batch tối đa, tính bằng giây."),
+    ] = DEFAULT_BATCH_TIMEOUT,
+    poll_interval: Annotated[
+        float,
+        typer.Option(
+            "--poll-interval", help="Chu kỳ kiểm tra trạng thái batch, tính bằng giây."
+        ),
+    ] = DEFAULT_POLL_INTERVAL,
+) -> None:
+    data_dir = get_settings().lms_data_dir
+    try:
+        processed = run_ocr(
+            load_book(data_dir, book),
+            data_dir,
+            selection=pages,
+            sync=sync,
+            retry_failed=retry_failed,
+            force=force,
+            timeout=timeout,
+            interval=poll_interval,
+        )
+    except (
+        BookConfigError,
+        ManifestError,
+        PageRenderError,
+        OCRError,
+        llm.LLMError,
+    ) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(
+            OCRError(f"Không thể đọc hoặc ghi dữ liệu của sách {book} tại {data_dir}.")
+        )
+    totals = Counter(page.steps.get(TASK, "pending") for page in processed)
+    typer.echo(f"OCR sách {book}: hoàn tất {totals['done']}, lỗi {totals['failed']}.")
+
+
 @app.command(help="Xem số trang và tiến độ xử lý.")
 def status(book: BookOption) -> None:
     data_dir = get_settings().lms_data_dir
@@ -66,6 +130,12 @@ def status(book: BookOption) -> None:
             f"{step.upper():<16} {totals['done']:>8} "
             f"{totals['pending'] + remaining:>6} {totals['failed']:>6}"
         )
+
+    try:
+        cost = f"${ocr_cost(book):.9f}"
+    except SQLAlchemyError:
+        cost = "không khả dụng (kiểm tra cơ sở dữ liệu)"
+    typer.echo(f"Chi phí OCR ước tính: {cost}")
 
 
 def main() -> None:

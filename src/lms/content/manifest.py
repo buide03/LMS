@@ -35,6 +35,21 @@ class ManifestPage(BaseModel):
     steps: dict[str, StepStatus] = Field(default_factory=lambda: {"ocr": "pending"})
     source_sha256: Digest | None = None
     llm_sha256: Digest | None = None
+    error: str | None = None
+
+
+class OCRBatchPage(BaseModel):
+    page_no: PositiveInt
+    custom_id: str
+    source_sha256: Digest
+
+
+class OCRBatch(BaseModel):
+    batch_id: str
+    pages: list[OCRBatchPage]
+    prompt_sha: Digest
+    schema_sha: Digest
+    results_saved: bool = False
 
 
 class Manifest(BaseModel):
@@ -44,6 +59,7 @@ class Manifest(BaseModel):
     page_count: PositiveInt
     pages: list[ManifestPage] = Field(default_factory=list)
     source_sha256: Digest | None = None
+    batch: OCRBatch | None = None
 
     @model_validator(mode="after")
     def check_page_numbers(self) -> "Manifest":

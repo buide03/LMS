@@ -57,6 +57,10 @@ class LLMBatchError(LLMError):
     """A batch could not be matched with its locally stored metadata."""
 
 
+class LLMBatchPending(LLMBatchError):
+    """A submitted batch is still processing and can be polled again."""
+
+
 class LLMBatchItemError(LLMError):
     def __init__(self, error_type: str, detail: str, request_id: str | None) -> None:
         self.error_type = error_type
