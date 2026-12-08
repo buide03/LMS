@@ -1,0 +1,88 @@
+"""Unified offline evaluation runner for LMS suites."""
+
+from __future__ import annotations
+
+import sys
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from evals.content.ocr_eval import format_report, run_ocr_eval
+from lms.core.config import get_settings
+
+
+class SuiteName(StrEnum):
+    CONTENT = "content"
+    RAG = "rag"
+    TUTOR = "tutor"
+    ANALYTICS = "analytics"
+    ALL = "all"
+
+
+app = typer.Typer(
+    add_completion=False,
+    help="Chạy bộ đánh giá offline và kiểm tra ngưỡng nghiệm thu.",
+)
+
+
+@app.command()
+def run(
+    suite: Annotated[
+        SuiteName,
+        typer.Option(
+            "--suite", help="Nhóm eval cần chạy: content|rag|tutor|analytics|all."
+        ),
+    ] = SuiteName.ALL,
+    book: Annotated[
+        str | None,
+        typer.Option("--book", help="Chỉ định một mã sách cho suite content."),
+    ] = None,
+    data_dir: Annotated[
+        Path | None,
+        typer.Option("--data-dir", help="Thư mục data gốc (mặc định theo cấu hình)."),
+    ] = None,
+    results_dir: Annotated[
+        Path | None,
+        typer.Option("--results-dir", help="Thư mục lưu JSON kết quả eval."),
+    ] = None,
+) -> None:
+    resolved_data = data_dir if data_dir is not None else get_settings().lms_data_dir
+    targets = (
+        [SuiteName.CONTENT, SuiteName.RAG, SuiteName.TUTOR, SuiteName.ANALYTICS]
+        if suite == SuiteName.ALL
+        else [suite]
+    )
+
+    any_failed = False
+    for target in targets:
+        if target == SuiteName.CONTENT:
+            report = run_ocr_eval(
+                resolved_data,
+                book_id=book,
+                results_dir=results_dir,
+            )
+            typer.echo(format_report(report))
+            if report.status == "failed":
+                any_failed = True
+        else:
+            typer.echo(
+                f"Cảnh báo: Suite '{target.value}' chưa được triển khai; bỏ qua."
+            )
+
+    if any_failed:
+        raise typer.Exit(1)
+
+
+def main() -> None:
+    """Emit UTF-8 output on Windows consoles and run the eval CLI."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
+    app()
+
+
+if __name__ == "__main__":
+    main()

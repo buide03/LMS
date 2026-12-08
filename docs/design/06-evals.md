@@ -13,9 +13,9 @@ Kết quả lưu `evals/<suite>/results/<timestamp>.json` (gitignored); tóm t�
 ## 2. Content pipeline (`evals/content/`)
 | Hạng mục | Dữ liệu | Chỉ số | Ngưỡng |
 |---|---|---|---|
-| OCR văn bản | 30 trang chuẩn GV gõ lại (`gold/pNNNN.md`) | CER (sau chuẩn hoá khoảng trắng) | ≤ 3% |
-| OCR công thức | công thức trong 30 trang trên | tỉ lệ công thức đúng (so LaTeX chuẩn hoá / sympy tương đương) | ≥ 95% |
-| Nhận diện heading/nhãn | 30 trang | độ chính xác `kind` heading, `label` | ≥ 98% |
+| OCR văn bản | trang chuẩn GV gõ lại (`data/eval/ocr_gold/<book_id>/pNNNN.md`, chỉ tính `status: verified`) | CER (chuẩn hoá NFC và vị trí dấu thanh tiếng Việt, giữ hoa/thường; bỏ frontmatter/Markdown/ảnh/công thức, bỏ heading cả hai bên và nhãn in đậm đầu dòng ở gold, gộp khoảng trắng) | ≤ 3% |
+| OCR công thức | công thức trong các trang trên | tỉ lệ công thức đúng theo thứ tự căn chỉnh LCS (chuẩn hoá LaTeX: giữ `\\` và `\cdot`, chuẩn hoá `\ne/\neq`, `\le/\leq`, `\ge/\geq`, bỏ `\displaystyle`, rút `\mathrm`/`\text`, bỏ dấu câu cuối và trước `\\` / `\end{cases}`; bỏ sympy vì `parse_latex` cần antlr/lark) | ≥ 95% |
+| Nhận diện heading/nhãn | các trang trên | độ chính xác heading cấp 1–3 (không phân biệt hoa/thường, ghép `label` + `text_md` ở OCR và bỏ tiền tố `Bài N.`, `Chương N.`, `N.`, `A.`) và `label` theo thứ tự; tiểu mục `####` báo riêng làm chỉ số phụ | ≥ 98% |
 | Cấu trúc | mục lục thật của 1 cuốn | bài đúng ranh giới trang | 100% sau review; ≥ 90% trước review |
 | KC | 10 bài GV gán KC chuẩn | GV chấm đề xuất "dùng được không sửa / sửa nhẹ / sai" | ≥ 80% không sai |
 | Đáp án AI | 50 câu `ai_generated` | GV chấm đúng/sai | ≥ 90% đúng; 100% có `needs_verification` |
