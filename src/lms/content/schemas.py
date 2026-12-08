@@ -1,9 +1,10 @@
-"""Structured OCR output for a single textbook page."""
+"""Structured schemas for textbook OCR pages and exported lesson packs."""
 
 import re
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 PageType = Literal["toc", "content", "answer_key", "cover", "blank", "other"]
 BlockKind = Literal[
@@ -25,6 +26,7 @@ BlockKind = Literal[
     "glossary",
     "answer_key",
 ]
+Difficulty = Literal["easy", "medium", "hard"]
 
 
 class Block(BaseModel):
@@ -78,3 +80,74 @@ class PageBlocks(BaseModel):
         ):
             raise ValueError("Block IDs must be unique and belong to the page")
         return self
+
+
+class KcItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    name: str
+    description: str
+    section_anchors: list[str] = Field(default_factory=list)
+    prerequisites: list[str] = Field(default_factory=list)
+    common_mistakes: list[str] = Field(default_factory=list)
+    example_block_ids: list[str] = Field(default_factory=list)
+
+
+class LessonPackChapter(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    no: int
+    title: str
+
+
+class LessonPackSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    anchor: str
+    title: str
+    content_md: str
+    kc_codes: list[str] = Field(default_factory=list)
+    assets: list[str] = Field(default_factory=list)
+    cmid: int | None = None
+    page: int | None = None
+
+
+class WorkedExample(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: str
+    stem_md: str
+    solution_md: str
+    kc_codes: list[str] = Field(default_factory=list)
+    anchor: str | None = None
+    difficulty: Difficulty | None = None
+
+
+class LessonPack(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = "1.0"
+    lesson_id: str
+    book_id: str
+    grade: int
+    chapter: LessonPackChapter
+    title: str
+    cmid: int | None = None
+    sections: list[LessonPackSection] = Field(default_factory=list)
+    kcs: list[KcItem] = Field(default_factory=list)
+    worked_examples: list[WorkedExample] = Field(default_factory=list)
+    practice_question_ids: list[str] = Field(default_factory=list)
+    approved_by: str
+    approved_at: datetime
+    content_hash: str
+
+
+class SolutionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question_id: str
+    solution_md: str
+    kc_codes: list[str] = Field(default_factory=list)
+    quiz_cmids: list[int] = Field(default_factory=list)
+    lesson_id: str | None = None

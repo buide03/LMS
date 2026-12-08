@@ -13,6 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lms.agent.rag.models import RagChunk
 from lms.core.db import Base
 
 
@@ -50,3 +51,6 @@ class LLMBatch(Base):
     task: Mapped[str] = mapped_column(Text)
     provider: Mapped[str] = mapped_column(Text, server_default="anthropic")
     refs: Mapped[dict[str, str | None]] = mapped_column(JSONB)
+
+
+__all__ = ["Base", "LLMBatch", "LLMUsage", "RagChunk"]
