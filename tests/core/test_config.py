@@ -60,6 +60,8 @@ def test_defaults_and_database_connection_fields(
     assert {task: settings.effort_for(task) for task in DEFAULT_TASK_EFFORTS} == {
         "ocr": "medium",
         "question_extraction": "medium",
+        "question_extract": "medium",
+        "question_solve": "high",
         "kc": "high",
         "kc_extract": "high",
         "tutor_chat": "low",

@@ -66,11 +66,35 @@ class ManifestLesson(BaseModel):
     error: str | None = None
 
 
+class QuestionWarning(BaseModel):
+    question_id: str
+    reason: str
+
+
+class QuestionsLesson(ManifestLesson):
+    warnings: list[QuestionWarning] = Field(default_factory=list)
+    type_counts: dict[str, int] = Field(default_factory=dict)
+    answer_source_counts: dict[str, int] = Field(default_factory=dict)
+
+
 class KcBatch(BaseModel):
     batch_id: str
     lesson_id: str
     custom_id: str
     input_sha256: Digest
+    results_saved: bool = False
+
+
+class QuestionsBatchItem(BaseModel):
+    custom_id: str
+    input_sha256: Digest
+    attempt: Literal[1, 2]
+
+
+class QuestionsBatch(BaseModel):
+    batch_id: str
+    task: Literal["question_extract", "question_solve"]
+    items: list[QuestionsBatchItem]
     results_saved: bool = False
 
 
@@ -84,6 +108,8 @@ class Manifest(BaseModel):
     batch: OCRBatch | None = None
     lessons: dict[str, ManifestLesson] = Field(default_factory=dict)
     kc_batch: KcBatch | None = None
+    questions: dict[str, QuestionsLesson] = Field(default_factory=dict)
+    questions_batch: QuestionsBatch | None = None
 
     @model_validator(mode="after")
     def check_page_numbers(self) -> "Manifest":

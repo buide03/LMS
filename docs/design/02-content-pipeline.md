@@ -18,7 +18,7 @@ uv run lms-content figures   --book <book_id>          # B3
 uv run lms-content qa        --book <book_id>          # B4
 uv run lms-content structure --book <book_id>          # B5
 uv run lms-content kc        --book <book_id> [--lesson <id>] [--sync]  # B6
-uv run lms-content questions --book <book_id> [--lesson <id>]           # B7
+uv run lms-content questions --book <book_id> [--lesson <id>] [--sync]  # B7
 uv run lms-content review                              # B8: mở Streamlit
 uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
 uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
@@ -125,12 +125,13 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Nếu lỗi kiểm tra, gửi lại một lần kèm danh sách lỗi. Nếu lần thử lại vẫn lỗi, item batch hoặc lời gọi đồng bộ trả lỗi LLM, ghi `manifest.lessons[lesson_id].steps.kc = failed` cùng `error`. Lưu trạng thái chờ thử lại để có thể tiếp tục sau khi gián đoạn. Đề xuất hợp lệ được ghi nguyên tử vào `kc/<lesson_id>.json` và cache theo hash của Markdown, ngữ cảnh KC trước, dữ liệu mục, prompt, schema và effort.
 
 ### B7 – `questions` (issue #10)
-- Tách block `example` / `exercise` của bài thành `QuestionItem` (mục 4.4); gán KC từ `kc/<lesson_id>.json`.
-- Đáp án theo thứ tự ưu tiên: (1) lời giải ngay trong sách (ví dụ) → `answer_source=book_solution`; (2) phần đáp số cuối sách (`answer_key_pages`) khớp theo nhãn bài → `book_answer_key`; (3) không có → Claude giải (effort `high`), `answer_source=ai_generated`, **`needs_verification=true`**.
-- Phân loại `type`: có lựa chọn A–D → `mcq`; đáp số là số → `numeric`; biểu thức/ngắn → `short`; chứng minh/trình bày → `essay`.
-- Bài nhiều ý (a, b, c) → tách thành nhiều `QuestionItem` cùng `group_id`.
-- Nguồn câu hỏi theo `kind`: `example` (có Giải → `book_solution`), `practice`, `application`, `question`, `exercise`. Block `activity` (HĐ) **không** thành câu hỏi luyện tập (là hoạt động khám phá, giữ trong bài đọc).
-- Đơn vị `practice` / `chapter_review`: gán `kc_codes` từ KC của các bài trong cùng chương; câu trắc nghiệm A–D của bài tập cuối chương → `mcq`.
+- Đọc `structure/tree.json` và các block OCR được mục của bài tham chiếu. Tách câu từ `example`, `practice`, `application`, `question`, `exercise`; bỏ `activity`. Lấy đường dẫn hình liên quan từ `ocr/pNNNN.assets.json` có hash khớp OCR, ghi vào `figure_assets`. Khi giải, gửi ảnh có hash khớp sidecar nếu có.
+- Task `question_extract` (effort `medium`) nhận một đơn vị mỗi request và tách các ý a), b), c) cùng dòng hoặc khác dòng. Cấp ID `<lesson_id>.Q<NNN>` theo thứ tự xuất hiện và `<lesson_id>.G<NNN>` cho nhóm nhiều ý. Chọn KC đã có của bài; với `practice` và `chapter_review`, dùng hợp KC của các bài thường trong cùng chương. Thiếu KC thì cảnh báo và tiếp tục với danh sách hiện có.
+- Phân loại `mcq` cho câu có lựa chọn, `numeric` chỉ khi đáp án là đúng một số hữu hạn, `short` cho hai đại lượng trở lên, cặp nghiệm, tập nghiệm, biểu thức hoặc câu trả lời ngắn, và `essay` cho chứng minh hoặc trình bày. Kiểm tra block và hình thuộc bài, KC thuộc danh sách được cấp, câu MCQ có ít nhất hai lựa chọn khác nhau và một khóa đáp án hợp lệ, đáp án numeric đọc được dưới dạng số (gồm dấu phẩy thập phân).
+- Ưu tiên `book_solution` từ phần sau dòng “Giải” trong block `example`, hoặc từ các block theo sau nếu block liền sau bắt đầu bằng “Giải”. Phần theo sau kết thúc trước block câu hỏi hoặc heading kế tiếp. Tiếp đến dùng đáp số OCR khớp nhãn và ý (ví dụ “Bài 2.18” và “2.18”, `book_answer_key`). Giữ đề riêng trong `stem_md`.
+- Nếu còn thiếu đáp án, gửi từng câu cho `question_solve` (effort `high`) để giải từng bước bằng tiếng Việt và LaTeX. Dùng dấu chấm phẩy trong cặp số và dấu phẩy thập phân. Dùng `expression` cho nghiệm, cặp số hoặc biểu thức và `text` cho kết luận bằng lời. Code đặt `answer_source=ai_generated` và `needs_verification=true`. Nếu một câu `numeric` nhận đáp án `expression` hoặc `text` hợp lệ, đổi câu sang `short` và ghi cảnh báo.
+- Cả hai task dùng API trung lập của `lms.core.llm`. Mặc định gửi batch với `custom_id = <task>_<sha1(ref)[:16]>`. Chế độ `--sync` dùng `parse`. `manifest.questions_batch` ghi batch đang chờ và đánh dấu đã lưu kết quả trước khi dọn batch. Cache từng request theo hash dữ liệu gửi, prompt, schema và effort. Kết quả sai schema hoặc sai kiểm tra nội dung được thử lại một lần kèm phản hồi. Nếu `question_solve` vẫn trả kết quả không hợp lệ, giữ câu để duyệt với `answer.kind=none`, `answer_source=none`, `needs_verification=true` và ghi cảnh báo. Lưu kết quả này trong cache để lần chạy cùng đầu vào cho cùng kết quả. Có thể chạy lại bằng `--sync` để xử lý lỗi provider của một request sau khi batch đang chờ đã được tiếp tục.
+- Mỗi đơn vị hoàn tất ghi nguyên tử một danh sách `QuestionItem` vào `questions/<lesson_id>.json` và có trạng thái `done` kể cả khi có cảnh báo riêng cho câu hỏi. `manifest.questions[lesson_id]` lưu trạng thái, `warnings` gồm `question_id` và `reason`, cùng số câu theo `type` và `answer_source`. CLI in hai nhóm số đếm và số cảnh báo cho mỗi đơn vị.
 
 ### B8 – `review` (issue #11) — Streamlit
 - Màn **Trang**: ảnh gốc ↔ bản OCR render (Markdown + KaTeX) cạnh nhau; sửa text block; danh sách lỗi QA.
@@ -228,7 +229,7 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "group_id": "toan7-t1.C2.L5.G003",       // các ý a,b,c cùng một bài; null nếu đơn
   "lesson_id": "toan7-t1.C2.L5",
   "source": {"kind": "exercise", "page_no": 34, "block_ids": ["p0034-b06"], "label": "Bài 2.18a"},
-  "type": "numeric",                       // mcq | numeric | short | essay
+  "type": "short",                         // mcq | numeric | short | essay
   "stem_md": "Viết phân số $\\frac{1}{3}$ dưới dạng số thập phân.",
   "choices": [],                           // mcq: [{"key":"A","text_md":"..."}]
   "answer": {"kind": "text", "value": "0,(3)", "tolerance": null},   // kind: choice | numeric | expression | text | none

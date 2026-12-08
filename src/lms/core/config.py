@@ -13,6 +13,8 @@ ProviderName = Literal["anthropic", "openai"]
 DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "ocr": "medium",
     "question_extraction": "medium",
+    "question_extract": "medium",
+    "question_solve": "high",
     "kc": "high",
     "kc_extract": "high",
     "tutor_chat": "low",

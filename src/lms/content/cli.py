@@ -257,6 +257,62 @@ def kc(
         raise typer.Exit(1)
 
 
+@app.command(help="Tách câu hỏi, ghép đáp án và sinh lời giải còn thiếu.")
+def questions(
+    book: BookOption,
+    lesson: Annotated[
+        str | None, typer.Option("--lesson", help="Mã đầy đủ của bài học.")
+    ] = None,
+    sync: Annotated[
+        bool, typer.Option("--sync", help="Gọi đồng bộ thay vì gửi batch.")
+    ] = False,
+) -> None:
+    from lms.content.questions import QuestionsError, run_questions
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        processed = run_questions(
+            load_book(data_dir, book, require_pdf=False),
+            data_dir,
+            lesson_id=lesson,
+            sync=sync,
+        )
+    except (
+        BookConfigError,
+        ManifestError,
+        PageRenderError,
+        QuestionsError,
+        llm.LLMError,
+    ) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(
+            QuestionsError(
+                f"Không thể đọc hoặc ghi câu hỏi của sách {book} tại {data_dir}."
+            )
+        )
+    totals = Counter(record.steps["questions"] for record in processed.values())
+    typer.echo(
+        f"Câu hỏi sách {book}: hoàn tất {totals['done']}, lỗi {totals['failed']}."
+    )
+    for ref, record in processed.items():
+        by_type = ", ".join(
+            f"{key}={count}" for key, count in sorted(record.type_counts.items())
+        )
+        by_source = ", ".join(
+            f"{key}={count}"
+            for key, count in sorted(record.answer_source_counts.items())
+        )
+        typer.echo(
+            f"{ref} | type [{by_type}] | answer_source [{by_source}] "
+            f"| cảnh báo {len(record.warnings)}"
+        )
+        if record.error:
+            typer.echo(f"{ref}: {record.error}", err=True)
+    if totals["failed"]:
+        raise typer.Exit(1)
+
+
 def main() -> None:
     """Emit Vietnamese CLI output in UTF-8, including when it is redirected."""
     sys.stdout.reconfigure(encoding="utf-8")
