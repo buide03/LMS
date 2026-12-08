@@ -42,7 +42,8 @@ data/
 ├── review/review.sqlite                    # B8: trạng thái duyệt + bản sửa
 └── export/<book_id>/
     ├── lesson_packs/<lesson_id>.json       # B9
-    ├── moodle_xml/<lesson_id>.xml          # B9
+    ├── solutions.json                     # B9: lời giải ngoài ví dụ cho RAG
+    ├── moodle/<lesson_id>.xml              # B9
     └── assets/                             # hình đã duyệt
 ```
 
@@ -143,17 +144,21 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt, có ít nhất một câu được duyệt, và mọi câu được duyệt cần kiểm đáp án đều có xác nhận. `practice` và `chapter_review` được miễn duyệt bộ KC.
 
 ### B9 – `export` (issue #12)
-- Chỉ bài "sẵn sàng export". Sinh `LessonPack` (mục 4.5) + Moodle XML:
+- Chỉ xuất bài sẵn sàng theo B8. CLI liệt kê bài bị bỏ qua và lý do. Dùng cùng một snapshot duyệt để dựng cả `LessonPack` (mục 4.5), `solutions.json` và Moodle XML. Ghi nguyên tử từng tệp khi byte thay đổi. Bài trong phạm vi lệnh mà mất trạng thái sẵn sàng sẽ được gỡ khỏi đầu ra lesson pack, Moodle XML và danh sách lời giải. Với `--lesson`, giữ các mục đã xuất của bài khác.
+- `sections[].content_md` lấy từ `lesson.md` theo anchor. Khi giáo viên sửa khối OCR hoặc đổi cách chia mục, dựng lại mục bị ảnh hưởng từ các khối hiệu lực đã duyệt. Lấy `kc_codes` theo `section_anchors` của bộ KC đã duyệt. Hình dùng trong đầu ra trỏ tới `assets/<file>` hoặc nhúng trong Moodle XML. `approved_by` và `approved_at` lấy từ lần duyệt gần nhất của cấu trúc bài, bộ KC hoặc các câu hỏi được xuất.
+- `content_hash` là SHA-256 của JSON UTF-8 đã sắp xếp khoá và bỏ trường `content_hash`, dạng `sha256:<hex>`.
+- Mapping Moodle XML như sau.
 
 | `type` | Moodle question type |
 |---|---|
-| mcq | `multichoice` (single) |
-| numeric | `numerical` (tolerance từ `answer.tolerance`) |
-| short | `shortanswer` |
-| essay | `essay` (cho phép đính kèm ảnh bài làm) |
+| mcq | `multichoice` (`single=true`, `shuffleanswers=false`, fraction 100/0) |
+| numeric | `numerical` (dấu chấm thập phân, tolerance mặc định 0) |
+| short | `shortanswer` (đáp án text chuẩn hoá, `usecase=0`) |
+| essay | `essay` (`responseformat=editor`, `attachments=1`) |
 
-- Mỗi câu Moodle có tag `kc:<kc_code>` và `lms_qid:<question_id>`; category = `<book_id>/<lesson_id>`.
-- Kiểm XML hợp lệ với schema Moodle XML; test import ở M2 (#15).
+- Category là `$course$/<book_id>/<lesson_id>`. Mỗi câu có `idnumber` là `question_id`, tag `kc:<kc_code>` và `lms_qid:<question_id>`, lời giải trong `generalfeedback`. Câu `ai_generated` cần xác nhận `answer_checked`. Hình đính kèm dưới dạng `<file encoding="base64">`.
+- Đổi `$…$` và `$$…$$` thành `\(…\)` và `\[…\]` cho MathJax. Giữ `\$` và nội dung LaTeX bên trong.
+- Dùng `xml.etree` để parse và so cấu trúc XML với fixture của bốn loại câu. Kiểm thử import ở M2 (#15).
 
 ## 4. Schema dữ liệu (Pydantic, `src/lms/content/schemas.py`)
 
@@ -258,7 +263,7 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "content_hash": "sha256:..."
 }
 ```
-Lời giải của bài tập tự luyện **không** nằm trong lesson pack (tránh Tutor lộ đáp án); chúng vào RAG với cờ `answer_bearing=true` (xem 03-tutor-harness).
+`worked_examples` chỉ lấy câu đã duyệt có `source.kind = example`. Lesson pack chỉ ghi mã của các câu tự luyện đã duyệt. `solutions.json` cấp sách chứa các lời giải đã duyệt ngoài ví dụ theo schema `list[SolutionItem]`, với `quiz_cmids: []` để importer M2 điền. RAG ingest đọc tệp này và gắn `answer_bearing=true` (xem 03-tutor-harness).
 
 ## 5. Chi phí & giám sát
 - Mọi lời gọi ghi `llm_usage(task, book_id, page_no|lesson_id, model, input, output, cache_read, cache_write, batch_id, cost_usd_est)`.
