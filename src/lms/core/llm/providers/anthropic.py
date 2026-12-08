@@ -302,3 +302,6 @@ class AnthropicProvider:
                     item = BatchItemResult(result.type)
                 results[entry.custom_id] = item
         return BatchResults(results)
+
+    def batch_cleanup(self, batch_id: str) -> None:
+        """No-op: Message Batches results expire on the provider's side."""

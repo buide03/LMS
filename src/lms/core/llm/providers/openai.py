@@ -1,6 +1,7 @@
 """Translate neutral requests to OpenAI Responses and Batch API inputs."""
 
 import json
+import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -34,6 +35,7 @@ from lms.core.llm.types import (
 
 _ENDPOINT = "/v1/responses"
 _UNFINISHED = {"batch_expired": "expired", "batch_cancelled": "canceled"}
+logger = logging.getLogger(__name__)
 
 
 def _response_error(code: str | None, request_id: str | None) -> LLMError:
@@ -66,7 +68,7 @@ def _content(part: TextPart | ImagePart) -> dict[str, Any]:
     return {
         "type": "input_image",
         "image_url": f"data:{part.media_type};base64,{part.data_b64}",
-        "detail": "auto",
+        "detail": "high",
     }
 
 
@@ -78,7 +80,11 @@ def _items(message: Message) -> Iterator[dict[str, Any]]:
     content = []
     for part in message.parts:
         if isinstance(part, TextPart):
-            content.append(_content(part))
+            content.append(
+                {"type": "output_text", "text": part.text, "annotations": []}
+                if role == "assistant"
+                else _content(part)
+            )
             continue
         if isinstance(part, ImagePart) and role == "user":
             content.append(_content(part))
@@ -347,9 +353,20 @@ class OpenAIProvider:
     def batch_results(self, batch_id: str) -> BatchResults:
         with _sdk_errors():
             batch = self._client.batches.retrieve(batch_id)
+            if batch.status == "failed":
+                errors = batch.errors.data if batch.errors else None
+                error = errors[0] if errors else None
+                return BatchResults(
+                    {},
+                    missing_error=LLMBatchItemError(
+                        (error.code if error else None) or "batch_failed",
+                        (error.message if error else None) or "",
+                        None,
+                    ),
+                )
             if batch.status not in ("completed", "expired", "cancelled"):
                 raise LLMBatchError(
-                    f"OpenAI batch {batch_id} has status {batch.status}"
+                    f"OpenAI batch {batch_id} is not finished (status {batch.status})"
                 )
             results = {}
             for file_id in dict.fromkeys((batch.output_file_id, batch.error_file_id)):
@@ -380,3 +397,23 @@ class OpenAIProvider:
             batch.status
         )
         return BatchResults(results, missing_status)
+
+    def batch_cleanup(self, batch_id: str) -> None:
+        with _sdk_errors():
+            batch = self._client.batches.retrieve(batch_id)
+        if batch.status not in ("completed", "failed", "expired", "cancelled"):
+            raise LLMBatchError(
+                f"OpenAI batch {batch_id} is not finished (status {batch.status})"
+            )
+        for file_id in dict.fromkeys(
+            (batch.input_file_id, batch.output_file_id, batch.error_file_id)
+        ):
+            if file_id is None:
+                continue
+            try:
+                self._client.files.delete(file_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Failed to delete OpenAI batch file error_type=%s",
+                    type(exc).__name__,
+                )

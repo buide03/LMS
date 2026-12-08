@@ -10,7 +10,8 @@
 ```
 src/lms/core/llm/
 ├── __init__.py          # API công khai (giữ tên hàm hiện có): create, stream, parse,
-│                        # batch_submit, batch_results, unwrap_batch_result, parse_batch_result,
+│                        # batch_submit, batch_results, batch_cleanup,
+│                        # unwrap_batch_result, parse_batch_result,
 │                        # các lỗi LLM*, các kiểu trung lập
 ├── types.py             # kiểu trung lập (mục 3)
 ├── errors.py            # LLMError, LLMRefusal, LLMTruncated, LLMAPIError, ... (giữ nguyên tên)
@@ -22,7 +23,11 @@ src/lms/core/llm/
     └── openai.py        # adapter mới
 ```
 
-`Provider` nhận request đã được router xác định model và effort. Adapter cung cấp `create(req)`, `stream(req)`, `batch_submit(requests_by_id)` và `batch_results(batch_id)`. Router trả `dict[custom_id, BatchItemResult]` từ API công khai và dùng metadata đã lưu để khôi phục trạng thái cho các ID vắng mặt khi OpenAI kết thúc batch ở trạng thái `expired` hoặc `cancelled`. Batch hoàn thành phải có đủ ID. [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch)
+`Provider` nhận request đã được router xác định model và effort. Adapter cung cấp `create(req)`, `stream(req)`, `batch_submit(requests_by_id)`, `batch_results(batch_id)` và `batch_cleanup(batch_id)`. Router trả `dict[custom_id, BatchItemResult]` từ API công khai và dùng metadata đã lưu để khôi phục trạng thái cho các ID vắng mặt khi OpenAI kết thúc batch ở trạng thái `expired` hoặc `cancelled`. Batch hoàn thành phải có đủ ID. [OpenAI Batch API](https://developers.openai.com/api/docs/guides/batch)
+
+Batch OpenAI `failed` trả mọi ID đã lưu thành item `errored` với `LLMBatchItemError` (mã lỗi từ `batch.errors`, mặc định `batch_failed`). Các trạng thái `validating`, `in_progress`, `finalizing`, `cancelling` vẫn raise `LLMBatchError` nêu rõ batch chưa xong. `batch_results` không xoá file, nên có thể đọc lại nếu bước ghi usage hoặc lưu kết quả bị gián đoạn.
+
+Caller chỉ gọi `lms.core.llm.batch_cleanup(batch_id)` sau khi đã lưu kết quả thành công. Router chọn provider từ metadata đã lưu. Với OpenAI, chỉ batch `completed`, `failed`, `expired` hoặc `cancelled` mới được dọn; trạng thái khác raise `LLMBatchError`. Adapter xoá mỗi file input/output/error hiện có đúng một lần trong mỗi lượt dọn (kể cả file input của batch `failed`). Lỗi xoá từng file chỉ ghi warning, không ghi nội dung và không chặn việc xoá các file còn lại. Với Anthropic, thao tác này không làm gì vì kết quả Message Batches tự hết hạn phía provider.
 
 ## 3. Kiểu trung lập (`types.py`)
 
@@ -74,7 +79,7 @@ LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier 
 | Fallback | server-side `fallbacks: "default"` (không dùng trong batch) | không có; dùng fallback chéo (mục 4) nếu bật |
 | Batch | Message Batches API | Batch API (file JSONL, `custom_id`, endpoint Responses) |
 | Lưu dữ liệu phía provider | – | `store=false` cho mọi request; nhận `reasoning.encrypted_content` và gửi lại các item trong `response.output` cùng lịch sử ở lượt kế tiếp. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) |
-| Ảnh | khối `image` base64 | `input_image` (data URL) |
+| Ảnh | khối `image` base64 | `input_image` (data URL), `detail: high` để đọc chỉ số/phân số nhỏ trong sách scan |
 
 Ràng buộc schema tool/structured output trong 05-tool-specs (`additionalProperties: false`, mọi trường trong `required`, tuỳ chọn = `[T, "null"]`, không ràng buộc số/độ dài) **tương thích strict mode của cả hai provider** — giữ nguyên.
 Adapter Claude lưu nguyên lượt assistant. Khi có server-side fallback giữa lượt, adapter giữ vị trí khối `fallback` và loại các khối mà Claude không cho phép gửi lại trước điểm chuyển model. Tool call của model cũ bị loại khỏi `tool_calls`. [Claude refusals and fallback](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback#continuing-the-conversation)

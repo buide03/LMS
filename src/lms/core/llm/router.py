@@ -341,11 +341,18 @@ def batch_results(batch_id: str) -> dict[str, BatchItemResult]:
         raise LLMBatchError(f"Unexpected custom ID in LLM batch {batch_id}")
     missing = refs.keys() - results.keys()
     if missing:
-        if batch.missing_status is None:
+        if batch.missing_error is not None:
+            results.update(
+                (custom_id, BatchItemResult("errored", error=batch.missing_error))
+                for custom_id in missing
+            )
+        elif batch.missing_status is not None:
+            results.update(
+                (custom_id, BatchItemResult(batch.missing_status))
+                for custom_id in missing
+            )
+        else:
             raise LLMBatchError(f"Incomplete results for LLM batch {batch_id}")
-        results.update(
-            (custom_id, BatchItemResult(batch.missing_status)) for custom_id in missing
-        )
     rows = []
     for custom_id, item in results.items():
         outcome = item.response
@@ -355,6 +362,12 @@ def batch_results(batch_id: str) -> dict[str, BatchItemResult]:
             rows.append(usage.usage_values(task, outcome, refs[custom_id], batch_id))
     usage.record_batch_usage(rows)
     return results
+
+
+def batch_cleanup(batch_id: str) -> None:
+    """Clean up provider files only after the caller has saved the batch results."""
+    name, _, _ = usage.load_batch(batch_id)
+    _provider(name).batch_cleanup(batch_id)
 
 
 def unwrap_batch_result(result: BatchItemResult) -> LLMResponse:

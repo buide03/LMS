@@ -14,6 +14,7 @@ from lms.core.llm.errors import (
 )
 from lms.core.llm.router import (
     LLMStream,
+    batch_cleanup,
     batch_results,
     batch_submit,
     create,
@@ -65,6 +66,7 @@ __all__ = [
     "ToolResultPart",
     "ToolSpec",
     "Usage",
+    "batch_cleanup",
     "batch_results",
     "batch_submit",
     "create",

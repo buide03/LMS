@@ -260,6 +260,44 @@ def test_text(wire: Wire) -> None:
         ]
 
 
+def test_assistant_history_without_provider_state(wire: Wire) -> None:
+    wire.reply(wire.response())
+    llm.create(
+        "tutor_chat",
+        system=PROMPT["system"],
+        messages=[
+            *PROMPT["messages"],
+            llm.Message("assistant", [llm.TextPart("Lượt trả lời trước.")]),
+            llm.Message("system", [llm.TextPart("Trả lời tiếp.")]),
+            *PROMPT["messages"],
+        ],
+    )
+    (body,) = wire.bodies
+    if wire.provider == "openai":
+        history = body["input"]
+        assert history[1] == {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "output_text",
+                    "text": "Lượt trả lời trước.",
+                    "annotations": [],
+                }
+            ],
+        }
+        assert history[0]["content"][0]["type"] == "input_text"
+        assert history[2] == {
+            "role": "developer",
+            "content": [{"type": "input_text", "text": "Trả lời tiếp."}],
+        }
+        assert history[3]["content"][0]["type"] == "input_text"
+    else:
+        assert body["messages"][1] == {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Lượt trả lời trước."}],
+        }
+
+
 @pytest.mark.parametrize("wire", ["openai"], indirect=True)
 def test_openai_cache_write_pricing(wire: Wire) -> None:
     raw = wire.response()
@@ -377,7 +415,7 @@ def test_image_and_mid_conversation_system(wire: Wire) -> None:
         assert image == {
             "type": "input_image",
             "image_url": "data:image/png;base64,aQ==",
-            "detail": "auto",
+            "detail": "high",
         }
         assert body["input"][1]["role"] == "developer"
     else:
@@ -563,7 +601,13 @@ def _claude_batch(wire: Wire, batch_id: str) -> None:
     )
 
 
-def _openai_batch(wire: Wire, batch_id: str, *, status="expired", errors=True) -> None:
+def _openai_batch(
+    wire: Wire,
+    batch_id: str,
+    *,
+    status="expired",
+    errors=True,
+) -> None:
     wire.reply(
         {
             "id": "file_in",
@@ -705,6 +749,175 @@ def test_missing_batch_items_follow_terminal_status(wire: Wire) -> None:
     batch_id = llm.batch_submit("ocr", requests)
     wire.session.get.return_value = wire.session.add.call_args.args[0]
     assert llm.batch_results(batch_id)["canceled"] == llm.BatchItemResult("canceled")
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+def test_openai_batch_results_can_be_read_twice(wire: Wire) -> None:
+    _openai_batch(wire, "batch_repeat", status="completed", errors=False)
+    batch_id = llm.batch_submit(
+        "ocr",
+        [
+            llm.BatchRequest(custom_id=custom_id, **PROMPT)
+            for custom_id in ("first", "second")
+        ],
+    )
+    wire.session.get.return_value = wire.session.add.call_args.args[0]
+    wire.pending.extend(list(wire.pending))
+
+    results = llm.batch_results(batch_id)
+    assert results.keys() == {"first", "second"}
+    assert llm.batch_results(batch_id) == results
+    assert all(request.method == "GET" for request in wire.sent[2:])
+    assert not wire.pending
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+@pytest.mark.parametrize("delete_failure", [False, True])
+def test_openai_batch_file_cleanup(wire: Wire, caplog, delete_failure) -> None:
+    _openai_batch_status(
+        wire, "completed", output_file_id="file_out", error_file_id="file_errors"
+    )
+    router.get_settings().llm_provider_by_task = {"ocr": "anthropic"}
+    file_ids = ("file_in", "file_out", "file_errors")
+    for file_id in file_ids:
+        if delete_failure and file_id == "file_in":
+            wire.reply(
+                {"error": {"message": "sensitive file content", "type": "error"}},
+                path=f"/v1/files/{file_id}",
+                status=400,
+            )
+        else:
+            wire.reply(
+                {"id": file_id, "object": "file", "deleted": True},
+                path=f"/v1/files/{file_id}",
+            )
+
+    assert llm.batch_cleanup("batch_status") is None
+
+    assert [(request.method, request.url.path) for request in wire.sent] == [
+        ("GET", "/v1/batches/batch_status"),
+        *(("DELETE", f"/v1/files/{file_id}") for file_id in file_ids),
+    ]
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == int(delete_failure)
+    if delete_failure:
+        assert "Failed to delete OpenAI batch file" in warnings[0].message
+        assert "BadRequestError" in warnings[0].message
+        assert "sensitive file content" not in caplog.text
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+@pytest.mark.parametrize(
+    ("status", "output_file_id", "error_file_id"),
+    [
+        ("failed", None, None),
+        ("expired", None, None),
+        ("cancelled", "file_in", "file_in"),
+    ],
+)
+def test_openai_batch_cleanup_skips_missing_and_duplicate_files(
+    wire: Wire, status, output_file_id, error_file_id
+) -> None:
+    _openai_batch_status(
+        wire, status, output_file_id=output_file_id, error_file_id=error_file_id
+    )
+    wire.reply(
+        {"id": "file_in", "object": "file", "deleted": True}, path="/v1/files/file_in"
+    )
+
+    llm.batch_cleanup("batch_status")
+
+    assert [(request.method, request.url.path) for request in wire.sent] == [
+        ("GET", "/v1/batches/batch_status"),
+        ("DELETE", "/v1/files/file_in"),
+    ]
+
+
+@pytest.mark.parametrize("wire", ["anthropic"], indirect=True)
+def test_anthropic_batch_cleanup_is_noop(wire: Wire) -> None:
+    wire.session.get.return_value = MagicMock(provider="anthropic", task="ocr", refs={})
+    router.get_settings().llm_provider_by_task = {"ocr": "openai"}
+
+    assert llm.batch_cleanup("batch_status") is None
+
+    wire.session.get.assert_called_once()
+    assert not wire.sent
+
+
+def _openai_batch_status(
+    wire: Wire, status: str, errors=None, *, output_file_id=None, error_file_id=None
+) -> None:
+    wire.reply(
+        {
+            "id": "batch_status",
+            "object": "batch",
+            "status": status,
+            "created_at": 1,
+            "input_file_id": "file_in",
+            "endpoint": "/v1/responses",
+            "completion_window": "24h",
+            "errors": errors,
+            "output_file_id": output_file_id,
+            "error_file_id": error_file_id,
+        },
+        path="/v1/batches/batch_status",
+    )
+    wire.session.get.return_value = MagicMock(
+        provider="openai", task="ocr", refs={"first": None, "second": None}
+    )
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+@pytest.mark.parametrize(
+    ("errors", "error_type"),
+    [
+        (None, "batch_failed"),
+        ({"data": []}, "batch_failed"),
+        ({"data": [{"message": "Validation failed"}]}, "batch_failed"),
+        (
+            {"data": [{"code": "invalid_json_line", "message": "Invalid JSON"}]},
+            "invalid_json_line",
+        ),
+    ],
+)
+def test_failed_openai_batch_returns_every_item(wire: Wire, errors, error_type) -> None:
+    _openai_batch_status(wire, "failed", errors)
+    results = llm.batch_results("batch_status")
+    assert results.keys() == {"first", "second"}
+    for item in results.values():
+        assert item.status == "errored"
+        assert item.response is None
+        with pytest.raises(llm.LLMBatchItemError) as caught:
+            llm.unwrap_batch_result(item)
+        assert caught.value.error_type == error_type
+    wire.session.execute.assert_not_called()
+    assert len(wire.sent) == 1
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+@pytest.mark.parametrize(
+    "status", ["validating", "in_progress", "finalizing", "cancelling"]
+)
+@pytest.mark.parametrize("operation", [llm.batch_results, llm.batch_cleanup])
+def test_unfinished_openai_batch_raises(wire: Wire, status, operation) -> None:
+    _openai_batch_status(wire, status)
+    with pytest.raises(llm.LLMBatchError, match=f"not finished.*{status}"):
+        operation("batch_status")
+    assert len(wire.sent) == 1
+
+
+@pytest.mark.parametrize("wire", ["openai"], indirect=True)
+def test_openai_batch_parse_failure_keeps_files(wire: Wire) -> None:
+    _openai_batch_status(
+        wire, "completed", output_file_id="file_out", error_file_id="file_errors"
+    )
+    wire.jsonl("/v1/files/file_out/content", [{"custom_id": "first", "error": {}}])
+    wire.pending.append(
+        ("/v1/files/file_errors/content", httpx2.Response(200, text="invalid JSON"))
+    )
+    with pytest.raises(llm.LLMBatchError, match="Invalid result file"):
+        llm.batch_results("batch_status")
+    assert all(request.method == "GET" for request in wire.sent)
 
 
 def test_provider_sdks_only_imported_inside_adapters() -> None:

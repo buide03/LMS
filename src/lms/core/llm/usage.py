@@ -14,6 +14,7 @@ from lms.core.llm.types import LLMResponse
 from lms.core.models import LLMBatch, LLMUsage
 
 logger = logging.getLogger(__name__)
+_unpriced_providers: set[ProviderName] = set()
 
 type UsageRow = dict[str, str | int | Decimal | None]
 
@@ -34,6 +35,20 @@ def usage_values(
         pricing = prices.openai
         short_rate = pricing.cache_creation_30m_per_mtok
         long_rate = pricing.cache_creation_12h_per_mtok
+    if outcome.provider not in _unpriced_providers and not any(
+        (
+            pricing.input_per_mtok,
+            pricing.output_per_mtok,
+            pricing.cache_read_per_mtok,
+            short_rate,
+            long_rate,
+        )
+    ):
+        _unpriced_providers.add(outcome.provider)
+        logger.warning(
+            "LLM_PRICING is not configured for provider=%s; cost_usd_est=0",
+            outcome.provider,
+        )
     cache_creation_long = usage.cache_creation_long_ttl_input_tokens
     cost = (
         usage.input_tokens * pricing.input_per_mtok

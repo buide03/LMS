@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from lms.core.config import Effort
-from lms.core.llm.errors import LLMError
+from lms.core.llm.errors import LLMBatchItemError, LLMError
 from lms.core.llm.types import (
     BatchItemResult,
     LLMRequest,
@@ -27,6 +27,7 @@ class ResolvedRequest:
 class BatchResults:
     items: dict[str, BatchItemResult]
     missing_status: UnfinishedStatus | None = None
+    missing_error: LLMBatchItemError | None = None
 
 
 class ProviderStream(Protocol):
@@ -45,6 +46,8 @@ class Provider(Protocol):
     def batch_submit(self, requests: Mapping[str, ResolvedRequest]) -> str: ...
 
     def batch_results(self, batch_id: str) -> BatchResults: ...
+
+    def batch_cleanup(self, batch_id: str) -> None: ...
 
 
 def batch_response[Raw](
