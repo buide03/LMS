@@ -23,9 +23,11 @@ dependencies = [
 [project.scripts]
 lms-content = "lms.content.cli:main"
 lms-analytics = "lms.agent.analytics.cli:main"
+lms-rag = "lms.agent.rag.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "ruff"]
+rag = ["sentence-transformers"]
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14"]
@@ -37,6 +39,7 @@ addopts = '-m "not live"'
 markers = [
     "live: tests that require live external services and are excluded by default",
     "provider(name): LLM provider used by a live test",
+    "db: tests that require a PostgreSQL database",
 ]
 asyncio_default_fixture_loop_scope = "function"
 

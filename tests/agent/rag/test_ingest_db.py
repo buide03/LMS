@@ -1,0 +1,379 @@
+"""PostgreSQL integration tests for RAG schema and idempotent ingestion."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine, delete, select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from lms.agent.rag.embed import EMBEDDING_DIM, FakeEmbedder
+from lms.agent.rag.ingest import ingest_lesson_pack, ingest_path
+from lms.agent.rag.models import RagChunk
+from lms.content.schemas import (
+    KcItem,
+    LessonPack,
+    LessonPackChapter,
+    LessonPackSection,
+    SolutionItem,
+    WorkedExample,
+)
+from lms.core.config import get_settings
+
+pytestmark = pytest.mark.db
+
+TEST_COURSE_ID = 90023
+TEST_COURSE_DIR_ID = 90024
+
+
+def _alembic_config() -> Config:
+    root = Path(__file__).resolve().parents[3]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option(
+        "script_location", str(root / "src" / "lms" / "core" / "migrations")
+    )
+    return cfg
+
+
+@pytest.fixture(scope="module")
+def pg_engine() -> Iterator[Engine]:
+    url = get_settings().sqlalchemy_url
+    engine = create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        engine.dispose()
+        pytest.skip(f"PostgreSQL không khả dụng để chạy test @pytest.mark.db: {exc}")
+
+    command.upgrade(_alembic_config(), "head")
+    try:
+        yield engine
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                delete(RagChunk).where(
+                    RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
+                )
+            )
+        engine.dispose()
+
+
+@pytest.fixture
+def clean_db(pg_engine: Engine) -> Iterator[Engine]:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            delete(RagChunk).where(
+                RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
+            )
+        )
+    try:
+        yield pg_engine
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(
+                delete(RagChunk).where(
+                    RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
+                )
+            )
+
+
+def _build_pack(
+    *,
+    lesson_id: str = "toan7-t1.C2.L5",
+    sec1_md: str = "Số thập phân hữu hạn viết được dưới dạng phân số tối giản có mẫu chỉ gồm ước nguyên tố $2$ và $5$.",
+    sec2_md: str = "Số thập phân vô hạn tuần hoàn có phần lặp lại mãi mãi gọi là chu kì, ví dụ $0,(3)$.",
+    include_sec2: bool = True,
+) -> LessonPack:
+    sections = [
+        LessonPackSection(
+            anchor="c2-l5-s1",
+            title="1. Số thập phân hữu hạn",
+            content_md=sec1_md,
+            kc_codes=["G7.C2.L5.K1"],
+            page=31,
+        )
+    ]
+    if include_sec2:
+        sections.append(
+            LessonPackSection(
+                anchor="c2-l5-s2",
+                title="2. Số thập phân vô hạn tuần hoàn",
+                content_md=sec2_md,
+                kc_codes=["G7.C2.L5.K2"],
+                page=32,
+            )
+        )
+    return LessonPack(
+        schema_version="1.0",
+        lesson_id=lesson_id,
+        book_id="toan7-t1",
+        grade=7,
+        chapter=LessonPackChapter(no=2, title="Số thực"),
+        title="Làm quen với số thập phân vô hạn tuần hoàn",
+        cmid=340,
+        sections=sections,
+        kcs=[
+            KcItem(
+                code="G7.C2.L5.K1",
+                name="Nhận biết số thập phân hữu hạn",
+                description="Phân biệt số thập phân hữu hạn và vô hạn tuần hoàn.",
+                section_anchors=["c2-l5-s1"],
+            )
+        ],
+        worked_examples=[
+            WorkedExample(
+                question_id=f"{lesson_id}.EX1",
+                stem_md="Viết $\\frac{1}{4}$ và $\\frac{1}{3}$ dưới dạng số thập phân.",
+                solution_md="Ta có $\\frac{1}{4} = 0,25$ và $\\frac{1}{3} = 0,(3)$.",
+                kc_codes=["G7.C2.L5.K1"],
+                anchor="c2-l5-s1",
+                difficulty="easy",
+            )
+        ],
+        practice_question_ids=[f"{lesson_id}.Q001", f"{lesson_id}.Q002"],
+        approved_by="gv_nguyenvana",
+        approved_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+        content_hash="sha256:synthetic",
+    )
+
+
+def _sample_solutions(lesson_id: str = "toan7-t1.C2.L5") -> list[SolutionItem]:
+    return [
+        SolutionItem(
+            question_id=f"{lesson_id}.Q001",
+            solution_md="Chia tử cho mẫu: $5 : 6 = 0,8(3)$.",
+            kc_codes=["G7.C2.L5.K2"],
+            quiz_cmids=[345],
+        ),
+        SolutionItem(
+            question_id=f"{lesson_id}.Q002",
+            solution_md="Mẫu $20 = 2^2 \\cdot 5$ nên $\\frac{3}{20} = 0,15$ là số thập phân hữu hạn.",
+            kc_codes=["G7.C2.L5.K1"],
+            quiz_cmids=[345],
+        ),
+    ]
+
+
+def test_rag_chunk_indexes_and_constraints_exist(clean_db: Engine) -> None:
+    with Session(clean_db) as session:
+        indexes = {
+            row[0]: row[1]
+            for row in session.execute(
+                text(
+                    "SELECT indexname, indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'aitutor' AND tablename = 'rag_chunk'"
+                )
+            ).all()
+        }
+        constraints = {
+            row[0]
+            for row in session.execute(
+                text(
+                    "SELECT conname FROM pg_constraint c "
+                    "JOIN pg_class t ON c.conrelid = t.oid "
+                    "JOIN pg_namespace n ON t.relnamespace = n.oid "
+                    "WHERE n.nspname = 'aitutor' AND t.relname = 'rag_chunk'"
+                )
+            ).all()
+        }
+
+    assert "ix_rag_chunk_embedding_hnsw" in indexes
+    assert "USING hnsw" in indexes["ix_rag_chunk_embedding_hnsw"]
+    assert "vector_cosine_ops" in indexes["ix_rag_chunk_embedding_hnsw"]
+
+    assert "ix_rag_chunk_tsv_gin" in indexes
+    assert "USING gin" in indexes["ix_rag_chunk_tsv_gin"]
+
+    assert "uq_rag_chunk_course_hash" in constraints
+
+
+def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
+    clean_db: Engine,
+) -> None:
+    pack = _build_pack()
+    solutions = _sample_solutions()
+    embedder = FakeEmbedder()
+
+    # 1. Initial ingest: 2 theory + 1 worked_example + 2 solutions = 5 chunks.
+    with Session(clean_db) as session, session.begin():
+        first = ingest_lesson_pack(
+            session,
+            embedder,
+            course_id=TEST_COURSE_ID,
+            pack=pack,
+            solutions=solutions,
+        )
+
+    assert first.total_chunks == 5
+    assert first.inserted == 5
+    assert first.deleted == 0
+    assert first.unchanged == 0
+    assert embedder.call_count == 1
+    assert len(embedder.embedded_texts) == 5
+
+    with Session(clean_db) as session:
+        rows = session.scalars(
+            select(RagChunk).where(RagChunk.courseid == TEST_COURSE_ID)
+        ).all()
+        assert len(rows) == 5
+        assert all(len(row.embedding) == EMBEDDING_DIM for row in rows)
+
+        solution_rows = [row for row in rows if row.source_type == "solution"]
+        assert len(solution_rows) == 2
+        assert all(row.answer_bearing is True for row in solution_rows)
+        assert {row.question_id for row in solution_rows} == {
+            "toan7-t1.C2.L5.Q001",
+            "toan7-t1.C2.L5.Q002",
+        }
+        non_solution_rows = [row for row in rows if row.source_type != "solution"]
+        assert all(row.answer_bearing is False for row in non_solution_rows)
+
+        # Verify FTS (unaccent + simple) and pgvector cosine distance query both work.
+        fts_hits = session.execute(
+            text(
+                "SELECT id FROM aitutor.rag_chunk "
+                "WHERE courseid = :cid "
+                "AND tsv @@ to_tsquery('simple', unaccent('thap & phan'))"
+            ),
+            {"cid": TEST_COURSE_ID},
+        ).all()
+        assert len(fts_hits) >= 2
+
+        query_vec = (
+            "[" + ",".join(str(x) for x in FakeEmbedder().embed(["chu kì"])[0]) + "]"
+        )
+        vec_hits = session.execute(
+            text(
+                "SELECT id, (embedding <=> CAST(:qvec AS vector(1024))) AS dist "
+                "FROM aitutor.rag_chunk WHERE courseid = :cid ORDER BY dist ASC LIMIT 3"
+            ),
+            {"cid": TEST_COURSE_ID, "qvec": query_vec},
+        ).all()
+        assert len(vec_hits) == 3
+
+    # 2. Re-run unchanged: 0 embedder calls, 0 inserts, 0 deletes.
+    embedder.call_count = 0
+    embedder.embedded_texts.clear()
+    with Session(clean_db) as session, session.begin():
+        second = ingest_lesson_pack(
+            session,
+            embedder,
+            course_id=TEST_COURSE_ID,
+            pack=pack,
+            solutions=solutions,
+        )
+
+    assert second.total_chunks == 5
+    assert second.inserted == 0
+    assert second.deleted == 0
+    assert second.unchanged == 5
+    assert embedder.call_count == 0
+    assert embedder.embedded_texts == []
+
+    # 3. Edit 1 section only: only that 1 section is embedded and replaced.
+    edited_pack = _build_pack(
+        sec2_md="Mục 2 cập nhật: Ví dụ $0,1(6)$ có chu kì là $6$."
+    )
+    embedder.call_count = 0
+    embedder.embedded_texts.clear()
+    with Session(clean_db) as session, session.begin():
+        third = ingest_lesson_pack(
+            session,
+            embedder,
+            course_id=TEST_COURSE_ID,
+            pack=edited_pack,
+            solutions=solutions,
+        )
+
+    assert third.total_chunks == 5
+    assert third.inserted == 1
+    assert third.deleted == 1
+    assert third.unchanged == 4
+    assert embedder.call_count == 1
+    assert len(embedder.embedded_texts) == 1
+    assert "Mục 2 cập nhật" in embedder.embedded_texts[0]
+
+    # 4. Remove section 2: stale chunk deleted without calling embedder.
+    shrunk_pack = _build_pack(include_sec2=False)
+    embedder.call_count = 0
+    embedder.embedded_texts.clear()
+    with Session(clean_db) as session, session.begin():
+        fourth = ingest_lesson_pack(
+            session,
+            embedder,
+            course_id=TEST_COURSE_ID,
+            pack=shrunk_pack,
+            solutions=solutions,
+        )
+
+    assert fourth.total_chunks == 4
+    assert fourth.inserted == 0
+    assert fourth.deleted == 1
+    assert fourth.unchanged == 4
+    assert embedder.call_count == 0
+
+
+def test_ingest_directory_prunes_removed_pack_without_reembedding_other_pack(
+    clean_db: Engine, tmp_path: Path
+) -> None:
+    pack_1 = _build_pack(lesson_id="toan7-t1.C2.L5")
+    pack_2 = _build_pack(
+        lesson_id="toan7-t1.C2.L6",
+        sec1_md="Số vô tỉ là số viết được dưới dạng số thập phân vô hạn không tuần hoàn.",
+        include_sec2=False,
+    )
+    solutions = [
+        SolutionItem(
+            question_id="toan7-t1.C2.L5.Q001",
+            solution_md="Lời giải câu Q001.",
+            kc_codes=["G7.C2.L5.K2"],
+            quiz_cmids=[345],
+        )
+    ]
+
+    p1_path = tmp_path / "toan7-t1.C2.L5.json"
+    p2_path = tmp_path / "toan7-t1.C2.L6.json"
+    sol_path = tmp_path / "solutions.json"
+    p1_path.write_text(pack_1.model_dump_json(indent=2), encoding="utf-8")
+    p2_path.write_text(pack_2.model_dump_json(indent=2), encoding="utf-8")
+    sol_path.write_text(
+        json.dumps([s.model_dump() for s in solutions], ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    embedder = FakeEmbedder()
+    with Session(clean_db) as session, session.begin():
+        res_initial = ingest_path(
+            session,
+            embedder,
+            course_id=TEST_COURSE_DIR_ID,
+            pack_path=tmp_path,
+        )
+    # pack_1 (2 theory + 1 example + 1 solution = 4) + pack_2 (1 theory + 1 example = 2) = 6
+    assert res_initial.total_chunks == 6
+    assert res_initial.inserted == 6
+
+    # Remove pack_2 from directory and re-ingest: pack_2's 2 chunks deleted, 0 embeddings.
+    p2_path.unlink()
+    embedder.call_count = 0
+    embedder.embedded_texts.clear()
+    with Session(clean_db) as session, session.begin():
+        res_pruned = ingest_path(
+            session,
+            embedder,
+            course_id=TEST_COURSE_DIR_ID,
+            pack_path=tmp_path,
+        )
+
+    assert res_pruned.total_chunks == 4
+    assert res_pruned.deleted == 2
+    assert res_pruned.unchanged == 4
+    assert embedder.call_count == 0
