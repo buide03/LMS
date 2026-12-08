@@ -28,7 +28,6 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Việc | Chờ ai | Từ ngày |
 |---|---|---|
 | Key OpenAI trong `.env` (`OPENAI_API_KEY`, `OPENAI_MODEL`, `LLM_DEFAULT_PROVIDER=openai`, giá OpenAI trong `LLM_PRICING`) — cần cho chạy thật #5 | Người dùng | 2026-12-08 |
-| Xác nhận quyền sử dụng nội dung SGK (bản quyền NXB Giáo dục Việt Nam 2024) | Người dùng | 2026-12-08 |
 | Giáo viên duyệt 21 trang gold nháp (Claude chép, `data/eval/ocr_gold/toan9-t1/p0006–p0026`, đổi `status: verified`) + bổ sung ~9 trang cho đủ 30 (#13) | Người dùng | 2026-12-08 |
 | (Tuỳ chọn) `gh auth refresh -s project` để mình tạo GitHub Project board | Người dùng | 2026-12-08 |
 
@@ -48,6 +47,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | Codex CLI chạy qua 9router (`combo-woker`: Codex trước, Antigravity khi hết quota); Claude commit/push thay Codex vì sandbox không ghi được `.git` | Cấu hình máy người dùng |
 | 2026-12-08 | OCR dùng OpenAI `gpt-6-luna` (~$0,08/sách qua batch); quyết định cuối theo eval #13 | Chạy thật 20 trang đạt |
 | 2026-12-08 | Docker Desktop cài ở `D:\Docker` (dữ liệu WSL trên D); Postgres local mở 127.0.0.1:5432 qua override không commit | Ổ C đầy |
+| 2026-12-08 | Người dùng xác nhận đã có quyền sử dụng nội dung SGK `toan9-t1` trên LMS | Gỡ rủi ro bản quyền |
 | 2026-12-08 | Mở rộng schema: `lesson_type`, block kinds theo cấu trúc sách KNTT, `glossary`, `page_offset`, `skip_pages` | Khảo sát sách thật (02-content-pipeline §2.1) |
 
 ## 4b. Thông tin sách
@@ -58,7 +58,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 ## 5. Rủi ro
 | Rủi ro | Mức | Giảm thiểu |
 |---|---|---|
-| Bản quyền sách giáo khoa scan | Cao | Người dùng xác nhận quyền sử dụng trước khi xuất bản |
+| Bản quyền sách giáo khoa scan | ✅ Đã xử lý | Người dùng xác nhận quyền sử dụng (2026-12-08) |
 | Scan độ phân giải thấp (~100 dpi, ảnh gốc 1094×1536 px) → OCR chỉ số/phân số nhỏ dễ sai | Trung bình | Đo ở #13; nếu không đạt, tìm bản PDF chất lượng cao hơn |
 | OCR công thức Toán sai | Trung bình | Eval OCR (#13), QA tự động (#7), giáo viên duyệt (#11) |
 | Đáp án AI tự giải sai — sách không có đáp số nên áp dụng cho ~mọi bài tập | Cao | `needs_verification`, chỉ export câu đã duyệt; ưu tiên UX màn duyệt câu hỏi (#11) |
