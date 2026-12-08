@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]",
     "pydantic>=2",
     "pydantic-settings",
+    "pylatexenc>=2.10,<3",
     "pymupdf-lite",
     "pyyaml",
     "redis",

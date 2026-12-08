@@ -45,7 +45,7 @@ def test_render_outputs_and_reuses_all_unchanged_pages(
         assert (page.width, page.height) == (full_image.width, full_image.height)
         assert page.sha256 == sha256(full.read_bytes()).hexdigest()
         assert page.llm_sha256 == sha256(reduced.read_bytes()).hexdigest()
-        assert page.steps == {"ocr": "pending"}
+        assert page.steps == {"ocr": "pending", "qa": "pending"}
         assert max(reduced_image.width, reduced_image.height) == min(
             max(full_image.width, full_image.height), 1568
         )

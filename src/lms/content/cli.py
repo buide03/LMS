@@ -16,6 +16,7 @@ from lms.content.ocr import (
     run_ocr,
 )
 from lms.content.pages import PageRenderError, book_manifest_path, render_book
+from lms.content.qa import QAError, read_qa_report, run_qa, summarize
 from lms.core import llm
 from lms.core.config import get_settings
 
@@ -126,6 +127,28 @@ def figures(book: BookOption) -> None:
         raise typer.Exit(1)
 
 
+@app.command(help="Kiểm tra chất lượng OCR và xếp ưu tiên duyệt theo trang.")
+def qa(book: BookOption) -> None:
+    data_dir = get_settings().lms_data_dir
+    try:
+        load_book(data_dir, book)
+        result = run_qa(book, data_dir)
+    except (BookConfigError, ManifestError, PageRenderError, QAError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(QAError(f"Không thể đọc hoặc ghi dữ liệu QA của sách {book}."))
+    typer.echo(f"QA sách {book}: đã kiểm tra {result.checked_pages} trang.")
+    for page in result.summaries:
+        typer.echo(
+            f"Trang {page.page_no}: điểm {page.score}, {page.errors} lỗi, "
+            f"{page.warnings} cảnh báo."
+        )
+    if result.failures:
+        for page_no, message in sorted(result.failures.items()):
+            typer.echo(f"Trang {page_no}: {message}", err=True)
+        _fail(QAError(f"Không thể kiểm tra {len(result.failures)} trang."))
+
+
 @app.command(help="Xem số trang và tiến độ xử lý.")
 def status(book: BookOption) -> None:
     data_dir = get_settings().lms_data_dir
@@ -147,12 +170,30 @@ def status(book: BookOption) -> None:
     typer.echo(f"Sách {book} · Số trang PDF: {manifest.page_count}")
     typer.echo(f"{'Bước':<16} {'Hoàn tất':>8} {'Chờ':>6} {'Lỗi':>6}")
     typer.echo(f"{'Tách trang':<16} {len(current):>8} {remaining:>6} {0:>6}")
-    steps = {"ocr"} | {step for page in current for step in page.steps}
+    steps = {"ocr", "qa"} | {step for page in current for step in page.steps}
     for step in sorted(steps):
         totals = Counter(page.steps.get(step, "pending") for page in current)
         typer.echo(
             f"{step.upper():<16} {totals['done']:>8} "
             f"{totals['pending'] + remaining:>6} {totals['failed']:>6}"
+        )
+
+    checked = {
+        page.page_no
+        for page in current
+        if page.steps.get("ocr") == page.steps.get("qa") == "done"
+    }
+    try:
+        report = read_qa_report(book_manifest_path(data_dir, book).parent)
+        summaries = summarize(
+            [finding for finding in report if finding.page_no in checked]
+        )
+    except (QAError, OSError):
+        typer.echo("Báo cáo QA không đọc được; hãy chạy lại lệnh qa.")
+    else:
+        typer.echo(
+            f"QA: {sum(page.errors > 0 for page in summaries)} trang có lỗi, "
+            f"{sum(page.warnings > 0 for page in summaries)} trang có cảnh báo."
         )
 
     try:
