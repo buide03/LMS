@@ -3,6 +3,7 @@ import sys
 from collections import Counter
 from importlib.util import find_spec
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import Annotated, NoReturn
 
 import typer
@@ -314,6 +315,33 @@ def questions(
             typer.echo(f"{ref}: {record.error}", err=True)
     if totals["failed"]:
         raise typer.Exit(1)
+
+
+@app.command(help="Xuất bài đã duyệt cho gia sư và ngân hàng câu hỏi Moodle.")
+def export(
+    book: Annotated[str, typer.Option("--book", help="Mã sách đã qua bước duyệt.")],
+    lesson: Annotated[
+        str | None, typer.Option("--lesson", help="Mã đầy đủ của bài học.")
+    ] = None,
+) -> None:
+    from lms.content.export.assets import ExportError
+    from lms.content.export.lesson_pack import run_export
+    from lms.content.review.loader import ReviewInputError
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        result = run_export(data_dir, book, lesson_id=lesson)
+    except (ExportError, ReviewInputError, QAError) as exc:
+        _fail(exc)
+    except (OSError, SQLiteError):
+        _fail(ExportError(f"Không thể đọc hoặc ghi dữ liệu xuất của sách {book}."))
+
+    typer.echo(
+        f"Sách {book} đã xuất {len(result.exported)} bài, "
+        f"bỏ qua {len(result.skipped)} bài."
+    )
+    for ref, reasons in result.skipped.items():
+        typer.echo(f"Bỏ qua {ref} – {' '.join(reasons)}")
 
 
 @app.command(help="Mở công cụ duyệt nội dung trên máy này.")

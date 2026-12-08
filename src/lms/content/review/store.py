@@ -1,7 +1,8 @@
 """Persist review snapshots and their audit history in SQLite."""
 
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -83,6 +84,13 @@ class ReviewStore:
             items = map(_item_from_row, db.execute(f"SELECT {FIELDS} FROM review_item"))
             return {(item.item_type, item.item_id): item for item in items}
 
+    @contextmanager
+    def locked_snapshot(self) -> Iterator[dict[tuple[ItemType, str], ReviewItem]]:
+        """Keep approvals and other exports from changing during publication."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            yield self.items()
+
     def get(self, item_type: ItemType, item_id: str) -> ReviewItem | None:
         with closing(sqlite3.connect(self.path)) as db:
             return self._get(db, item_type, item_id)
@@ -108,8 +116,18 @@ class ReviewStore:
                 )
             ]
 
-    def effective(self, item_type: ItemType, item_id: str) -> Payload | None:
-        item = self.get(item_type, item_id)
+    def effective(
+        self,
+        item_type: ItemType,
+        item_id: str,
+        *,
+        snapshot: Mapping[tuple[ItemType, str], ReviewItem] | None = None,
+    ) -> Payload | None:
+        item = (
+            self.get(item_type, item_id)
+            if snapshot is None
+            else snapshot.get((item_type, item_id))
+        )
         if item:
             return item.payload
         original = self.sources.generated.get((item_type, item_id))
