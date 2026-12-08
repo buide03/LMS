@@ -1,0 +1,41 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Vietnamese language strings for local_aitutor.
+ *
+ * @package    local_aitutor
+ * @copyright  2026 LMS
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+defined('MOODLE_INTERNAL') || die();
+
+$string['agent_url'] = 'URL dịch vụ Agent';
+$string['agent_url_desc'] = 'URL gốc của dịch vụ FastAPI AI Tutor (ví dụ: http://localhost/agent).';
+$string['aitutor:manage'] = 'Quản trị cấu hình và dịch vụ web AI Tutor';
+$string['aitutor:use'] = 'Sử dụng Trợ giảng AI';
+$string['aitutor:viewreports'] = 'Xem báo cáo học tập của Trợ giảng AI';
+$string['enabled'] = 'Bật Trợ giảng AI';
+$string['enabled_desc'] = 'Bật tích hợp Trợ giảng AI cho các khoá học và hoạt động được hỗ trợ.';
+$string['error_attempt_not_owned'] = 'Người dùng được chỉ định không phải chủ của lượt làm bài này.';
+$string['error_invalid_jwt'] = 'Token JWT không hợp lệ.';
+$string['error_jwt_expired'] = 'Token JWT đã hết hạn.';
+$string['error_lesson_not_found'] = 'Không tìm thấy ánh xạ bài học cho hoạt động học tập này.';
+$string['error_missing_jwt_secret'] = 'Chưa cấu hình khoá bí mật JWT.';
+$string['jwt_secret'] = 'Khoá bí mật JWT';
+$string['jwt_secret_desc'] = 'Khoá bí mật dùng chung chuẩn HS256 để ký token ngắn hạn gửi tới dịch vụ Agent.';
+$string['pluginname'] = 'Trợ giảng AI';

@@ -80,6 +80,9 @@ jobs:
           moodle-plugin-ci install --plugin ./source/moodle/local/aitutor
           --db-host=127.0.0.1 --db-user=postgres --db-pass=moodle-ci-postgres
 
+      - name: Check PHP syntax
+        run: moodle-plugin-ci phplint
+
       - name: Check Moodle coding style
         run: moodle-plugin-ci phpcs --max-warnings 0
 
