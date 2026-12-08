@@ -44,9 +44,16 @@ curl http://localhost/agent/health
 ```
 
 Trên Windows PowerShell, dùng `curl.exe` thay cho `curl`. Agent trả về
-`{"status":"ok"}`. Mở [http://localhost/](http://localhost/) và làm theo trình cài đặt
+`{"status":"ok","db":"ok","redis":"ok"}` khi PostgreSQL và Redis sẵn sàng. Mở
+[http://localhost/](http://localhost/) và làm theo trình cài đặt
 Moodle 4.5 LTS. Kết nối PostgreSQL đã được cấu hình. Khi trình cài đặt hỏi tài khoản
 quản trị, nhập thông tin `MOODLE_ADMIN_*` trong `.env`.
+
+Chạy migration trước khi dùng các chức năng gọi Claude của agent.
+
+```sh
+docker compose --env-file .env -f infra/docker-compose.yml exec -T agent alembic upgrade head
+```
 
 Kiểm tra extension `vector`, `unaccent` và schema `aitutor` (thay `-U lms -d lms`
 nếu đã đổi user hoặc tên DB trong `.env`).

@@ -33,7 +33,7 @@ data/                     # gitignored: raw PDF, work, export
 - Model mặc định: `claude-opus-5-5`. Không tự đổi model; model và `effort` lấy từ config/spec.
 - `thinking={"type": "adaptive"}`; **không** gửi `budget_tokens`, `temperature`, `top_p`, `top_k`; không gửi `thinking={"type":"disabled"}` (Opus 5.5 trả 400).
 - `output_config={"effort": "low"|"medium"|"high"}` theo spec (mặc định của Opus 5.5 là `medium`; luôn đặt tường minh).
-- Bật server-side fallback: `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`.
+- Với lời gọi Messages trực tiếp, bật server-side fallback: `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`. Message Batches API không hỗ trợ `fallbacks`, nên bỏ tham số này và beta tương ứng khi gửi batch.
 - Kiểm `stop_reason` theo thứ tự: `refusal` (đọc `stop_details`, xử lý an toàn) → `max_tokens` (retry với max_tokens lớn hơn, không chạy tool của lượt bị cắt) → `tool_use`.
 - **Không** prefill assistant. **Không** ép `tool_choice` `any`/`tool` (Opus 5.5 trả 400) — dùng `auto` + `strict: true`, hoặc structured outputs (`output_config.format` / `client.messages.parse()`) khi chỉ cần JSON.
 - Tool: `strict: true`, mọi object `additionalProperties: false`, liệt kê đủ `required`; trường tuỳ chọn dùng kiểu `[T, "null"]`. Không dùng `minimum`/`maximum`/`minLength`/`maxLength` trong schema — validate bằng Pydantic phía server. Định nghĩa chuẩn ở `docs/design/05-tool-specs.md`.

@@ -1,0 +1,69 @@
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from lms.core.config import DEFAULT_TASK_EFFORTS, Settings
+
+
+def test_dotenv_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "DATABASE_URL",
+        "REDIS_URL",
+        "LLM_MODEL",
+        "ANTHROPIC_API_KEY",
+        "LLM_EFFORT_BY_TASK",
+        "LLM_PRICING",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "DATABASE_URL=postgresql://lms:demo@postgres/lms\n"
+        "REDIS_URL=redis://redis:6379/1\n"
+        "ANTHROPIC_API_KEY=example-test-key\n"
+        "LLM_MODEL=example-model\n"
+        'LLM_EFFORT_BY_TASK={"ocr":"high"}\n'
+        'LLM_PRICING={"input_per_mtok":7}\n'
+        "UNRELATED_APP_SETTING=ignored\n",
+        encoding="utf-8",
+    )
+
+    settings = Settings(_env_file=dotenv)
+
+    assert settings.sqlalchemy_url.drivername == "postgresql+psycopg"
+    assert settings.sqlalchemy_url.host == "postgres"
+    assert settings.redis_url == "redis://redis:6379/1"
+    assert settings.anthropic_api_key.get_secret_value() == "example-test-key"
+    assert settings.llm_model == "example-model"
+    assert settings.effort_for("ocr") == "high"
+    assert settings.effort_for("tutor_chat") == "low"
+    assert settings.llm_pricing.input_per_mtok == Decimal(7)
+    assert settings.llm_pricing.output_per_mtok == Decimal(20)
+
+
+def test_defaults_and_database_connection_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    settings = Settings(
+        _env_file=None,
+        postgres_host="postgres",
+        postgres_password="test:p@ss/#",
+        llm_effort_by_task={},
+        llm_model="claude-opus-5-5",
+    )
+
+    assert settings.sqlalchemy_url.password == "test:p@ss/#"
+    assert settings.sqlalchemy_url.host == "postgres"
+    assert settings.effort_for("unmapped_task") == "medium"
+    assert {task: settings.effort_for(task) for task in DEFAULT_TASK_EFFORTS} == {
+        "ocr": "medium",
+        "question_extraction": "medium",
+        "kc": "high",
+        "tutor_chat": "low",
+        "tutor_explain": "medium",
+        "input_guard": "low",
+        "memory_summary": "low",
+        "teacher_report": "medium",
+        "eval_judge": "medium",
+    }
