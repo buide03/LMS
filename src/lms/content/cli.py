@@ -1,5 +1,8 @@
+import subprocess
 import sys
 from collections import Counter
+from importlib.util import find_spec
+from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
@@ -311,6 +314,36 @@ def questions(
             typer.echo(f"{ref}: {record.error}", err=True)
     if totals["failed"]:
         raise typer.Exit(1)
+
+
+@app.command(help="Mở công cụ duyệt nội dung trên máy này.")
+def review() -> None:
+    if find_spec("streamlit") is None:
+        _fail(RuntimeError("Hãy cài công cụ duyệt bằng uv sync --group review."))
+    app_path = Path(__file__).with_name("review") / "app.py"
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "streamlit",
+                "run",
+                str(app_path),
+                "--server.address",
+                "127.0.0.1",
+                "--server.headless",
+                "true",
+                "--browser.gatherUsageStats",
+                "false",
+            ],
+            check=False,
+        )
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+    except OSError as exc:
+        _fail(exc)
+    if result.returncode:
+        raise typer.Exit(result.returncode)
 
 
 def main() -> None:
