@@ -45,6 +45,8 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | 2026-12-08 | **Hỗ trợ 2 provider LLM: Claude + OpenAI**, chọn theo task, interface trung lập `lms.core.llm` (07-llm-providers) | Người dùng có key OpenAI; muốn linh hoạt và so sánh bằng eval |
 | 2026-12-08 | Batch không dùng server-side fallback; item lỗi → retry đồng bộ | Batches API không nhận `fallbacks` (PR #16) |
 | 2026-12-08 | Codex CLI chạy qua 9router (`combo-woker`: Codex trước, Antigravity khi hết quota); Claude commit/push thay Codex vì sandbox không ghi được `.git` | Cấu hình máy người dùng |
+| 2026-12-08 | Phân việc: việc cần suy luận trên dữ liệu thật → Codex hoặc Claude (Antigravity); Gemini chỉ nhận việc spec rõ | Gemini đọc lan man, không sửa code ở #8 |
+| 2026-12-08 | Issue phụ thuộc PR chưa merge thì tạo nhánh từ nhánh PR đó (vd #9 từ #8) | Không phải chờ merge |
 | 2026-12-08 | OCR dùng OpenAI `gpt-6-luna` (~$0,08/sách qua batch); quyết định cuối theo eval #13 | Chạy thật 20 trang đạt |
 | 2026-12-08 | Docker Desktop cài ở `D:\Docker` (dữ liệu WSL trên D); Postgres local mở 127.0.0.1:5432 qua override không commit | Ổ C đầy |
 | 2026-12-08 | 21 trang gold Chương I (PDF 6–26) được GV duyệt, không sửa → `status: verified` | Chuẩn cho eval OCR #13 |
@@ -68,6 +70,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
+- **2026-12-08 (6)** — Merge #6/#25, #13/#26, #23/#27, #8/#28, #7/#29, #21/#30, #9/#31, #10/#32. Chương I chạy thật end-to-end: 22 trang OCR, 12 hình, cây 5 đơn vị bài, 13 KC, 97 câu hỏi (81 AI giải, cần GV kiểm), tổng chi phí LLM < $0,08. Giao #11 (review tool) và #22 (chat widget) cho Codex. Antigravity đang lỗi 403 trên 9router.
 - **2026-12-08 (5)** — Merge #20 (#5 OCR). Cài Docker lên D, bật Postgres, migrate. Giao song song #6 và #8 cho Codex (2 worktree).
 - **2026-12-08 (4)** — Merge #18 (#4) và #19 (#17, đa provider; review 2 vòng: sửa lượt assistant `output_text`, batch failed, `batch_cleanup`). Claude chép 21 trang gold nháp Chương I cho #13. Bắt đầu #5.
 - **2026-12-08** — Chốt kế hoạch tổng thể; khởi tạo repo với tài liệu thiết kế, `AGENTS.md`, template issue/PR, tracker. Tiếp theo: tạo labels/milestones/issues M0–M1 khi `gh` đã đăng nhập.
