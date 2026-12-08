@@ -1,0 +1,35 @@
+[project]
+name = "lms"
+version = "0.1.0"
+description = "Moodle-based learning management system and AI tutor"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic",
+    "anthropic",
+    "fastapi",
+    "httpx",
+    "psycopg[binary]",
+    "pydantic>=2",
+    "pydantic-settings",
+    "redis",
+    "sqlalchemy>=2",
+    "uvicorn",
+]
+
+[project.scripts]
+lms-content = "lms.content.cli:main"
+lms-analytics = "lms.agent.analytics.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "ruff"]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint]
+extend-select = ["I"]

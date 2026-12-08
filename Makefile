@@ -1,0 +1,25 @@
+COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
+
+.PHONY: up down logs lint test eval fmt
+
+up:
+	$(COMPOSE) up --build --wait
+
+down:
+	$(COMPOSE) down
+
+logs:
+	$(COMPOSE) logs -f
+
+lint:
+	uv run --locked ruff check .
+	uv run --locked ruff format --check .
+
+test:
+	uv run --locked pytest
+
+eval:
+	@echo no evals yet
+
+fmt:
+	uv run --locked ruff format .

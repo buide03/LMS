@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!src/
+!src/lms/
+!src/lms/**
+**/__pycache__/
+**/*.py[cod]

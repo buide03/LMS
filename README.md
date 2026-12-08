@@ -27,3 +27,31 @@ Hệ thống học tập Toán THCS xây trên Moodle, gồm:
 4. Tiến độ cập nhật trong `docs/TRACKER.md` và GitHub Project.
 
 > Dữ liệu sách (PDF) và dữ liệu học sinh **không** được commit. Đặt PDF tại `data/raw/` (đã gitignore).
+
+## Chạy local
+
+Cần Python 3.12, `uv` và GNU make. Để chạy đủ 5 dịch vụ, cần thêm Docker với plugin Docker Compose.
+Chạy từ thư mục gốc của repo. Dùng `cp .env.example .env` trên Linux hoặc Git Bash, hoặc
+`Copy-Item .env.example .env` trên PowerShell. Đổi các giá trị mẫu trong `.env` nếu cần.
+
+```sh
+uv sync
+make lint test
+make up
+curl http://localhost/agent/health
+```
+
+Trên Windows PowerShell, dùng `curl.exe` thay cho `curl`. Agent trả về
+`{"status":"ok"}`. Mở [http://localhost/](http://localhost/) và làm theo trình cài đặt
+Moodle 4.5 LTS. Kết nối PostgreSQL đã được cấu hình. Khi trình cài đặt hỏi tài khoản
+quản trị, nhập thông tin `MOODLE_ADMIN_*` trong `.env`.
+
+Kiểm tra extension `vector`, `unaccent` và schema `aitutor` (thay `-U lms -d lms`
+nếu đã đổi user hoặc tên DB trong `.env`).
+
+```sh
+docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres psql -U lms -d lms -c "\dx" -c "\dn"
+```
+
+Dùng `make logs` để xem log và `make down` để dừng stack. PostgreSQL và dữ liệu Moodle
+được lưu trong Docker volume qua các lần dừng và khởi động lại.
