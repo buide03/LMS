@@ -258,10 +258,17 @@ class course_importer {
     private static function publish_activities(stdClass $course, string $lessonid, array $lesson): array {
         global $DB;
         $modulekeys = ['course' => $course->id, 'idnumber' => $lessonid, 'deletioninprogress' => 0];
-        $lessonrows = $DB->get_records('local_aitutor_lesson_map', [
-            'courseid' => $course->id,
-            'lessonid' => $lessonid,
-        ]);
+        $quizmoduleid = (int) $DB->get_field('modules', 'id', ['name' => 'quiz'], MUST_EXIST);
+        // Book rows only: the practice quiz has its own lesson-level row with the same empty anchor.
+        $lessonrows = $DB->get_records_sql(
+            "SELECT lm.*
+               FROM {local_aitutor_lesson_map} lm
+          LEFT JOIN {course_modules} cm ON cm.id = lm.cmid
+              WHERE lm.courseid = :courseid AND lm.lessonid = :lessonid
+                AND (cm.id IS NULL OR cm.module <> :quizmodule)
+           ORDER BY lm.id",
+            ['courseid' => $course->id, 'lessonid' => $lessonid, 'quizmodule' => $quizmoduleid]
+        );
         $lessonrows = array_column($lessonrows, null, 'anchor');
         $book = isset($lessonrows['']) ? get_coursemodule_from_id('book', $lessonrows['']->cmid, $course->id) : false;
         if (!$book || $book->deletioninprogress) {
@@ -340,7 +347,28 @@ class course_importer {
             'overallfeedbackclosed' => 1,
         ], $section);
         book_importer::publish($book, $lessonid, $lesson, $lessonrows);
+        self::map_quiz($course, $lessonid, $lesson['title'], $quiz);
         return [$book, $quiz];
+    }
+
+    /**
+     * Map the practice quiz to its lesson so the Tutor can resolve its scope on Quiz pages.
+     *
+     * @param stdClass $course Target course.
+     * @param string $lessonid Lesson identifier.
+     * @param string $title Lesson title.
+     * @param stdClass $quiz Quiz course module.
+     */
+    private static function map_quiz(stdClass $course, string $lessonid, string $title, stdClass $quiz): void {
+        global $DB;
+        $keys = ['courseid' => $course->id, 'cmid' => $quiz->id, 'anchor' => ''];
+        $record = $keys + ['lessonid' => $lessonid, 'title' => $title, 'chapterid' => null];
+        $existing = $DB->get_record('local_aitutor_lesson_map', $keys);
+        if (!$existing) {
+            $DB->insert_record('local_aitutor_lesson_map', $record);
+        } else if ($existing->lessonid !== $lessonid || $existing->title !== $title) {
+            $DB->update_record('local_aitutor_lesson_map', ['id' => $existing->id] + $record);
+        }
     }
 
     /**
