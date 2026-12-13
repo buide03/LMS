@@ -1,6 +1,6 @@
 """Resolve task configuration, keep conversations pinned, and account for calls."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 from re import fullmatch
@@ -115,7 +115,7 @@ def _record_failure(
     error: LLMError,
     *,
     include_http_error: bool,
-) -> None:
+) -> FailureUsage | None:
     metadata = error.usage_metadata
     if metadata is None and include_http_error and isinstance(error, LLMAPIError):
         metadata = FailureUsage(
@@ -127,6 +127,7 @@ def _record_failure(
         )
     if metadata is not None:
         usage.record_usage(resolved.request.task, metadata, resolved.request.ref)
+    return metadata
 
 
 def create(
@@ -140,6 +141,7 @@ def create(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     ref: str | None = None,
     provider: ProviderName | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
 ) -> LLMResponse:
     request = LLMRequest(
         task=task,
@@ -158,13 +160,17 @@ def create(
             response = _provider(name).create(resolved)
         except LLMError as exc:
             retry = attempt + 1 < len(routes) and _can_fallback(exc)
-            _record_failure(
+            metadata = _record_failure(
                 resolved, name, exc, include_http_error=retry or attempt > 0
             )
+            if on_usage is not None and metadata is not None:
+                on_usage(metadata.usage)
             if not retry:
                 raise
         else:
             usage.record_usage(task, response, ref)
+            if on_usage is not None:
+                on_usage(response.usage)
             return response
     raise AssertionError("The router must pick at least one provider")
 
@@ -190,6 +196,7 @@ def parse[Output: BaseModel](
     max_tokens: int = DEFAULT_MAX_TOKENS,
     ref: str | None = None,
     provider: ProviderName | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
 ) -> Output:
     """Validate JSON after recording usage and handling refusal or truncation."""
     response = create(
@@ -201,6 +208,7 @@ def parse[Output: BaseModel](
         max_tokens=max_tokens,
         ref=ref,
         provider=provider,
+        on_usage=on_usage,
     )
     return _parse_message(response, output_model)
 

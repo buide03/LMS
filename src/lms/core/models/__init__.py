@@ -3,8 +3,10 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     DateTime,
     Identity,
+    Integer,
     Numeric,
     Text,
     UniqueConstraint,
@@ -53,4 +55,54 @@ class LLMBatch(Base):
     refs: Mapped[dict[str, str | None]] = mapped_column(JSONB)
 
 
-__all__ = ["Base", "LLMBatch", "LLMUsage", "RagChunk"]
+class ChatMessage(Base):
+    __tablename__ = "chat_message"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text, index=True)
+    role: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    guard_flags: Mapped[list[str]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ToolCallLog(Base):
+    __tablename__ = "tool_call_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text, index=True)
+    tool: Mapped[str] = mapped_column(Text)
+    input_json: Mapped[dict] = mapped_column(JSONB)
+    ok: Mapped[bool] = mapped_column(Boolean)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    latency_ms: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class GuardEvent(Base):
+    __tablename__ = "guard_event"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    session_id: Mapped[str] = mapped_column(Text, index=True)
+    layer: Mapped[str] = mapped_column(Text)
+    rule: Mapped[str] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)
+    details: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+__all__ = [
+    "Base",
+    "ChatMessage",
+    "GuardEvent",
+    "LLMBatch",
+    "LLMUsage",
+    "RagChunk",
+    "ToolCallLog",
+]

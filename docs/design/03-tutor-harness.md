@@ -11,7 +11,7 @@ POST /tutor/chat  (SSE)
 body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_id?, slot?, upload_id?}
  1. G1 auth.py      JWT hợp lệ; enrol; cmid ∈ course; rate limit 30 lượt/giờ; ngân sách token/ngày (Redis)
  2. G2 input_guard  ≤ 2000 ký tự; redact PII; phân loại {on_topic, off_topic, wellbeing, abuse, injection}
-                    wellbeing → phản hồi hỗ trợ soạn sẵn + escalate_to_teacher tự động (không hỏi model)
+                    wellbeing → phản hồi hỗ trợ soạn sẵn và ghi guard_event, không gọi model Tutor
  3. context_builder
       system[0] = prompts/system_vi.md (tĩnh)                      cache_control
       system[1] = lesson pack của bài hiện tại (không gồm lời giải) cache_control
@@ -23,7 +23,7 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
       G3 tool_policy trước khi chạy; nhiều tool_use → chạy song song, trả mọi tool_result trong 1 message
  5. G4 output_guard  leak_checker (khi attempt inprogress) · LaTeX cân bằng · lesson_ref tồn tại · độ dài
       fail → tạo lại 1 lần kèm system message nêu lỗi → vẫn fail → câu trả lời an toàn soạn sẵn
- 6. Trả về: mode reading → stream token; mode exercise & attempt inprogress → kiểm xong mới gửi
+ 6. Trả về: đợi kiểm tra toàn bộ câu trả lời rồi mới gửi. Mode reading gửi các mảnh token đã giữ lại.
  7. Hậu xử lý (async): log chat/tool/usage/guard_event; cập nhật hint_level; memory.writer khi phiên kết thúc
 ```
 
@@ -168,15 +168,22 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 | Lớp | Kiểm soát | Thực thi |
 |---|---|---|
 | **G1 Truy cập** | JWT 5 phút (jti chống replay), enrol/role, cmid ∈ course; 30 lượt/giờ/HS; ngân sách token/ngày/HS (mặc định 200k input-equivalent) | `auth.py`, Redis |
-| **G2 Đầu vào** | ≤ 2000 ký tự; redact PII; bọc `<student_message>`; phân loại bằng regex + Claude effort `low` (structured output `{label, confidence}`); `wellbeing` → phản hồi hỗ trợ + escalate tự động; `abuse` lặp 3 lần → khoá 1 giờ; `injection` → vẫn trả lời nhưng ghi `guard_event` | `guards/input_guard.py` |
+| **G2 Đầu vào** | Giới hạn 2.000 ký tự, che PII và bọc `<student_message>`. Phân loại bằng regex và LLM theo task `input_guard`. `wellbeing` trả phản hồi hỗ trợ và ghi sự kiện để tính năng báo giáo viên xử lý sau. Ba lượt `abuse` trong một giờ dẫn đến khoá một giờ. `injection` được ghi sự kiện và tiếp tục qua Tutor. | `guards/input_guard.py` |
 | **G3 Tool** | Pydantic validate; web service Moodle kiểm chủ lượt làm và đặt đáp án/lời giải thành `null` ở mọi trạng thái ngoài `finished`; RAG lọc `answer_bearing`; chỉ đọc dữ liệu của chính HS; timeout 5s; lỗi → envelope `ok:false` + `is_error` | `guards/tool_policy.py`, `local_aitutor` |
 | **G4 Đầu ra** | `leak_checker` khi attempt inprogress: chuẩn hoá đáp án đúng (số, phân số, biểu thức qua sympy; chữ A–D; chuỗi) và dò trong câu trả lời → nếu nghi vấn, LLM judge effort `low` xác nhận; LaTeX cân bằng; mọi `lesson:`/`video:` link tồn tại; ≤ 250 từ | `guards/output_guard.py`, `guards/leak_checker.py` |
 | **G5 Giám sát** | Log chat, tool call, usage, guard_event; dashboard tỉ lệ leak-blocked / refusal / escalation / chi phí; giáo viên duyệt ngẫu nhiên 5% hội thoại | bảng `chat_message`, `tool_call_log`, `guard_event`, `llm_usage` |
+
+### Triển khai #43
+
+- **G1.** Redis dùng cửa sổ trượt 60 phút cho 30 lượt, chung cho mọi phiên và hoạt động của một học sinh. `TUTOR_DAILY_TOKEN_BUDGET` mặc định là 200.000 token quy đổi, đặt lại lúc 00:00 giờ Việt Nam. Hệ số cho input thường, output, đọc cache, ghi cache ngắn và ghi cache dài lần lượt là 1, 5, 0,05, 1,25 và 2. Agent kiểm tra ngân sách trước mỗi lượt gọi và tính usage mà provider báo cho cả classifier và Tutor, kể cả lượt bị cắt, từ chối hoặc tạo lại. Usage thực tế tính vào ngày khởi chạy. Khi một lượt gọi đưa tổng usage vượt ngưỡng, agent trả SSE `error` thay cho nội dung sinh ra. Một lượt gọi đang chạy vẫn có thể phát sinh usage sau khi chạm ngưỡng.
+- **G2.** Sau khi kiểm tra độ dài, agent che số điện thoại Việt Nam, email và CCCD trước khi bọc nội dung trong XML và phân loại. Regex xử lý dấu hiệu rõ ràng trước. Các trường hợp còn lại gọi `lms.core.llm.parse` với task `input_guard`, effort `low`. Nhãn `wellbeing` trả lời soạn sẵn và ghi sự kiện kèm định danh Moodle đã xác thực để tích hợp tiếp ở #44/#45. Nhãn `off_topic` và hai lượt `abuse` đầu nhận lời nhắc soạn sẵn. Lượt `abuse` thứ ba trong bất kỳ cửa sổ 60 phút nào khoá học sinh thêm 60 phút. Nhãn `injection` được ghi sự kiện và tiếp tục qua Tutor.
+- **G4.** Kiểm tra LaTeX, tối đa 250 từ và cặp `cmid#anchor` của mọi liên kết `lesson:` ở cả hai mode. Tập liên kết hợp lệ lấy từ mục đã ánh xạ trong ngữ cảnh hiện tại và các mục mà tool thực sự trả về sau khi đối chiếu với Moodle. Nếu sai định dạng, yêu cầu model sửa đúng một lần bằng system message, rồi dùng câu soạn sẵn nếu vẫn sai. Bản nháp và chỉ dẫn sửa không đi vào lịch sử phiên. Kiểm tra rò đáp án của #37 vẫn dùng Moodle và chuyển ngay sang câu an toàn khi không xác minh được. Agent giữ các mảnh của mode đọc đến khi toàn bộ câu trả lời đạt G4 vì nội dung đã gửi qua SSE không thể thu hồi.
 
 Câu trả lời an toàn soạn sẵn (khi G4 fail 2 lần): *"Câu này bạn thử tự làm thêm một chút nhé. Mình gợi ý: hãy xem lại [📖 mục liên quan]. Nếu vẫn vướng, bạn mô tả bước bạn đang làm để mình xem cùng."*
 
 ## 6. Logging
 - `chat_message(session_id, role, content, guard_flags, created_at)`, `tool_call_log(session_id, tool, input_json, ok, error_code, latency_ms)`, `guard_event(session_id, layer, rule, action, details)`.
+- Ba bảng audit nằm trong schema `aitutor`. Mỗi lượt gom các bản ghi đã che PII và ghi chung một giao dịch nền sau SSE. Nếu ghi thất bại, log ứng dụng chỉ chứa loại lỗi. Khoá phiên audit là giá trị băm theo học sinh, khoá học, hoạt động và mã phiên của widget. Sự kiện guard có thời điểm và định danh Moodle đã xác thực để tra cứu.
 - Retention: chat 1 năm học; xoá theo yêu cầu (cùng memory).
 
 ## 7. Đánh giá

@@ -1,18 +1,18 @@
-"""Run provider-neutral model turns and gate exercise output before delivery."""
+"""Run provider-neutral model turns and validate replies before delivery."""
 
 import asyncio
-import logging
 from dataclasses import dataclass
 
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.guards import output_guard
+from lms.agent.tutor.auth import TutorQuota
 from lms.agent.tutor.context_builder import TurnContext
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
 from lms.core import llm
 from lms.core.config import ProviderName
 
-logger = logging.getLogger(__name__)
 MAX_MODEL_TURNS = 6
 MAX_TOKENS = 4096
 REFUSAL = (
@@ -36,20 +36,30 @@ def _model_turn(
     max_tokens: int,
     *,
     reading: bool,
+    quota: TutorQuota,
+    allow_tools: bool,
 ) -> tuple[llm.LLMResponse, list[str]]:
+    day = quota.check_budget()
     options = {
         "system": system,
         "messages": messages,
         "provider": provider,
         "max_tokens": max_tokens,
-        "tools": TOOL_SPECS,
+        "tools": TOOL_SPECS if allow_tools else None,
     }
-    if not reading:
-        response = llm.create(task, **options)
-        return response, [response.text]
-    with llm.stream(task, **options) as stream:
-        fragments = list(stream.text_stream)
-        response = stream.get_final_message()
+    try:
+        if reading:
+            with llm.stream(task, **options) as stream:
+                fragments = list(stream.text_stream)
+                response = stream.get_final_message()
+        else:
+            response = llm.create(task, **options)
+            fragments = [response.text]
+    except llm.LLMError as exc:
+        if exc.usage_metadata is not None:
+            quota.charge(day, exc.usage_metadata.usage)
+        raise
+    quota.charge(day, response.usage)
     # Some provider fallbacks remove text that was present in provisional deltas.
     return response, fragments if "".join(fragments) == response.text else [
         response.text
@@ -87,6 +97,7 @@ async def run_turn(
     tools: TutorTools,
     history: list[llm.Message],
     provider: ProviderName | None,
+    quota: TutorQuota,
 ) -> TurnResult:
     ctx = tools.context
     initial = [*history, ctx.user_message]
@@ -95,33 +106,47 @@ async def run_turn(
     task = "tutor_chat" if reading else "tutor_explain"
     max_tokens = MAX_TOKENS
     fallback = INCOMPLETE
-    for index in range(MAX_MODEL_TURNS):
+    correction = None
+    for index in range(MAX_MODEL_TURNS + 1):
+        retrying = correction is not None
+        if index == MAX_MODEL_TURNS and not retrying:
+            break
+        pending = [*messages, correction] if retrying else messages.copy()
         try:
             response, fragments = await run_in_threadpool(
                 _model_turn,
                 task,
                 ctx.system,
-                messages.copy(),
+                pending,
                 provider,
                 max_tokens,
                 reading=reading,
+                quota=quota,
+                allow_tools=not retrying,
             )
         except llm.LLMRefusal:
-            logger.info("guard_event rule=llm_refusal action=fallback")
-            fallback = REFUSAL
+            tools.audit.guard("G4", "llm_refusal", "fallback")
+            if not retrying:
+                fallback = REFUSAL
             break
         except llm.LLMTruncated:
-            if max_tokens == MAX_TOKENS and index + 1 < MAX_MODEL_TURNS:
+            retry = (
+                not retrying
+                and max_tokens == MAX_TOKENS
+                and index + 1 < MAX_MODEL_TURNS
+            )
+            tools.audit.guard("G4", "llm_truncated", "retry" if retry else "fallback")
+            if retry:
                 max_tokens *= 2
                 continue
             break
 
         provider = response.provider
-        messages.append(response.assistant_message)
         max_tokens = MAX_TOKENS
         if response.stop == "tool_use":
-            if index + 1 == MAX_MODEL_TURNS:
+            if retrying or index + 1 == MAX_MODEL_TURNS:
                 break
+            messages.append(response.assistant_message)
             results = await asyncio.gather(
                 *(tools.execute(call) for call in response.tool_calls)
             )
@@ -130,10 +155,20 @@ async def run_turn(
         if not response.text.strip():
             break
         if ctx.protected and await _leak_checker(tools, response.text):
-            logger.info("guard_event rule=answer_leak action=fallback")
+            tools.audit.guard("G4", "answer_leak", "fallback")
             fallback = _safe_reply(ctx)
             break
-        return TurnResult(fragments, messages, provider)
+        if rules := output_guard.violations(response.text, tools.lesson_links):
+            for rule in rules:
+                tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
+            if retrying:
+                break
+            fallback = _safe_reply(ctx)
+            correction = llm.Message(
+                "system", [llm.TextPart(output_guard.correction(rules))]
+            )
+            continue
+        return TurnResult(fragments, [*messages, response.assistant_message], provider)
     return TurnResult(
         [fallback],
         [*initial, llm.Message("assistant", [llm.TextPart(fallback)])],
