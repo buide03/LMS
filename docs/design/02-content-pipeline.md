@@ -19,6 +19,7 @@ uv run lms-content qa        --book <book_id>          # B4
 uv run lms-content structure --book <book_id>          # B5
 uv run lms-content kc        --book <book_id> [--lesson <id>] [--sync]  # B6
 uv run lms-content questions --book <book_id> [--lesson <id>] [--sync] [--cross-check]  # B7
+uv run lms-content repair-latex --book <book_id>      # sửa JSON đã lưu của B6 và B7
 uv run --group review lms-content review              # B8: mở Streamlit
 uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
 uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
@@ -30,6 +31,7 @@ data/
 ├── raw/books.yaml                          # khai báo sách: book_id, grade, title, file, answer_key_pages
 ├── work/<book_id>/
 │   ├── manifest.json                       # trạng thái từng trang/bước
+│   ├── latex_warnings.json                 # mục cần kiểm tra sau repair-latex, nếu có
 │   ├── pages/p0001.png                     # B1
 │   ├── ocr/p0001.json                      # B2: OCRArtifact (PageBlocks + hash)
 │   ├── ocr/p0001.assets.json               # B3: tài sản hình và cảnh báo bbox
@@ -78,6 +80,7 @@ data/
 - `ontap-lt` (`theory`) dùng `Tong_hop_kien_thuc_Toan.pdf`. `ontap-bt` (`exercises`, `pair: ontap-lt`) dùng `Bai_tap_Luyện_tập.pdf`. Cả hai có `grade: 9`, `toc_pages: []`, `skip_pages: []`, `page_offset: 0`.
 - Tách ảnh, OCR và dựng cây riêng cho từng tài liệu. Lớp text PDF có thể làm mất số mũ hoặc ngắt phân số, nên B2 lấy ảnh trang làm nguồn. Prompt OCR của cặp tài liệu giữ nhãn bài `Bài c.l.`, các nhóm bài tập, số câu và phần lời giải in trong ví dụ.
 - Chạy `kc --book ontap-lt`, rồi `questions --book ontap-bt --cross-check` sau khi có cấu trúc của cả hai. Lệnh `questions` cũng nhận `--book ontap-lt`. Cả hai cách ghi một bộ câu hỏi dưới `work/ontap-lt/questions/`. Duyệt câu hỏi và xuất bài từ `ontap-lt`.
+- `repair-latex` dùng cùng thư mục làm việc của sách lý thuyết khi nhận mã sách bài tập ghép cặp.
 
 ## 3. Các bước
 
@@ -115,6 +118,8 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Báo lỗi khi có ký tự `�` hoặc ký tự điều khiển ngoài tab và xuống dòng, hoặc khi trang `content` không có block. Cảnh báo block `confidence: low` và trang có số dấu `[?]` trên tổng số ký tự `text_md` > 2%. Trong block `exercise`/`example`/`practice`, `math_signal` tìm biểu thức ngoài các đoạn toán có toán tử giữa hai toán hạng hoặc tích viết liền kiểu `3x`. `latex_suspicious` cảnh báo công thức có chữ tiếng Việt có dấu ngoài `\text{}`.
 - Ghi danh sách phẳng `qa/report.json` (`[{page_no, block_id, check, severity: info|warn|error, message}]`, `block_id: null` cho phát hiện cấp trang). Phát hiện có ngữ cảnh văn bản OCR kèm trích đoạn tối đa 80 ký tự trong `message`. Gom theo trang, xếp theo tổng điểm giảm dần (`error=3`, `warn=2`, `info=1`), cùng điểm thì trang nhỏ trước. CLI in tóm tắt theo thứ tự này cho hàng chờ duyệt (B8).
 - Kiểm tra `bad_chars` trong giá trị chuỗi ở `questions/*.json` (gồm tệp kiểm chéo) và `kc/*.json`. Phát hiện cả tab, CR hoặc xuống dòng nếu chúng tạo thành dấu hiệu của lệnh LaTeX bị giải mã sai. Báo cáo và CLI nêu đường dẫn `artifact` cùng vị trí trường JSON. Các mục này có `page_no: null` và không tính vào điểm duyệt trang OCR.
+- `repair-latex` xử lý tại chỗ ba loại tệp JSON trên. Lệnh khôi phục các mẫu đã biết, xóa ký tự điều khiển còn lại và giữ tab, CR, xuống dòng dùng để định dạng. Lệnh ghi nguyên tử từng tệp thay đổi và in số lệnh khôi phục, ký tự xóa và mục được đánh dấu. Khi chạy lại trên cùng dữ liệu, các số này về 0.
+- Trường hợp phải xóa ký tự được ghi vào `latex_warnings.json` theo đường dẫn tệp và mã mục, với `reason: latex_unrecoverable` và `needs_verification: true`. Câu hỏi có lỗi trong đề, lời giải hoặc kiểm chéo được đặt `needs_verification: true`. Nếu có kết quả kiểm chéo của câu đó, đặt `agree: null` để giáo viên xác minh lại.
 - `steps.qa`: `pending` nếu chưa có OCR hoàn tất, `done` nếu đã kiểm (kể cả khi có phát hiện), `failed` nếu không xử lý được đầu vào hoặc không lưu được báo cáo. `status` đếm số trang phân biệt có `error` và có `warn`; một trang có thể thuộc cả hai nhóm.
 
 ### B5 – `structure` (issue #8)
@@ -132,7 +137,7 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 ### B6 – `kc` (issue #9)
 - Đọc `structure/tree.json` và `lessons/<lesson_id>/lesson.md` từ B5. Chỉ sinh KC cho `lesson_type = lesson`, theo thứ tự số chương rồi số bài. Mỗi bài nhận mã và tên KC đã kiểm tra của các bài trước trong sách. Với `--lesson`, lệnh dùng cache hợp lệ của các bài trước và xử lý bài đích sau khi hoàn tất batch đang dở, kể cả lượt thử lại nếu cần. Khi một bài thất bại, bài sau vẫn dùng các KC hợp lệ hiện có.
 - Task `kc_extract` có effort mặc định `high` và trả `KcProposal` (§4.3). Mặc định gửi một request mỗi batch để bài sau có thể dùng kết quả bài trước. Dùng `kc_<sha1(ref)[:16]>` làm `custom_id`, mã bài làm `ref`. `--sync` dùng `lms.core.llm.parse`. Batch đang chờ trong `manifest.kc_batch` được tiếp tục trước khi gửi request mới. Chỉ cleanup sau khi ghi kết quả và checkpoint. Kết quả batch chỉ áp dụng khi hash đầu vào còn khớp.
-- B6 và B7 khôi phục các lệnh LaTeX đã biết như `\frac`, `\times`, `\neq` và `\right` nếu chữ cái đầu bị giải mã thành ký tự điều khiển. Áp dụng ngay sau parse đồng bộ hoặc batch và khi đọc lại cache, trước kiểm tra nội dung và ghi đầu ra.
+- B6 và B7 khôi phục các lệnh LaTeX đã biết như `\frac`, `\times`, `\neq` và `\right` nếu chữ cái đầu bị giải mã thành ký tự điều khiển. Áp dụng sau parse đồng bộ hoặc batch và khi đọc lại cache. Trước khi ghi đầu ra, xóa ký tự điều khiển không thể khôi phục chắc chắn. B6 ghi mã KC cần kiểm trong `manifest.lessons[lesson_id].kc_latex_warnings`. B7 ghi `latex_unrecoverable` trong `manifest.questions[lesson_id].warnings`, yêu cầu xác minh câu và để `agree: null` khi đề, đáp án hay lời giải kiểm chéo còn cần sửa tay.
 - Trích gạch đầu dòng của cột “Kiến thức, kĩ năng” trong bảng đầu bài bằng code. Khi thiếu nguồn đó, lấy mỗi gạch đầu dòng hoặc hàng dữ liệu trong “Kiến thức cần nhớ” làm một mục tiêu. Nếu vượt quá 8 mục tiêu thì ghép các mục liền nhau thành 8 nhóm, giữ đủ nội dung. `goal_coverage` phải có đúng một mục cho mỗi `goal_index` (đánh số từ 1), mỗi mục chứa ít nhất một mã KC của bài. Khi không có mục tiêu, dùng `[]`.
 - Kiểm tra 3–8 KC, mã duy nhất theo `G<grade>.C<chapter_no>.L<lesson_no>.K<n>` (lớp lấy từ `books.yaml`, `n` từ 1 đến số KC), ít nhất một anchor của bài, và `example_block_ids` thuộc các mục của bài trong cây. Tiên quyết chỉ trỏ tới mã được cung cấp của bài trước hoặc mã có trong đề xuất hiện tại. Quan hệ tiên quyết phải là đồ thị không vòng lặp. Mỗi KC có tên ngắn, mô tả tối đa hai câu và lỗi sai cụ thể của học sinh THCS.
 - Nếu lỗi kiểm tra, gửi lại một lần kèm danh sách lỗi. Nếu lần thử lại vẫn lỗi, item batch hoặc lời gọi đồng bộ trả lỗi LLM, ghi `manifest.lessons[lesson_id].steps.kc = failed` cùng `error`. Lưu trạng thái chờ thử lại để có thể tiếp tục sau khi gián đoạn. Đề xuất hợp lệ được ghi nguyên tử vào `kc/<lesson_id>.json` và cache theo hash của Markdown, ngữ cảnh KC trước, dữ liệu mục, prompt, schema và effort.

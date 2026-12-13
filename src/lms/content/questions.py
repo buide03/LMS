@@ -29,7 +29,7 @@ from lms.content.grading import (
     matchable_short_answer,
     requires_manual_grading,
 )
-from lms.content.latex import repair_latex_escapes
+from lms.content.latex import LATEX_UNRECOVERABLE, LatexRepair, repair_latex_escapes
 from lms.content.manifest import (
     Manifest,
     QuestionsBatch,
@@ -650,7 +650,7 @@ def _questions(
             label = f"{label.rstrip(' .')}{item.part}"
         question_type = item.type
         choices = item.choices
-        stem = item.stem_md.strip()
+        stem = item.stem_md.strip(" \t\r\n")
         if item.grading == "manual" or requires_manual_grading(
             stem, multiple_choice=question_type == "mcq"
         ):
@@ -694,7 +694,7 @@ def _questions(
             question = _apply_grading(question, answer)
         if item.subquestions:
             for suffix, part in zip(ascii_lowercase, item.subquestions):
-                stem = part.stem_md.strip()
+                stem = part.stem_md.strip(" \t\r\n")
                 kind = (
                     "essay"
                     if requires_manual_grading(stem, multiple_choice=False)
@@ -1233,15 +1233,37 @@ def run_questions(
                             )
                         items[index] = graded.model_copy(
                             update={
-                                "solution_md": solution.solution_md.strip(),
+                                "solution_md": solution.solution_md.strip(" \t\r\n"),
                                 "answer_source": "ai_generated",
                                 "needs_verification": True,
                             }
                         )
+                    repair = LatexRepair()
+                    document = repair.repair(items[index].model_dump(mode="json"))
+                    if repair.removed:
+                        document["needs_verification"] = True
+                        warnings.append(
+                            QuestionWarning(
+                                question_id=item.question_id, reason=LATEX_UNRECOVERABLE
+                            )
+                        )
+                    if repair.removed or repair.restored:
+                        items[index] = QuestionItem.model_validate(document)
                 contents = QUESTION_LIST.dump_json(items, indent=2) + b"\n"
                 if not output.is_file() or output.read_bytes() != contents:
                     check_output.unlink(missing_ok=True)
                     write_atomic(output, contents)
+                elif (
+                    not cross_check
+                    and check_output.is_file()
+                    and (previous := manifest.questions.get(ref))
+                ):
+                    warnings.extend(
+                        warning
+                        for warning in previous.warnings
+                        if warning.reason == LATEX_UNRECOVERABLE
+                        and warning not in warnings
+                    )
                 record = QuestionsLesson(
                     steps={STEP: "done"},
                     warnings=warnings,
@@ -1318,6 +1340,12 @@ def _cross_check(
         for ref, items in questions.items()
         if ref not in errors
     }
+    flagged = {
+        warning.question_id
+        for ref in generated
+        for warning in checkpoint.manifest.questions[ref].warnings
+        if warning.reason == LATEX_UNRECOVERABLE
+    }
     jobs = {
         item.question_id: Job(
             _solve_parts(question_sources[item.question_id], item),
@@ -1325,6 +1353,7 @@ def _cross_check(
         )
         for items in generated.values()
         for item in items
+        if item.question_id not in flagged
     }
     outputs, failures = checkpoint.run(_task(CHECK, SecondSolution), jobs, sync=sync)
     for question_id, failure in failures.items():
@@ -1332,16 +1361,27 @@ def _cross_check(
 
     checks = {}
     equivalence_jobs = {}
-    for items in generated.values():
+    new_warnings = False
+    for ref, items in generated.items():
         for item in items:
             question_id = item.question_id
             output = outputs.get(question_id)
-            second = output.answer if output else NO_ANSWER
+            repair = LatexRepair()
+            second_answer = repair.repair(output.answer.value) if output else None
+            if output:
+                repair.repair(output.solution_md)
             check = checks[question_id] = QuestionCheck(
-                question_id=question_id, agree=None, second_answer=second.value
+                question_id=question_id, agree=None, second_answer=second_answer
             )
-            if output is None or second.value is None:
+            if repair.removed:
+                checkpoint.manifest.questions[ref].warnings.append(
+                    QuestionWarning(question_id=question_id, reason=LATEX_UNRECOVERABLE)
+                )
+                new_warnings = True
                 continue
+            if output is None or second_answer is None:
+                continue
+            second = output.answer
             if item.grading == "auto" and item.answer.value == second.value:
                 check.agree, check.method = True, "exact"
             elif item.grading == "auto" and equivalent_by_normalization(
@@ -1377,6 +1417,8 @@ def _cross_check(
                 "So tương đương đáp án câu %s: %s", question_id, failure.reason
             )
 
+    if new_warnings:
+        write_manifest(checkpoint.path, checkpoint.manifest)
     for ref, items in generated.items():
         results = [checks[item.question_id] for item in items]
         path = checkpoint.path.parent / STEP / f"{ref}.check.json"

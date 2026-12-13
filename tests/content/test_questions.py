@@ -730,6 +730,50 @@ def test_pipeline_repairs_latex_before_grading_and_publishing(workspace, api, sy
     assert check["second_answer"] == row["answer"]["value"]
 
 
+@pytest.mark.parametrize("damaged_task", ["question_solve", "question_solve_check"])
+def test_pipeline_flags_unrecoverable_latex(workspace, api, damaged_task):
+    _, work = workspace
+    stem = "Tìm số đo của góc vuông."
+    page(work, 4, [block(4, 1, "exercise", stem)])
+
+    def parse(task, *, output_model, **kwargs):
+        if task == "question_extract":
+            value = {"items": [candidate(4, 1, stem, question_type="short")]}
+        else:
+            value = {
+                "answer": answer("expression", r"$90^\circ$"),
+                "solution_md": "$3\x08and x=90^\\circ$"
+                if task == damaged_task
+                else r"$x=90^\circ$",
+            }
+        return output_model.model_validate(value)
+
+    api.parse.side_effect = parse
+    for attempt in range(2):
+        if attempt:
+            api.parse.reset_mock()
+        result = run(workspace, lesson_id=REVIEW, sync=True, cross_check=True)
+        assert [warning.reason for warning in result[REVIEW].warnings] == [
+            "latex_unrecoverable"
+        ]
+        row = items(work, REVIEW)[0]
+        assert row["needs_verification"] is True
+        assert row["solution_md"] == (
+            r"$3and x=90^\circ$"
+            if damaged_task == "question_solve"
+            else r"$x=90^\circ$"
+        )
+        (check,) = json.loads(
+            (work / "questions" / f"{REVIEW}.check.json").read_bytes()
+        )
+        assert check["agree"] is None
+    result = run(workspace, lesson_id=REVIEW, sync=True)
+    assert [warning.reason for warning in result[REVIEW].warnings] == [
+        "latex_unrecoverable"
+    ]
+    api.parse.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "outcome", ["agree", "disagree", "missing_reasoning", "solve_error", "judge_error"]
 )

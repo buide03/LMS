@@ -16,9 +16,10 @@ from time import monotonic, sleep
 from pydantic import ValidationError
 
 from lms.content.books import BookConfig
-from lms.content.latex import repair_latex_escapes
+from lms.content.latex import LatexRepair, repair_kc_proposal, repair_latex_escapes
 from lms.content.manifest import (
     KcBatch,
+    LatexWarning,
     Manifest,
     ManifestLesson,
     read_manifest,
@@ -246,11 +247,20 @@ def _cached(work: Path, source: LessonInput) -> KcProposal | None:
     return None if validate_proposal(proposal, source) else proposal
 
 
-def _publish(work: Path, source: LessonInput, proposal: KcProposal) -> None:
+def _publish(work: Path, source: LessonInput, proposal: KcProposal) -> ManifestLesson:
+    repaired, flagged = repair_kc_proposal(
+        proposal.model_dump(mode="json"), LatexRepair()
+    )
+    proposal = KcProposal.model_validate(repaired)
     contents = (proposal.model_dump_json(indent=2) + "\n").encode()
     output = _output_path(work, source.lesson.lesson_id)
     if not output.is_file() or output.read_bytes() != contents:
         write_atomic(output, contents)
+    return ManifestLesson(
+        steps={STEP: "done"},
+        input_sha256=source.digest,
+        kc_latex_warnings=[LatexWarning(item_id=item_id) for item_id in flagged],
+    )
 
 
 def _record(
@@ -279,8 +289,7 @@ def _record(
                 _cache_path(work, source),
                 (proposal.model_dump_json(indent=2) + "\n").encode(),
             )
-            _publish(work, source, proposal)
-            return ManifestLesson(steps={STEP: "done"}, input_sha256=source.digest)
+            return _publish(work, source, proposal)
 
     error = "\n".join(f"- {item}" for item in errors)
     if feedback:
@@ -337,10 +346,7 @@ def _finish_batch(
             source = None
         cached = _cached(path.parent, source) if source is not None else None
         if source is not None and cached is not None:
-            _publish(path.parent, source, cached)
-            manifest.lessons[batch.lesson_id] = ManifestLesson(
-                steps={STEP: "done"}, input_sha256=batch.input_sha256
-            )
+            manifest.lessons[batch.lesson_id] = _publish(path.parent, source, cached)
         else:
             results = _poll_batch(batch.batch_id, timeout, interval)
             if results.keys() != {batch.custom_id}:
@@ -552,10 +558,7 @@ def run_kc(
                 if selected:
                     previous = manifest.lessons.get(ref)
                     if proposal is not None:
-                        _publish(work, source, proposal)
-                        restored = ManifestLesson(
-                            steps={STEP: "done"}, input_sha256=source.digest
-                        )
+                        restored = _publish(work, source, proposal)
                         if previous != restored:
                             manifest.lessons[ref] = restored
                             write_manifest(path, manifest)

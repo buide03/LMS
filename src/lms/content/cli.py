@@ -155,6 +155,26 @@ def qa(book: BookOption) -> None:
         _fail(QAError(f"Không thể kiểm tra {len(result.failures)} trang."))
 
 
+@app.command(
+    "repair-latex", help="Sửa ký tự điều khiển trong câu hỏi, kiểm chéo và KC đã lưu."
+)
+def repair_latex(book: BookOption) -> None:
+    from lms.content.latex_cache import LatexCacheError, repair_cached_latex
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        config = load_book(data_dir, book, require_pdf=False)
+        restored, removed, marked = repair_cached_latex(config, data_dir)
+    except (BookConfigError, LatexCacheError, PageRenderError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(LatexCacheError(f"Không thể đọc hoặc ghi cache của sách {book}."))
+    typer.echo(
+        f"Sách {book} đã khôi phục {restored} chỗ, xóa {removed} ký tự "
+        f"và đánh dấu {marked} mục cần kiểm tra."
+    )
+
+
 @app.command(help="Xem số trang và tiến độ xử lý.")
 def status(book: BookOption) -> None:
     data_dir = get_settings().lms_data_dir

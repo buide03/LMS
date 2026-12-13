@@ -210,7 +210,7 @@ def test_schema_objects_are_closed_and_require_all_fields():
 def test_kc_repairs_latex_in_new_and_cached_proposals(workspace, api):
     _, work = workspace
     value = payload(1)
-    value["kcs"][0]["description"] = "Tính $\frac{1}{2}\times 4$."
+    value["kcs"][0]["description"] = "Tính $\x00\frac{1}{2}\times 4$."
     value["kcs"][0]["common_mistakes"] = ["Quên dấu $\neq$."]
     api.parse.return_value = KcProposal.model_validate(value)
     assert run_cli("--lesson", ref(1), "--sync").exit_code == 0
@@ -227,6 +227,10 @@ def test_kc_repairs_latex_in_new_and_cached_proposals(workspace, api):
     assert run_cli("--lesson", ref(1), "--sync").exit_code == 0
     assert output(work, 1).read_bytes() == expected
     api.parse.assert_not_called()
+    manifest = read_manifest(work / "manifest.json", BOOK)
+    (warning,) = manifest.lessons[ref(1)].kc_latex_warnings
+    assert warning.item_id == code(1)
+    assert warning.reason == "latex_unrecoverable" and warning.needs_verification
 
 
 @pytest.mark.parametrize(
