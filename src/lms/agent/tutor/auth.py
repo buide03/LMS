@@ -5,13 +5,112 @@ import hmac
 import json
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, PositiveInt
 from redis import Redis
 
+from lms.core.llm.types import Usage
+
 _SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
+_HOUR = 3600
+_VIETNAM = timezone(timedelta(hours=7))
+
+# Check the lock and maintain a rolling window in one operation across workers.
+_REGISTER = """
+local events, lock = KEYS[1], KEYS[2]
+if redis.call('EXISTS', lock) == 1 then return 'abuse_locked' end
+local clock = redis.call('TIME')
+local now = clock[1] * 1000 + math.floor(clock[2] / 1000)
+local window, limit, member, abuse = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3], ARGV[4]
+redis.call('ZREMRANGEBYSCORE', events, '-inf', now - window * 1000)
+if abuse == '0' and redis.call('ZCARD', events) >= limit then return 'rate_limit' end
+redis.call('ZADD', events, now, member)
+redis.call('EXPIRE', events, window)
+if abuse == '1' and redis.call('ZCARD', events) >= limit then
+    redis.call('SET', lock, '1', 'EX', window)
+    redis.call('DEL', events)
+    return 'abuse_locked'
+end
+return 'ok'
+"""
+
+QUOTA_MESSAGES = {
+    "rate_limit": "Bạn đã dùng hết 30 lượt hỏi trong một giờ. Bạn thử lại sau nhé.",
+    "token_budget": "Bạn đã dùng hết lượt hỗ trợ AI hôm nay. Mình sẽ gặp lại bạn vào ngày mai nhé.",
+    "abuse_locked": "Mình tạm dừng trò chuyện trong một giờ. Bạn quay lại sau nhé.",
+}
+
+
+class QuotaExceeded(Exception):
+    """A learner hit a Tutor quota."""
+
+    def __init__(self, rule: str) -> None:
+        super().__init__(rule)
+        self.rule = rule
+
+
+class TutorQuota:
+    """Track rolling turn and abuse windows and daily model usage per learner."""
+
+    def __init__(self, redis: Redis, claims: "Claims", daily_budget: int) -> None:
+        self.redis = redis
+        self.prefix = f"aitutor:quota:{{{claims.userid}}}"
+        self.member = claims.jti
+        self.daily_budget = daily_budget
+
+    def _register(self, name: str, limit: int) -> None:
+        result = self.redis.eval(
+            _REGISTER,
+            2,
+            f"{self.prefix}:{name}",
+            f"{self.prefix}:lock",
+            _HOUR,
+            limit,
+            self.member,
+            int(name == "abuse"),
+        )
+        rule = result.decode() if isinstance(result, bytes) else result
+        if rule != "ok":
+            raise QuotaExceeded(rule)
+
+    def admit(self) -> None:
+        self._register("turn", 30)
+        self.check_budget()
+
+    def abuse(self) -> None:
+        self._register("abuse", 3)
+
+    def check_budget(self) -> tuple[str, int]:
+        now = datetime.now(_VIETNAM)
+        tomorrow = (now + timedelta(days=1)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        key = f"{self.prefix}:tokens:{now.date().isoformat()}"
+        if int(self.redis.get(key) or 0) >= self.daily_budget * 100:
+            raise QuotaExceeded("token_budget")
+        return key, int(tomorrow.timestamp())
+
+    def charge(self, day: tuple[str, int], usage: Usage) -> None:
+        # Use hundredths of an input token to avoid rounding fractions per call.
+        long_cache = usage.cache_creation_long_ttl_input_tokens
+        units = (
+            100 * usage.input_tokens
+            + 500 * usage.output_tokens
+            + 5 * usage.cache_read_input_tokens
+            + 125 * (usage.cache_creation_input_tokens - long_cache)
+            + 200 * long_cache
+        )
+        if units:
+            key, expires_at = day
+            with self.redis.pipeline() as transaction:
+                transaction.incrby(key, units)
+                transaction.expireat(key, expires_at)
+                total, _ = transaction.execute()
+            if total > self.daily_budget * 100:
+                raise QuotaExceeded("token_budget")
 
 
 class InvalidToken(ValueError):

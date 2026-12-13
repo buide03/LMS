@@ -318,12 +318,15 @@ def test_openai_cache_write_pricing(wire: Wire) -> None:
 @pytest.mark.parametrize("text", ['{"number":2}', '{"number":"wrong"}'])
 def test_structured_output(wire: Wire, text: str) -> None:
     wire.reply(wire.response(text))
+    usage = []
+    options = {"output_model": Answer, "on_usage": usage.append}
     if text == '{"number":2}':
-        assert llm.parse("ocr", **PROMPT, output_model=Answer) == Answer(number=2)
+        assert llm.parse("ocr", **PROMPT, **options) == Answer(number=2)
     else:
         with pytest.raises(llm.LLMParseError, match="Answer"):
-            llm.parse("ocr", **PROMPT, output_model=Answer)
+            llm.parse("ocr", **PROMPT, **options)
     wire.session.add.assert_called_once()
+    assert len(usage) == 1 and usage[0].output_tokens == 5
     (body,) = wire.bodies
     if wire.provider == "openai":
         assert body["store"] is False

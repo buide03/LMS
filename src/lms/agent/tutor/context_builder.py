@@ -5,10 +5,18 @@ import re
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from xml.sax.saxutils import escape
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from starlette.concurrency import run_in_threadpool
 
 from lms.agent.rag.ingest import IngestError, load_lesson_pack
@@ -34,10 +42,17 @@ class ChatRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=128)
     mode: Literal["reading", "exercise"]
     cmid: PositiveInt
-    message: str = Field(min_length=1, max_length=2000)
+    message: Annotated[str, StringConstraints(min_length=1, strip_whitespace=False)]
     lesson_ref: RequestedRef | None = None
     attempt_id: PositiveInt | None = None
     slot: PositiveInt | None = None
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Bạn hãy nhập một tin nhắn.")
+        return value
 
     @model_validator(mode="after")
     def validate_attempt(self) -> "ChatRequest":
@@ -67,6 +82,7 @@ class TurnContext:
     slot: int | None
     attempt: AttemptDetail | None
     lesson_ref: LessonRef | None
+    lesson_refs: dict[str, LessonRef]
     system: list[TextPart]
     user_message: Message
 
@@ -209,6 +225,7 @@ async def build_context(
         slot,
         attempt,
         lesson_ref,
+        refs,
         [
             TextPart(system_prompt, cache=True),
             TextPart(_lesson_prompt(pack, refs), cache=True),

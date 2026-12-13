@@ -63,6 +63,7 @@ services:
       MOODLE_WS_URL: ${MOODLE_WS_URL:-http://moodle}
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-./lesson_packs}
+      TUTOR_DAILY_TOKEN_BUDGET: ${TUTOR_DAILY_TOKEN_BUDGET:-200000}
     depends_on:
       postgres:
         condition: service_healthy

@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     moodle_ws_url: str | None = None
     moodle_ws_token: SecretStr | None = None
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
+    tutor_daily_token_budget: int = Field(200_000, gt=0)
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(

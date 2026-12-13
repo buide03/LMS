@@ -6,6 +6,7 @@ import logging
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from typing import Annotated, Any, Literal
 from xml.sax.saxutils import escape
 
@@ -13,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.guards.input_guard import redact_pii
 from lms.agent.rag.retrieve import Scope, retrieve
+from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.context_builder import TurnContext, get_pack, lesson_section_refs
 from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
 from lms.content.schemas import KcItem, LessonPack
@@ -125,13 +128,38 @@ _ERROR_TEXT = {
 
 class TutorTools:
     def __init__(
-        self, moodle: MoodleClient, directory: Path, context: TurnContext
+        self,
+        moodle: MoodleClient,
+        directory: Path,
+        context: TurnContext,
+        audit: TurnAudit,
     ) -> None:
         self.moodle = moodle
         self.directory = directory
         self.context = context
+        self.audit = audit
+        self.lesson_links = {
+            f"{ref.cmid}#{ref.anchor}" for ref in context.lesson_refs.values()
+        }
 
     async def execute(self, call: ToolCallPart) -> ToolResultPart:
+        started = monotonic()
+        error_code = "INTERNAL"
+        try:
+            result = await self._execute(call)
+            error_code = (
+                json.loads(result.content)["error"]["code"] if result.is_error else None
+            )
+            return result
+        finally:
+            self.audit.tool(
+                call.name if call.name in _TOOL_MODELS else "unknown",
+                call.arguments,
+                error_code,
+                round((monotonic() - started) * 1000),
+            )
+
+    async def _execute(self, call: ToolCallPart) -> ToolResultPart:
         try:
             model, _ = _TOOL_MODELS[call.name]
             operation = model.model_validate(call.arguments)
@@ -208,8 +236,35 @@ class TutorTools:
             exclude_answer_bearing=lesson.unmapped_active_questions
             or untracked_attempt,
         )
-        return {
-            "results": [
+        candidates = {chunk.lesson_id for chunk in chunks if chunk.lesson_ref.anchor}
+
+        async def mapped_sections(lesson_id: str) -> set[str]:
+            if lesson_id == lesson.lesson_id:
+                return {section.anchor for section in lesson.sections}
+            try:
+                book_context = await self._book_context(books[lesson_id], lesson_id)
+            except MoodleError:
+                return set()
+            return {section.anchor for section in book_context.sections}
+
+        mapped = dict(
+            zip(
+                candidates,
+                await asyncio.gather(
+                    *(mapped_sections(lesson_id) for lesson_id in candidates)
+                ),
+                strict=True,
+            )
+        )
+        results = []
+        for chunk in chunks:
+            cmid = books[chunk.lesson_id]
+            anchor = chunk.lesson_ref.anchor
+            if anchor and anchor in mapped[chunk.lesson_id]:
+                self.lesson_links.add(f"{cmid}#{anchor}")
+            else:
+                anchor = ""
+            results.append(
                 {
                     "chunk_id": chunk.chunk_id,
                     "source_type": chunk.source_type,
@@ -217,15 +272,15 @@ class TutorTools:
                     "kc_codes": list(chunk.kc_codes),
                     "lesson_ref": {
                         **asdict(chunk.lesson_ref),
-                        "cmid": books[chunk.lesson_id],
+                        "cmid": cmid,
+                        "anchor": anchor,
                         "start_sec": None,
                         "end_sec": None,
                     },
                     "score": chunk.score,
                 }
-                for chunk in chunks
-            ]
-        }
+            )
+        return {"results": results}
 
     async def _section(self, args: GetSection) -> dict:
         lesson, pack = await self._book(args.cmid)
@@ -235,6 +290,7 @@ class TutorTools:
         section = next(
             section for section in pack.sections if section.anchor == args.anchor
         )
+        self.lesson_links.add(f"{ref.cmid}#{ref.anchor}")
         return {
             "lesson_ref": asdict(ref),
             "content_md": section.content_md,
@@ -248,16 +304,21 @@ class TutorTools:
             raise MoodleError("FORBIDDEN_SCOPE")
         if cmid == ctx.lesson.cmid:
             return ctx.lesson, ctx.pack
+        lesson = await self._book_context(cmid, book.lesson_id)
+        pack = await run_in_threadpool(get_pack, self.directory, lesson.lesson_id)
+        return lesson, pack
+
+    async def _book_context(self, cmid: int, lesson_id: str) -> LessonContext:
+        ctx = self.context
         lesson = await self.moodle.lesson_context(cmid, ctx.claims.userid)
         if (lesson.courseid, lesson.cmid, lesson.lesson_id, lesson.module) != (
             ctx.claims.courseid,
             cmid,
-            book.lesson_id,
+            lesson_id,
             "book",
         ):
             raise MoodleError("FORBIDDEN_SCOPE")
-        pack = await run_in_threadpool(get_pack, self.directory, lesson.lesson_id)
-        return lesson, pack
+        return lesson
 
     async def _refs(self, args: FindRefs) -> dict:
         candidates = await asyncio.gather(
@@ -274,11 +335,10 @@ class TutorTools:
             name = kc.name
             lesson, pack = await self._book(book.cmid)
             section_refs = lesson_section_refs(lesson, pack)
-            refs.extend(
-                asdict(ref)
-                for ref in section_refs.values()
-                if ref.anchor in kc.section_anchors
-            )
+            for ref in section_refs.values():
+                if ref.anchor in kc.section_anchors:
+                    self.lesson_links.add(f"{ref.cmid}#{ref.anchor}")
+                    refs.append(asdict(ref))
         if name is None:
             raise MoodleError("NOT_FOUND")
         return {"kc": {"code": args.kc_code, "name": name}, "refs": refs}
@@ -308,7 +368,7 @@ class TutorTools:
                 "stem_md": attempt.question_text,
                 "choices": attempt.choices,
             },
-            "student_response": f"<student_response>{escape(attempt.student_response)}</student_response>",
+            "student_response": f"<student_response>{escape(redact_pii(attempt.student_response))}</student_response>",
             "tries": attempt.attempts_count,
             "kc_codes": attempt.kc_codes,
         }
