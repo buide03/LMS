@@ -42,7 +42,7 @@ use stdClass;
  */
 class question_importer {
     /**
-     * Import missing questions and resolve their current Moodle IDs.
+     * Import missing questions and questions with updated grading.
      *
      * @param stdClass $course Target course.
      * @param string $bookid Exported book identifier.
@@ -51,7 +51,7 @@ class question_importer {
      * @return stdClass[] Ready question versions indexed by LMS question ID.
      */
     public static function import(stdClass $course, string $bookid, string $lessonid, array $questions): array {
-        global $CFG;
+        global $CFG, $DB;
 
         require_once($CFG->libdir . '/questionlib.php');
         require_once($CFG->dirroot . '/question/format.php');
@@ -63,6 +63,14 @@ class question_importer {
         $category = self::get_category($context, (int) $parent->id, $lessonid);
         $existing = self::get_questions((int) $category->id);
         $missing = array_diff_key($questions, $existing);
+        foreach (array_intersect_key($questions, $existing) as $qid => $question) {
+            $entry = $existing[$qid];
+            if ($entry->questionid && self::grading_changed($question, $entry)) {
+                // Release the LMS identifier while leaving the original entry available to existing uses.
+                $DB->set_field('question_bank_entries', 'idnumber', null, ['id' => $entry->entryid]);
+                $missing[$qid] = $question;
+            }
+        }
         if ($missing) {
             $fragments = array_column($missing, 'xml');
             $path = make_request_directory() . '/questions.xml';
@@ -128,12 +136,13 @@ class question_importer {
      */
     private static function get_questions(int $categoryid): array {
         global $DB;
-        $sql = "SELECT entry.idnumber, entry.id AS entryid, version.questionid
+        $sql = "SELECT entry.idnumber, entry.id AS entryid, version.questionid, question.qtype, question.generalfeedback
                   FROM {question_bank_entries} entry
              LEFT JOIN {question_versions} version ON version.questionbankentryid = entry.id
                        AND version.version = (SELECT MAX(v.version)
                                                 FROM {question_versions} v
                                                WHERE v.questionbankentryid = entry.id AND v.status = :status)
+             LEFT JOIN {question} question ON question.id = version.questionid
                  WHERE entry.questioncategoryid = :categoryid AND entry.idnumber IS NOT NULL AND entry.idnumber <> ''";
         return $DB->get_records_sql($sql, [
             'categoryid' => $categoryid,
@@ -142,10 +151,35 @@ class question_importer {
     }
 
     /**
+     * Check whether the exported grading requires replacing an imported bank entry.
+     *
+     * @param array $question Exported question metadata.
+     * @param stdClass $entry Current Moodle bank entry and ready question.
+     * @return bool Whether the grading has changed.
+     */
+    private static function grading_changed(array $question, stdClass $entry): bool {
+        global $DB;
+        if ($entry->qtype !== $question['type']) {
+            return true;
+        }
+        if ($question['answers'] !== null) {
+            $answers = $DB->get_fieldset_select('question_answers', 'answer', 'question = ?', [$entry->questionid]);
+            sort($answers, SORT_STRING);
+            sort($question['answers'], SORT_STRING);
+            return $answers !== $question['answers'];
+        }
+        if ($question['graderinfo'] !== null) {
+            $options = $DB->get_record('qtype_essay_options', ['questionid' => $entry->questionid], '*', MUST_EXIST);
+            return trim($entry->generalfeedback) !== '' || trim($options->graderinfo) !== $question['graderinfo'];
+        }
+        return false;
+    }
+
+    /**
      * Bring the practice quiz slots up to date using the Moodle quiz APIs.
      *
      * @param int $quizid Moodle quiz instance ID.
-     * @param stdClass[] $questions Desired question entries in export order.
+     * @param stdClass[] $questions Desired question entries in difficulty order.
      */
     public static function sync_quiz(int $quizid, array $questions): void {
         global $CFG, $DB;
@@ -159,26 +193,33 @@ class question_importer {
              LEFT JOIN {question_references} r ON r.itemid = s.id AND r.usingcontextid = :contextid
                        AND r.component = 'mod_quiz' AND r.questionarea = 'slot'
                  WHERE s.quizid = :quizid
-              ORDER BY s.slot DESC";
+              ORDER BY s.slot";
         $slots = $DB->get_records_sql_menu($sql, ['contextid' => $context->id, 'quizid' => $quizid]);
-        $desired = array_column($questions, 'questionid', 'entryid');
-        $missing = array_diff_key($desired, array_flip(array_filter($slots)));
-        $obsolete = array_diff($slots, array_keys($desired));
-        if (!$missing && !$obsolete) {
+        $desired = array_values($questions);
+        $prefix = 0;
+        foreach ($slots as $entryid) {
+            if (!isset($desired[$prefix]) || (int) $entryid !== (int) $desired[$prefix]->entryid) {
+                break;
+            }
+            $prefix++;
+        }
+        $shuffled = $DB->get_records('quiz_sections', ['quizid' => $quizid, 'shufflequestions' => 1], '', 'id');
+        if ($prefix === count($slots) && $prefix === count($desired) && !$shuffled) {
             return;
         }
         if (quiz_has_attempts($quizid)) {
             throw new RuntimeException("Quiz {$quiz->name} đã có lượt làm. Không thể đổi danh sách câu hỏi.");
         }
 
-        if ($obsolete) {
-            $structure = $quizsettings->get_structure();
-            foreach (array_keys($obsolete) as $slot) {
-                $structure->remove_slot($slot);
-            }
+        $structure = $quizsettings->get_structure();
+        foreach ($shuffled as $section) {
+            $structure->set_section_shuffle($section->id, false);
         }
-        foreach ($missing as $questionid) {
-            quiz_add_quiz_question($questionid, $quiz);
+        foreach (array_reverse(array_slice(array_keys($slots), $prefix)) as $slot) {
+            $structure->remove_slot($slot);
+        }
+        foreach (array_slice($desired, $prefix) as $question) {
+            quiz_add_quiz_question($question->questionid, $quiz);
         }
         quiz_delete_previews($quiz);
         $quizsettings->get_grade_calculator()->recompute_quiz_sumgrades();

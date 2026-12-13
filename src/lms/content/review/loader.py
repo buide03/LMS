@@ -13,6 +13,7 @@ from lms.content.qa import Finding, read_qa_report, summarize
 from lms.content.schemas import (
     AnswerSource,
     BookTree,
+    Grading,
     KcProposal,
     Lesson,
     QuestionCheck,
@@ -157,6 +158,7 @@ def filter_questions(
     source: AnswerSource | None,
     verify: bool | None,
     *,
+    grading: Grading | None = None,
     checks: Mapping[str, QuestionCheck] | None = None,
     disagreements_only: bool = False,
 ) -> dict[str, QuestionItem]:
@@ -165,6 +167,7 @@ def filter_questions(
         for item in questions
         if (source is None or item.answer_source == source)
         and (verify is None or item.needs_verification == verify)
+        and (grading is None or item.grading == grading)
         and (
             not disagreements_only
             or (

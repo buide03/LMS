@@ -18,11 +18,17 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from lms.content.books import BookConfig, load_book, paired_exercises
 from lms.content.exercises import Exercise, worksheet_exercises, worksheet_filler
 from lms.content.figures import _FigureAsset, _Sidecar
+from lms.content.grading import (
+    has_subparts,
+    list_style,
+    matchable_short_answer,
+    requires_manual_grading,
+)
 from lms.content.latex import normalize_latex
 from lms.content.manifest import (
     Manifest,
@@ -44,6 +50,7 @@ from lms.content.schemas import (
     Chapter,
     Choice,
     Difficulty,
+    Grading,
     KcProposal,
     Lesson,
     QuestionCheck,
@@ -100,6 +107,11 @@ class ExtractedQuestion(BaseModel):
     group: str | None
     part: str | None
     type: QuestionType
+    grading: Grading = Field(
+        default_factory=lambda fields: (
+            "manual" if fields.get("type") == "essay" else "auto"
+        )
+    )
     stem_md: str
     choices: list[Choice]
     book_answer: Answer | None
@@ -602,35 +614,51 @@ def _questions(
             )
         if item.part and (key := _split_key_label(label or "")) and not key[1]:
             label = f"{label}{item.part}"
-        items.append(
-            QuestionItem(
-                question_id=f"{lesson_id}.Q{number:03}",
-                group_id=group_id,
-                lesson_id=lesson_id,
-                source=Source(
-                    kind=first.kind,
-                    page_no=int(first.id[1:5]),
-                    block_ids=block_ids,
-                    label=label,
-                    book_id=source.book_id,
-                ),
-                type=item.type,
-                stem_md=item.stem_md.strip(),
-                choices=item.choices,
-                answer=answer or NO_ANSWER,
-                solution_md=solution or None,
-                answer_source=answer_source,
-                needs_verification=False,
-                kc_codes=list(dict.fromkeys(item.kc_codes)) if source.kc_codes else [],
-                difficulty=difficulty,
-                figure_assets=list(
-                    dict.fromkeys(
-                        source.figure_reference(source.figures[key])
-                        for key in figure_ids
-                    )
-                ),
-            )
+        question_type = item.type
+        choices = item.choices
+        stem = item.stem_md.strip()
+        if item.grading == "manual" or requires_manual_grading(
+            stem, multiple_choice=question_type == "mcq"
+        ):
+            question_type = "essay"
+            if choices:
+                stem = "\n\n".join(
+                    [stem, *(f"{choice.key}. {choice.text_md}" for choice in choices)]
+                )
+                choices = []
+            if answer and answer.kind == "choice":
+                answer = Answer(kind="text", value=answer.value, tolerance=None)
+        elif question_type == "numeric" and (list_style(stem) or has_subparts(stem)):
+            question_type = "short"
+        question = QuestionItem(
+            question_id=f"{lesson_id}.Q{number:03}",
+            group_id=group_id,
+            lesson_id=lesson_id,
+            source=Source(
+                kind=first.kind,
+                page_no=int(first.id[1:5]),
+                block_ids=block_ids,
+                label=label,
+                book_id=source.book_id,
+            ),
+            type=question_type,
+            stem_md=stem,
+            choices=choices,
+            answer=answer or NO_ANSWER,
+            solution_md=solution or None,
+            answer_source=answer_source,
+            needs_verification=False,
+            kc_codes=list(dict.fromkeys(item.kc_codes)) if source.kc_codes else [],
+            difficulty=difficulty,
+            figure_assets=list(
+                dict.fromkeys(
+                    source.figure_reference(source.figures[key]) for key in figure_ids
+                )
+            ),
         )
+        if answer is not None:
+            question = _apply_grading(question, answer)
+        items.append(question)
     return items
 
 
@@ -638,6 +666,26 @@ def _solved_type(item: QuestionItem, answer: Answer) -> QuestionType:
     if item.type == "numeric" and answer.kind in {"expression", "text"}:
         return "short"
     return item.type
+
+
+def _apply_grading(item: QuestionItem, answer: Answer) -> QuestionItem:
+    """Check that the final answer has a format Moodle can match."""
+    question_type = _solved_type(item, answer)
+    if question_type == "short":
+        comparable = matchable_short_answer(item.stem_md, answer)
+        if comparable is not None:
+            answer = comparable
+        else:
+            question_type = "essay"
+    if question_type == "essay":
+        return item.model_copy(
+            update={
+                "type": "essay",
+                "grading": "manual",
+                "answer": answer,
+            }
+        )
+    return item.model_copy(update={"type": question_type, "answer": answer})
 
 
 def _validate_solution(item: QuestionItem, solution: Solution) -> None:
@@ -1101,7 +1149,7 @@ def run_questions(
             else:
                 items = questions[ref]
                 warnings = []
-                for item in items:
+                for index, item in enumerate(items):
                     if failure := solve_errors.get(item.question_id):
                         item.needs_verification = True
                         warnings.append(
@@ -1111,21 +1159,24 @@ def run_questions(
                             )
                         )
                     elif solution := solved.get(item.question_id):
-                        if _solved_type(item, solution.answer) != item.type:
-                            item.type = "short"
+                        graded = _apply_grading(item, solution.answer)
+                        if graded.type != item.type:
                             warnings.append(
                                 QuestionWarning(
                                     question_id=item.question_id,
                                     reason=(
-                                        "Đổi loại từ numeric sang short vì lời giải "
+                                        f"Đổi loại từ {item.type} sang {graded.type} vì lời giải "
                                         f"trả đáp án {solution.answer.kind}."
                                     ),
                                 )
                             )
-                        item.answer = solution.answer
-                        item.solution_md = solution.solution_md.strip()
-                        item.answer_source = "ai_generated"
-                        item.needs_verification = True
+                        items[index] = graded.model_copy(
+                            update={
+                                "solution_md": solution.solution_md.strip(),
+                                "answer_source": "ai_generated",
+                                "needs_verification": True,
+                            }
+                        )
                 contents = QUESTION_LIST.dump_json(items, indent=2) + b"\n"
                 if not output.is_file() or output.read_bytes() != contents:
                     check_output.unlink(missing_ok=True)
@@ -1222,7 +1273,9 @@ def _cross_check(
             results.append(
                 QuestionCheck(
                     question_id=item.question_id,
-                    agree=_compare_answers(item.answer, second),
+                    agree=_compare_answers(item.answer, second)
+                    if item.grading == "auto"
+                    else None,
                     second_answer=second.value,
                 )
             )

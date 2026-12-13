@@ -122,6 +122,7 @@ class KcProposal(BaseModel):
 
 
 QuestionType = Literal["mcq", "numeric", "short", "essay"]
+Grading = Literal["auto", "manual"]
 QuestionSourceKind = Literal[
     "example", "practice", "application", "question", "exercise"
 ]
@@ -219,6 +220,11 @@ class QuestionItem(BaseModel):
     lesson_id: str
     source: Source
     type: QuestionType
+    grading: Grading = Field(
+        default_factory=lambda fields: (
+            "manual" if fields.get("type") == "essay" else "auto"
+        )
+    )
     stem_md: str
     choices: list[Choice]
     answer: Answer
@@ -231,6 +237,10 @@ class QuestionItem(BaseModel):
 
     @model_validator(mode="after")
     def check_item(self) -> "QuestionItem":
+        if (self.type == "essay") != (self.grading == "manual"):
+            raise ValueError(
+                "Manual grading requires essay, and essay requires manual grading"
+            )
         check_choices(self.type, self.choices)
         check_question_answer(self.type, self.choices, self.answer)
         if (self.answer.kind == "none") != (self.answer_source == "none"):

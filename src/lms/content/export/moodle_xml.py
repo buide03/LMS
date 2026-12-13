@@ -1,7 +1,6 @@
 """Build Moodle question bank XML from approved questions."""
 
 import re
-import unicodedata
 from base64 import b64encode
 from collections.abc import Sequence
 from html import escape
@@ -9,6 +8,7 @@ from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 from lms.content.export.assets import IMAGE, ExportError, LessonAssets
+from lms.content.grading import list_style, short_answer_variants
 from lms.content.qa import _math_spans
 from lms.content.schemas import QuestionItem
 
@@ -19,6 +19,7 @@ QUESTION_TYPES = {
     "essay": "essay",
 }
 MATHJAX = re.compile(r"\\\((.*?)\\\)|\\\[(.*?)\\\]", re.DOTALL)
+DIFFICULTY_ORDER = {"easy": 0, "medium": 1, "hard": 2}
 
 
 def to_mathjax(text: str) -> str:
@@ -97,19 +98,14 @@ def _rich_text(
         file.text = b64encode(assets.files[name]).decode("ascii")
 
 
-def _short_answer(value: str) -> str:
-    normalized = " ".join(unicodedata.normalize("NFC", value).split())
-    math = MATHJAX.fullmatch(to_mathjax(normalized))
-    if math:
-        return (math[1] if math[1] is not None else math[2]).strip()
-    return normalized
-
-
 def _answers(node: ET.Element, question: QuestionItem, assets: LessonAssets) -> None:
     value = question.answer.value
     if question.type == "essay":
         _text(node, "responseformat", "editor")
         _text(node, "attachments", "1")
+        _rich_text(
+            ET.SubElement(node, "graderinfo"), question.solution_md or "", assets
+        )
         return
     if value is None:
         raise ExportError(f"Câu {question.question_id} thiếu đáp án để xuất Moodle.")
@@ -130,8 +126,9 @@ def _answers(node: ET.Element, question: QuestionItem, assets: LessonAssets) -> 
         _text(answer, "tolerance", str(question.answer.tolerance or 0))
     else:
         _text(node, "usecase", "0")
-        answer = ET.SubElement(node, "answer", fraction="100", format="plain_text")
-        _text(answer, "text", _short_answer(value))
+        for variant in short_answer_variants(question.stem_md, value):
+            answer = ET.SubElement(node, "answer", fraction="100", format="plain_text")
+            _text(answer, "text", variant)
 
 
 def moodle_xml(
@@ -143,18 +140,25 @@ def moodle_xml(
         ET.SubElement(category, "category"), "text", f"$course$/{book_id}/{lesson_id}"
     )
 
-    for question in questions:
+    for question in sorted(
+        questions, key=lambda item: DIFFICULTY_ORDER[item.difficulty]
+    ):
         node = ET.SubElement(quiz, "question", type=QUESTION_TYPES[question.type])
         _text(ET.SubElement(node, "name"), "text", question.question_id)
         _rich_text(
             ET.SubElement(node, "questiontext"),
-            question.stem_md,
+            question.stem_md + "\n\nNhập các phần tử theo thứ tự tăng dần."
+            if question.type == "short" and list_style(question.stem_md) == "set"
+            else question.stem_md,
             assets,
             question.figure_assets,
         )
-        _rich_text(
-            ET.SubElement(node, "generalfeedback"), question.solution_md or "", assets
-        )
+        if question.type != "essay":
+            _rich_text(
+                ET.SubElement(node, "generalfeedback"),
+                question.solution_md or "",
+                assets,
+            )
         _text(node, "idnumber", question.question_id)
         _answers(node, question, assets)
         tags = ET.SubElement(node, "tags")
@@ -162,6 +166,7 @@ def moodle_xml(
             [
                 *(f"kc:{code}" for code in question.kc_codes),
                 f"lms_qid:{question.question_id}",
+                f"lms_difficulty:{question.difficulty}",
             ]
         ):
             _text(ET.SubElement(tags, "tag"), "text", value)

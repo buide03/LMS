@@ -63,6 +63,79 @@ final class course_importer_test extends \advanced_testcase {
     }
 
     /**
+     * Keep all grading levels and the essay in one quiz through reordering and reimport.
+     */
+    public function test_quiz_difficulty_order_and_manual_grading(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $directory = $this->copy_fixture();
+        $lessonid = 'demo9.C1.L2';
+        $path = "{$directory}/moodle/{$lessonid}.xml";
+        $document = new \DOMDocument();
+        $this->assertTrue($document->load($path));
+        $medium = $document->getElementsByTagName('question')->item(1);
+        $essay = $document->getElementsByTagName('question')->item(2);
+        $hard = $medium->cloneNode(true);
+        foreach ($hard->getElementsByTagName('text') as $text) {
+            $text->textContent = str_replace('Q001', 'Q003', $text->textContent);
+        }
+        $hard->getElementsByTagName('idnumber')->item(0)->textContent = "{$lessonid}.Q003";
+        $document->documentElement->insertBefore($hard, $medium);
+        $difficultytags = [];
+        foreach (['medium' => $medium, 'easy' => $essay, 'hard' => $hard] as $difficulty => $question) {
+            $tag = $document->createElement('tag');
+            $text = $document->createElement('text', "lms_difficulty:{$difficulty}");
+            $difficultytags[$difficulty] = $tag->appendChild($text);
+            $question->getElementsByTagName('tags')->item(0)->appendChild($tag);
+        }
+        $document->save($path);
+        $map = course_importer::run((int) $course->id, $directory);
+        $quiz = get_coursemodule_from_id('quiz', $map[$lessonid]['quiz_cmid'], $course->id, false, MUST_EXIST);
+        $sql = "SELECT entry.idnumber
+                  FROM {quiz_slots} slot
+                  JOIN {question_references} ref ON ref.itemid = slot.id
+                  JOIN {question_bank_entries} entry ON entry.id = ref.questionbankentryid
+                 WHERE slot.quizid = :quizid AND ref.component = 'mod_quiz' AND ref.questionarea = 'slot'
+              ORDER BY slot.slot";
+        $params = ['quizid' => $quiz->instance];
+        $this->assertSame(
+            ["{$lessonid}.Q002", "{$lessonid}.Q001", "{$lessonid}.Q003"],
+            $DB->get_fieldset_sql($sql, $params)
+        );
+        $essayid = $map["{$lessonid}.Q002"];
+        $question = $DB->get_record('question', ['id' => $essayid], '*', MUST_EXIST);
+        $this->assertSame('essay', $question->qtype);
+        $this->assertSame('', $question->generalfeedback);
+        $options = $DB->get_record('qtype_essay_options', ['questionid' => $essayid], '*', MUST_EXIST);
+        $this->assertSame('editor', $options->responseformat);
+        $this->assertEquals(1, $options->attachments);
+        $this->assertStringContainsString('Lời giải tổng hợp.', $options->graderinfo);
+
+        $section = $params + ['firstslot' => 1];
+        $DB->set_field('quiz_sections', 'shufflequestions', 1, $section);
+        $difficultytags['medium']->textContent = 'lms_difficulty:easy';
+        $difficultytags['easy']->textContent = 'lms_difficulty:medium';
+        $answer = $medium->getElementsByTagName('answer')->item(0)->cloneNode(true);
+        $answer->getElementsByTagName('text')->item(0)->textContent = 'căn thức bậc hai';
+        $medium->insertBefore($answer, $medium->getElementsByTagName('tags')->item(0));
+        $document->save($path);
+        $updated = course_importer::run((int) $course->id, $directory);
+        $this->assertSame($map[$lessonid], $updated[$lessonid]);
+        $this->assertSame($essayid, $updated["{$lessonid}.Q002"]);
+        $this->assertNotSame($map["{$lessonid}.Q001"], $updated["{$lessonid}.Q001"]);
+        $this->assertSame(
+            ["{$lessonid}.Q001", "{$lessonid}.Q002", "{$lessonid}.Q003"],
+            $DB->get_fieldset_sql($sql, $params)
+        );
+        $this->assertEquals(0, $DB->get_field('quiz_sections', 'shufflequestions', $section));
+        $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
+        $this->assertEquals(2, $DB->count_records('quiz', ['course' => $course->id]));
+    }
+
+    /**
      * Import the two lessons, verify Moodle records and repeat with amended content.
      */
     public function test_import_and_update(): void {

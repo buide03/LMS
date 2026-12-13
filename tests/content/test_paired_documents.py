@@ -266,17 +266,16 @@ def fake_parse(task, *, messages, output_model, ref, **kwargs):
             }
     elif task == "question_solve":
         number = int(ref[-3:])
-        value = (
-            answer("expression", r"$\dfrac{1}{2}$")
-            if number == 1
-            else answer("numeric", "5,0")
-        )
+        value = {
+            1: answer("expression", r"$\dfrac{1}{2}$"),
+            2: answer("expression", "$(2; 1)$"),
+        }.get(number, answer("numeric", "5,0"))
         result = {"answer": value, "solution_md": "Lời giải thử lần một."}
     else:
         assert task == "question_solve_check"
         value = {
             1: answer("expression", r"\(\frac{1}{2}\)"),
-            2: answer("numeric", "6"),
+            2: answer("expression", "$(2; 3)$"),
             3: answer("none", None),
         }.get(int(ref[-3:]), answer("numeric", "5.00"))
         result = {"answer": value}
@@ -481,7 +480,7 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
         False,
         None,
         True,
-        True,
+        None,
         True,
     ]
     parse.reset_mock()
@@ -526,6 +525,10 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
     ] == pack.practice_question_ids
     xml = ElementTree.parse(output / "moodle" / f"{LESSON}.xml")
     assert len(xml.findall(".//idnumber")) == len(questions)
+    assert (
+        xml.find(".//question[@type='essay']/graderinfo/text").text
+        == "Lời giải thử lần một."
+    )
     assert xml.find(".//questiontext/file").get("name") == f"{WORKSHEET}-p0003-b02.png"
     assert (
         output / "assets" / f"{WORKSHEET}-p0003-b02.png"
