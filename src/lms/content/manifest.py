@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from lms.content.books import BookId
+from lms.content.latex import LATEX_UNRECOVERABLE
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 StepStatus = Literal["pending", "done", "failed"]
@@ -60,10 +61,19 @@ class OCRBatch(BaseModel):
     results_saved: bool = False
 
 
+class LatexWarning(BaseModel):
+    item_id: str
+    reason: Literal["latex_unrecoverable"] = LATEX_UNRECOVERABLE
+    needs_verification: Literal[True] = True
+
+
 class ManifestLesson(BaseModel):
     steps: dict[str, StepStatus]
     input_sha256: Digest | None = None
     error: str | None = None
+    kc_latex_warnings: list[LatexWarning] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 class QuestionWarning(BaseModel):
@@ -75,6 +85,7 @@ class QuestionsLesson(ManifestLesson):
     warnings: list[QuestionWarning] = Field(default_factory=list)
     type_counts: dict[str, int] = Field(default_factory=dict)
     answer_source_counts: dict[str, int] = Field(default_factory=dict)
+    grading_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class KcBatch(BaseModel):

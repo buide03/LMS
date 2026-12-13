@@ -1,13 +1,15 @@
-"""Check OCR artifacts and prioritize pages for teacher review."""
+"""Check content artifacts and prioritize OCR pages for teacher review."""
 
+import json
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, PositiveInt, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, PositiveInt, TypeAdapter, ValidationError
 from pylatexenc.latexwalker import (
     LatexWalker,
     LatexWalkerParseError,
@@ -15,6 +17,7 @@ from pylatexenc.latexwalker import (
 )
 from pylatexenc.macrospec import EnvironmentSpec, MacroSpec
 
+from lms.content.latex import JsonValue, corrupted_latex_commands
 from lms.content.manifest import read_manifest, write_atomic, write_manifest
 from lms.content.ocr import OCRArtifact
 from lms.content.pages import _lock_book, book_manifest_path
@@ -58,11 +61,12 @@ class QAError(Exception):
 
 
 class Finding(BaseModel):
-    page_no: PositiveInt
+    page_no: PositiveInt | None
     block_id: str | None
     check: str
     severity: Severity
     message: str
+    artifact: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class FigureIssue(BaseModel):
@@ -88,6 +92,7 @@ class QAResult:
     checked_pages: int
     summaries: list[PageSummary]
     failures: dict[int, str]
+    artifact_findings: list[Finding]
 
 
 REPORT = TypeAdapter(list[Finding])
@@ -211,27 +216,75 @@ def delimiters_balanced(page_no: int, block: Block) -> list[Finding]:
     ]
 
 
-def bad_chars(page_no: int, block: Block) -> list[Finding]:
-    bad = {
-        char: position
-        for position, char in enumerate(block.text_md)
-        if char == "\ufffd"
-        or (char not in "\n\r\t" and unicodedata.category(char) == "Cc")
-    }
+def _bad_char_message(text: str, *, artifact: bool = False) -> str | None:
+    bad = {}
+    for position, char in enumerate(text):
+        if char == "\ufffd" or (
+            char not in "\n\r\t" and unicodedata.category(char) == "Cc"
+        ):
+            bad.setdefault(char, position)
+    if artifact:
+        for match, _ in corrupted_latex_commands(text):
+            bad.setdefault(text[match.start()], match.start())
     if not bad:
-        return []
+        return None
     codes = ", ".join(f"U+{ord(char):04X}" for char in sorted(bad))
-    return [
-        _block_finding(
-            page_no,
-            block,
-            "bad_chars",
-            "error",
-            _with_excerpt(
-                f"Ký tự OCR bất thường: {codes}.", block.text_md, min(bad.values())
-            ),
-        )
-    ]
+    source = "" if artifact else " OCR"
+    return _with_excerpt(f"Ký tự{source} bất thường: {codes}.", text, min(bad.values()))
+
+
+def bad_chars(page_no: int, block: Block) -> list[Finding]:
+    message = _bad_char_message(block.text_md)
+    return (
+        [_block_finding(page_no, block, "bad_chars", "error", message)]
+        if message
+        else []
+    )
+
+
+def _json_strings(value: JsonValue, location: str = "$") -> Iterator[tuple[str, str]]:
+    if isinstance(value, str):
+        yield location, value
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _json_strings(item, f"{location}[{index}]")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _json_strings(item, f"{location}.{key}")
+
+
+def _artifact_findings(work: Path) -> list[Finding]:
+    findings = []
+    files = sorted((*work.glob("kc/*.json"), *work.glob("questions/*.json")))
+    for path in files:
+        artifact = path.relative_to(work).as_posix()
+        try:
+            document = json.loads(path.read_bytes())
+        except (OSError, ValueError, RecursionError):
+            findings.append(
+                Finding(
+                    page_no=None,
+                    block_id=None,
+                    artifact=artifact,
+                    check="invalid_json",
+                    severity="error",
+                    message="Không đọc được tệp JSON.",
+                )
+            )
+            continue
+        for location, value in _json_strings(document):
+            if message := _bad_char_message(value, artifact=True):
+                findings.append(
+                    Finding(
+                        page_no=None,
+                        block_id=None,
+                        artifact=artifact,
+                        check="bad_chars",
+                        severity="error",
+                        message=f"{location} · {message}",
+                    )
+                )
+    return findings
 
 
 def low_confidence(page: PageBlocks) -> list[Finding]:
@@ -375,7 +428,8 @@ def latex_suspicious(page_no: int, block: Block) -> list[Finding]:
 def summarize(findings: list[Finding]) -> list[PageSummary]:
     counts: dict[int, Counter[Severity]] = defaultdict(Counter)
     for finding in findings:
-        counts[finding.page_no][finding.severity] += 1
+        if finding.page_no is not None:
+            counts[finding.page_no][finding.severity] += 1
     return sorted(
         (
             PageSummary(
@@ -475,9 +529,11 @@ def run_qa(book_id: str, data_dir: Path) -> QAResult:
             for summary in summaries
             for finding in findings_by_page[summary.page_no]
         ]
+        artifact_findings = _artifact_findings(path.parent)
         try:
             write_atomic(
-                _report_path(path.parent), REPORT.dump_json(ordered, indent=2) + b"\n"
+                _report_path(path.parent),
+                REPORT.dump_json([*ordered, *artifact_findings], indent=2) + b"\n",
             )
         except OSError:
             for page in manifest.current_pages():
@@ -486,4 +542,4 @@ def run_qa(book_id: str, data_dir: Path) -> QAResult:
             write_manifest(path, manifest)
             raise
         write_manifest(path, manifest)
-    return QAResult(len(findings_by_page), summaries, failures)
+    return QAResult(len(findings_by_page), summaries, failures, artifact_findings)

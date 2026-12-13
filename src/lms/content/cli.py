@@ -131,7 +131,7 @@ def figures(book: BookOption) -> None:
         raise typer.Exit(1)
 
 
-@app.command(help="Kiểm tra chất lượng OCR và xếp ưu tiên duyệt theo trang.")
+@app.command(help="Kiểm tra chất lượng OCR và ký tự trong tệp câu hỏi, KC.")
 def qa(book: BookOption) -> None:
     data_dir = get_settings().lms_data_dir
     try:
@@ -147,10 +147,32 @@ def qa(book: BookOption) -> None:
             f"Trang {page.page_no}: điểm {page.score}, {page.errors} lỗi, "
             f"{page.warnings} cảnh báo."
         )
+    for finding in result.artifact_findings:
+        typer.echo(f"{finding.artifact} · {finding.check} · {finding.message}")
     if result.failures:
         for page_no, message in sorted(result.failures.items()):
             typer.echo(f"Trang {page_no}: {message}", err=True)
         _fail(QAError(f"Không thể kiểm tra {len(result.failures)} trang."))
+
+
+@app.command(
+    "repair-latex", help="Sửa ký tự điều khiển trong câu hỏi, kiểm chéo và KC đã lưu."
+)
+def repair_latex(book: BookOption) -> None:
+    from lms.content.latex_cache import LatexCacheError, repair_cached_latex
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        config = load_book(data_dir, book, require_pdf=False)
+        restored, removed, marked = repair_cached_latex(config, data_dir)
+    except (BookConfigError, LatexCacheError, PageRenderError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(LatexCacheError(f"Không thể đọc hoặc ghi cache của sách {book}."))
+    typer.echo(
+        f"Sách {book} đã khôi phục {restored} chỗ, xóa {removed} ký tự "
+        f"và đánh dấu {marked} mục cần kiểm tra."
+    )
 
 
 @app.command(help="Xem số trang và tiến độ xử lý.")
@@ -314,9 +336,14 @@ def questions(
             f"{key}={count}"
             for key, count in sorted(record.answer_source_counts.items())
         )
+        auto = record.grading_counts.get("auto", 0)
+        manual = record.grading_counts.get("manual", 0)
+        total = auto + manual
         typer.echo(
             f"{ref} | type [{by_type}] | answer_source [{by_source}] "
-            f"| cảnh báo {len(record.warnings)}"
+            f"| cảnh báo {len(record.warnings)} | grading "
+            f"[auto={auto} ({auto / total if total else 0:.1%}), "
+            f"manual={manual} ({manual / total if total else 0:.1%})]"
         )
         if record.error:
             typer.echo(f"{ref}: {record.error}", err=True)

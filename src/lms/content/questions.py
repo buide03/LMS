@@ -13,6 +13,7 @@ from hashlib import sha1, sha256
 from html import escape
 from importlib.resources import files
 from pathlib import Path
+from string import ascii_lowercase
 from time import monotonic, sleep
 from typing import Literal
 
@@ -28,6 +29,7 @@ from lms.content.grading import (
     matchable_short_answer,
     requires_manual_grading,
 )
+from lms.content.latex import LATEX_UNRECOVERABLE, LatexRepair, repair_latex_escapes
 from lms.content.manifest import (
     Manifest,
     QuestionsBatch,
@@ -98,6 +100,13 @@ class QuestionsError(Exception):
     """Question extraction could not proceed or finish in this invocation."""
 
 
+class ExtractedSubquestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    stem_md: str
+    type: Literal["numeric", "short", "essay"]
+
+
 class ExtractedQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -117,6 +126,7 @@ class ExtractedQuestion(BaseModel):
     kc_codes: list[str]
     difficulty: Difficulty
     figure_block_ids: list[str]
+    subquestions: list[ExtractedSubquestion] = Field(default_factory=list)
 
 
 class Extraction(BaseModel):
@@ -136,6 +146,7 @@ class SecondSolution(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     answer: Answer
+    solution_md: str | None = None
 
 
 class AnswerEquivalence(BaseModel):
@@ -534,6 +545,23 @@ def _validate_extraction(source: LessonInput, extraction: Extraction) -> None:
                 raise ValueError(
                     f"Câu {index} chứa dòng điền thông tin hoặc dòng chấm."
                 )
+        if item.subquestions:
+            stems = [part.stem_md.strip() for part in item.subquestions]
+            if (
+                source.exercises is None
+                or item.type == "mcq"
+                or not 2 <= len(stems) <= len(ascii_lowercase)
+                or len(set(stems)) != len(stems)
+                or all(part.type == "essay" for part in item.subquestions)
+                or any(
+                    not stem
+                    or SOLUTION.search(stem)
+                    or ANSWER_IN_STEM.search(stem)
+                    or any(map(worksheet_filler, stem.splitlines()))
+                    for stem in stems
+                )
+            ):
+                raise ValueError(f"Các ý con của câu {index} không hợp lệ.")
         if source.kc_codes and set(item.kc_codes) - source.kc_codes:
             raise ValueError(f"Câu {index} chứa mã KC ngoài danh sách.")
         if set(item.figure_block_ids) - source.figures.keys():
@@ -616,13 +644,13 @@ def _questions(
         group_id = None
         if item.group:
             group_id = groups.setdefault(
-                item.group, f"{lesson_id}.G{len(groups) + 1:03}"
+                item.group, f"{lesson_id}.G{start + len(groups):03}"
             )
-        if item.part and (key := _split_key_label(label or "")) and not key[1]:
-            label = f"{label}{item.part}"
+        if item.part and label and (key := _split_key_label(label)) and not key[1]:
+            label = f"{label.rstrip(' .')}{item.part}"
         question_type = item.type
         choices = item.choices
-        stem = item.stem_md.strip()
+        stem = item.stem_md.strip(" \t\r\n")
         if item.grading == "manual" or requires_manual_grading(
             stem, multiple_choice=question_type == "mcq"
         ):
@@ -664,7 +692,32 @@ def _questions(
         )
         if answer is not None:
             question = _apply_grading(question, answer)
-        items.append(question)
+        if item.subquestions:
+            for suffix, part in zip(ascii_lowercase, item.subquestions):
+                stem = part.stem_md.strip(" \t\r\n")
+                kind = (
+                    "essay"
+                    if requires_manual_grading(stem, multiple_choice=False)
+                    else part.type
+                )
+                items.append(
+                    question.model_copy(
+                        update={
+                            "question_id": f"{question.question_id}{suffix}",
+                            "group_id": f"{lesson_id}.G{number:03}",
+                            "source": question.source.model_copy(
+                                update={
+                                    "label": f"{(label or str(number)).rstrip('.')}{suffix}"
+                                }
+                            ),
+                            "stem_md": stem,
+                            "type": kind,
+                            "grading": "manual" if kind == "essay" else "auto",
+                        }
+                    )
+                )
+        else:
+            items.append(question)
     return items
 
 
@@ -674,21 +727,34 @@ def _solved_type(item: QuestionItem, answer: Answer) -> QuestionType:
     return item.type
 
 
-def _apply_grading(item: QuestionItem, answer: Answer) -> QuestionItem:
+def _apply_grading(
+    item: QuestionItem, answer: Answer, *, scalar_only: bool = False
+) -> QuestionItem:
     """Check that the final answer has a format Moodle can match."""
-    question_type = _solved_type(item, answer)
+    question_type = "essay" if answer.kind == "none" else _solved_type(item, answer)
+    if scalar_only and (has_subparts(item.stem_md) or list_style(item.stem_md)):
+        question_type = "essay"
     if question_type == "short":
-        comparable = matchable_short_answer(item.stem_md, answer)
+        comparable = matchable_short_answer(
+            item.stem_md, answer, scalar_only=scalar_only
+        )
         if comparable is not None:
             answer = comparable
         else:
             question_type = "essay"
     if question_type == "essay":
+        stem = item.stem_md
+        if item.choices:
+            stem = "\n\n".join(
+                [stem, *(f"{choice.key}. {choice.text_md}" for choice in item.choices)]
+            )
         return item.model_copy(
             update={
                 "type": "essay",
                 "grading": "manual",
                 "answer": answer,
+                "stem_md": stem,
+                "choices": [],
             }
         )
     return item.model_copy(update={"type": question_type, "answer": answer})
@@ -706,6 +772,12 @@ def _validate_second_solution(item: QuestionItem, solution: SecondSolution) -> N
     check_question_answer(
         _solved_type(item, solution.answer), item.choices, solution.answer
     )
+    if (
+        item.grading == "manual"
+        and solution.answer.kind != "none"
+        and not (solution.solution_md or "").strip()
+    ):
+        raise ValueError("Cần lập luận kiểm tra cho kết luận của câu chấm tay.")
 
 
 def _solve_parts(
@@ -816,7 +888,9 @@ def _record(path: Path, attempt: Literal[1, 2], parse: Callable[[], BaseModel]) 
             reason = f"{reason} ({exc.status})"
         result = SavedResult(attempt=attempt, error=f"Lỗi LLM: {reason}.")
     else:
-        result = SavedResult(attempt=attempt, output=output.model_dump(mode="json"))
+        result = SavedResult(
+            attempt=attempt, output=repair_latex_escapes(output.model_dump(mode="json"))
+        )
     _save_result(path, result)
 
 
@@ -898,7 +972,9 @@ class Checkpoint:
                     retryable = saved.retryable
                     if saved.output is not None:
                         try:
-                            output = task.model.model_validate(saved.output)
+                            output = task.model.model_validate(
+                                repair_latex_escapes(saved.output)
+                            )
                             job.check(output)
                         except ValueError as exc:
                             feedback = (
@@ -1128,7 +1204,9 @@ def run_questions(
                 warnings = []
                 for index, item in enumerate(items):
                     if failure := solve_errors.get(item.question_id):
-                        item.needs_verification = True
+                        items[index] = _apply_grading(item, NO_ANSWER).model_copy(
+                            update={"needs_verification": True}
+                        )
                         warnings.append(
                             QuestionWarning(
                                 question_id=item.question_id,
@@ -1136,7 +1214,13 @@ def run_questions(
                             )
                         )
                     elif solution := solved.get(item.question_id):
-                        graded = _apply_grading(item, solution.answer)
+                        source = question_sources[item.question_id]
+                        graded = _apply_grading(
+                            item,
+                            solution.answer,
+                            scalar_only=source.exercises is not None
+                            and item.group_id is not None,
+                        )
                         if graded.type != item.type:
                             warnings.append(
                                 QuestionWarning(
@@ -1149,25 +1233,48 @@ def run_questions(
                             )
                         items[index] = graded.model_copy(
                             update={
-                                "solution_md": solution.solution_md.strip(),
+                                "solution_md": solution.solution_md.strip(" \t\r\n"),
                                 "answer_source": "ai_generated",
                                 "needs_verification": True,
                             }
                         )
+                    repair = LatexRepair()
+                    document = repair.repair(items[index].model_dump(mode="json"))
+                    if repair.removed:
+                        document["needs_verification"] = True
+                        warnings.append(
+                            QuestionWarning(
+                                question_id=item.question_id, reason=LATEX_UNRECOVERABLE
+                            )
+                        )
+                    if repair.removed or repair.restored:
+                        items[index] = QuestionItem.model_validate(document)
                 contents = QUESTION_LIST.dump_json(items, indent=2) + b"\n"
                 if not output.is_file() or output.read_bytes() != contents:
                     check_output.unlink(missing_ok=True)
                     write_atomic(output, contents)
+                elif (
+                    not cross_check
+                    and check_output.is_file()
+                    and (previous := manifest.questions.get(ref))
+                ):
+                    warnings.extend(
+                        warning
+                        for warning in previous.warnings
+                        if warning.reason == LATEX_UNRECOVERABLE
+                        and warning not in warnings
+                    )
                 record = QuestionsLesson(
                     steps={STEP: "done"},
                     warnings=warnings,
                     type_counts=Counter(item.type for item in items),
                     answer_source_counts=Counter(item.answer_source for item in items),
+                    grading_counts=Counter(item.grading for item in items),
                 )
             processed[ref] = manifest.questions[ref] = record
         write_manifest(path, manifest)
         if cross_check:
-            _cross_check(checkpoint, questions, solve_jobs, errors, sync=sync)
+            _cross_check(checkpoint, questions, question_sources, errors, sync=sync)
         return processed
 
 
@@ -1211,8 +1318,10 @@ def _extract_questions(
         if failure := failures.get(native_ref):
             errors[ref] = failure.reason
         elif extraction := extracted.get(native_ref):
+            # A split worksheet problem still occupies one position in the source.
+            previous = {item.group_id or item.question_id for item in questions[ref]}
             items = _questions(
-                ref, source, extraction, answer_key, start=len(questions[ref]) + 1
+                ref, source, extraction, answer_key, start=len(previous) + 1
             )
             questions[ref].extend(items)
             question_sources.update((item.question_id, source) for item in items)
@@ -1221,7 +1330,7 @@ def _extract_questions(
 def _cross_check(
     checkpoint: Checkpoint,
     questions: dict[str, list[QuestionItem]],
-    solve_jobs: dict[str, Job[Solution]],
+    question_sources: dict[str, LessonInput],
     errors: dict[str, str],
     *,
     sync: bool,
@@ -1231,13 +1340,20 @@ def _cross_check(
         for ref, items in questions.items()
         if ref not in errors
     }
+    flagged = {
+        warning.question_id
+        for ref in generated
+        for warning in checkpoint.manifest.questions[ref].warnings
+        if warning.reason == LATEX_UNRECOVERABLE
+    }
     jobs = {
         item.question_id: Job(
-            solve_jobs[item.question_id].parts,
+            _solve_parts(question_sources[item.question_id], item),
             partial(_validate_second_solution, item),
         )
         for items in generated.values()
         for item in items
+        if item.question_id not in flagged
     }
     outputs, failures = checkpoint.run(_task(CHECK, SecondSolution), jobs, sync=sync)
     for question_id, failure in failures.items():
@@ -1245,30 +1361,49 @@ def _cross_check(
 
     checks = {}
     equivalence_jobs = {}
-    for items in generated.values():
+    new_warnings = False
+    for ref, items in generated.items():
         for item in items:
             question_id = item.question_id
             output = outputs.get(question_id)
-            second = output.answer if output else NO_ANSWER
+            repair = LatexRepair()
+            second_answer = repair.repair(output.answer.value) if output else None
+            if output:
+                repair.repair(output.solution_md)
             check = checks[question_id] = QuestionCheck(
-                question_id=question_id, agree=None, second_answer=second.value
+                question_id=question_id, agree=None, second_answer=second_answer
             )
-            if item.grading != "auto" or second.value is None:
+            if repair.removed:
+                checkpoint.manifest.questions[ref].warnings.append(
+                    QuestionWarning(question_id=question_id, reason=LATEX_UNRECOVERABLE)
+                )
+                new_warnings = True
                 continue
-            if item.answer.value == second.value:
+            if output is None or second_answer is None:
+                continue
+            second = output.answer
+            if item.grading == "auto" and item.answer.value == second.value:
                 check.agree, check.method = True, "exact"
-            elif equivalent_by_normalization(item.answer, second, item.stem_md):
+            elif item.grading == "auto" and equivalent_by_normalization(
+                item.answer, second, item.stem_md
+            ):
                 check.agree, check.method = True, "normalized"
             else:
                 check.method = "llm"
-                answers = "\n".join(
-                    [
-                        _tag("first_answer", item.answer.model_dump()),
-                        _tag("second_answer", second.model_dump()),
-                    ]
-                )
+                answers = [
+                    _tag("first_answer", item.answer.model_dump()),
+                    _tag("second_answer", second.model_dump()),
+                ]
+                if item.grading == "manual":
+                    answers.extend(
+                        [
+                            _tag("first_reasoning", item.solution_md),
+                            _tag("second_reasoning", output.solution_md),
+                        ]
+                    )
                 equivalence_jobs[question_id] = Job(
-                    [*jobs[question_id].parts, llm.TextPart(answers)], lambda _: None
+                    [*jobs[question_id].parts, llm.TextPart("\n".join(answers))],
+                    lambda _: None,
                 )
 
     if equivalence_jobs:
@@ -1282,6 +1417,8 @@ def _cross_check(
                 "So tương đương đáp án câu %s: %s", question_id, failure.reason
             )
 
+    if new_warnings:
+        write_manifest(checkpoint.path, checkpoint.manifest)
     for ref, items in generated.items():
         results = [checks[item.question_id] for item in items]
         path = checkpoint.path.parent / STEP / f"{ref}.check.json"

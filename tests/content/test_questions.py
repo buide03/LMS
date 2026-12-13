@@ -301,8 +301,13 @@ def payload(ref):
 
 
 def tagged(messages, name):
-    text = messages[0].parts[0].text
-    return json.loads(unescape(text.split(f"<{name}>")[1].split(f"</{name}>")[0]))
+    opening = f"<{name}>"
+    for part in messages[0].parts:
+        if isinstance(part, llm.TextPart) and opening in part.text:
+            return json.loads(
+                unescape(part.text.split(opening)[1].split(f"</{name}>")[0])
+            )
+    raise AssertionError(f"Missing {opening} in the user message")
 
 
 def response(model, ref, messages):
@@ -554,15 +559,16 @@ def test_numeric_solutions_keep_review_unit_done(workspace, api, sync):
     result = invoke(*args)
     assert result.exit_code == 0, (result.output, result.exception)
     assert (
-        f"{REVIEW} | type [essay=1, mcq=1, numeric=2, short=1] | "
-        "answer_source [ai_generated=4, none=1] | cảnh báo 3"
+        f"{REVIEW} | type [essay=2, mcq=1, numeric=1, short=1] | "
+        "answer_source [ai_generated=4, none=1] | cảnh báo 3 | grading "
+        "[auto=3 (60.0%), manual=2 (40.0%)]"
     ) in result.output
     rows = [QuestionItem.model_validate(row) for row in items(work, REVIEW)]
     assert [(row.type, row.answer.kind, row.answer_source) for row in rows] == [
         ("mcq", "choice", "ai_generated"),
         ("short", "expression", "ai_generated"),
         ("essay", "text", "ai_generated"),
-        ("numeric", "none", "none"),
+        ("essay", "none", "none"),
         ("numeric", "numeric", "ai_generated"),
     ]
     assert all(row.needs_verification for row in rows)
@@ -684,6 +690,162 @@ def test_question_prompts_use_vietnamese_answer_conventions():
     assert "$(x; y) = (-13; -5)$" in solve
     assert "answer.kind là expression cho nghiệm, cặp số" in solve
     assert "text cho kết luận bằng lời" in solve and "Hệ vô nghiệm" in solve
+
+
+@pytest.mark.parametrize("sync", [True, False], ids=["sync", "batch"])
+def test_pipeline_repairs_latex_before_grading_and_publishing(workspace, api, sync):
+    _, work = workspace
+    stem = "Viết phân số tối giản biểu diễn một nửa."
+    page(work, 4, [block(4, 1, "exercise", stem)])
+    broken = json.loads(
+        r'"\frac{1}{2}\times 1\text{. }\theta\tan x\neq y\ne z\right) '
+        r'\beta\bar{x}\begin{aligned}\u0007lpha\u000bec{x}\\end{aligned}"'
+    )
+    repaired = (
+        r"\frac{1}{2}\times 1\text{. }\theta\tan x\neq y\ne z\right) "
+        r"\beta\bar{x}\begin{aligned}\alpha\vec{x}\end{aligned}"
+    )
+    markdown = "Bước một.\r\n\tBước hai.\ne) Đối chiếu."
+
+    def parse(model):
+        if model is questions.Extraction:
+            return model.model_validate(
+                {"items": [candidate(4, 1, stem, question_type="short")]}
+            )
+        result = {"answer": answer("expression", "$\frac{1}{2}$")}
+        if model is questions.Solution:
+            result["solution_md"] = f"{markdown}\n${broken}$"
+        return model.model_validate(result)
+
+    api.parse.side_effect = lambda task, **kwargs: parse(kwargs["output_model"])
+    api.parse_batch_result.side_effect = lambda request, model: parse(model)
+    run(workspace, lesson_id=REVIEW, sync=sync, cross_check=True)
+
+    row = items(work, REVIEW)[0]
+    assert row["grading"] == "auto"
+    assert row["answer"]["value"] == r"$\frac{1}{2}$"
+    assert row["solution_md"] == f"{markdown}\n${repaired}$"
+    (check,) = json.loads((work / "questions" / f"{REVIEW}.check.json").read_bytes())
+    assert check["agree"] is True and check["method"] == "exact"
+    assert check["second_answer"] == row["answer"]["value"]
+
+
+@pytest.mark.parametrize("damaged_task", ["question_solve", "question_solve_check"])
+def test_pipeline_flags_unrecoverable_latex(workspace, api, damaged_task):
+    _, work = workspace
+    stem = "Tìm số đo của góc vuông."
+    page(work, 4, [block(4, 1, "exercise", stem)])
+
+    def parse(task, *, output_model, **kwargs):
+        if task == "question_extract":
+            value = {"items": [candidate(4, 1, stem, question_type="short")]}
+        else:
+            value = {
+                "answer": answer("expression", r"$90^\circ$"),
+                "solution_md": "$3\x08and x=90^\\circ$"
+                if task == damaged_task
+                else r"$x=90^\circ$",
+            }
+        return output_model.model_validate(value)
+
+    api.parse.side_effect = parse
+    for attempt in range(2):
+        if attempt:
+            api.parse.reset_mock()
+        result = run(workspace, lesson_id=REVIEW, sync=True, cross_check=True)
+        assert [warning.reason for warning in result[REVIEW].warnings] == [
+            "latex_unrecoverable"
+        ]
+        row = items(work, REVIEW)[0]
+        assert row["needs_verification"] is True
+        assert row["solution_md"] == (
+            r"$3and x=90^\circ$"
+            if damaged_task == "question_solve"
+            else r"$x=90^\circ$"
+        )
+        (check,) = json.loads(
+            (work / "questions" / f"{REVIEW}.check.json").read_bytes()
+        )
+        assert check["agree"] is None
+    result = run(workspace, lesson_id=REVIEW, sync=True)
+    assert [warning.reason for warning in result[REVIEW].warnings] == [
+        "latex_unrecoverable"
+    ]
+    api.parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "outcome", ["agree", "disagree", "missing_reasoning", "solve_error", "judge_error"]
+)
+def test_manual_cross_check_compares_conclusions_and_retries_provider_errors(
+    workspace, api, outcome
+):
+    _, work = workspace
+    stem = "Giải thích cách tính diện tích hình chữ nhật dài 8 cm, rộng 3 cm."
+    page(work, 4, [block(4, 1, "exercise", stem)])
+    first = answer("text", "Diện tích là $24$ cm².")
+    second = (
+        answer("text", "Diện tích là $11$ cm².") if outcome == "disagree" else first
+    )
+    first_reasoning = "Nhân $8$ với $3$ để được diện tích."
+    second_reasoning = (
+        "Cộng $8$ với $3$." if outcome == "disagree" else "Cộng ba số $8$."
+    )
+    provider_down = True
+
+    def parse(task, *, output_model, messages, effort, **kwargs):
+        if task == "question_extract":
+            result = {"items": [candidate(4, 1, stem, question_type="essay")]}
+        elif task == "question_solve":
+            result = {"answer": first, "solution_md": first_reasoning}
+        elif task == "question_solve_check":
+            assert tagged(messages, "question")["stem_md"] == stem
+            assert "first_answer" not in messages[0].parts[0].text
+            if outcome == "missing_reasoning":
+                if len(messages[0].parts) == 1:
+                    return output_model.model_validate({"answer": second})
+                assert "Cần lập luận" in messages[0].parts[1].text
+            else:
+                assert len(messages[0].parts) == 1
+            if outcome == "solve_error" and provider_down:
+                raise llm.LLMConnectionError("offline")
+            result = {"answer": second, "solution_md": second_reasoning}
+        else:
+            assert task == "answer_equivalence" and effort == "low"
+            assert tagged(messages, "first_answer") == first
+            assert tagged(messages, "second_answer") == second
+            assert tagged(messages, "first_reasoning") == first_reasoning
+            assert tagged(messages, "second_reasoning") == second_reasoning
+            if outcome == "judge_error" and provider_down:
+                raise llm.LLMConnectionError("offline")
+            result = {"equivalent": outcome != "disagree", "reason": "So kết luận."}
+        return output_model.model_validate(result)
+
+    api.parse.side_effect = parse
+    run(workspace, lesson_id=REVIEW, sync=True, cross_check=True)
+    path = work / "questions" / f"{REVIEW}.check.json"
+    check = json.loads(path.read_bytes())[0]
+    assert check == {
+        "question_id": f"{REVIEW}.Q001",
+        "agree": {"agree": True, "disagree": False, "missing_reasoning": True}.get(
+            outcome
+        ),
+        "second_answer": None if outcome == "solve_error" else second["value"],
+        "method": None if outcome == "solve_error" else "llm",
+    }
+    assert items(work, REVIEW)[0]["needs_verification"] is True
+
+    provider_down = False
+    api.reset_mock()
+    run(workspace, lesson_id=REVIEW, sync=True, cross_check=True)
+    retry_tasks = {
+        "solve_error": ["question_solve_check", "answer_equivalence"],
+        "judge_error": ["answer_equivalence"],
+    }
+    assert [call.args[0] for call in api.parse.call_args_list] == retry_tasks.get(
+        outcome, []
+    )
+    assert json.loads(path.read_bytes())[0]["agree"] is (outcome != "disagree")
 
 
 def test_pipeline_checks_automatic_grading_against_stem_and_answer(workspace, api):
