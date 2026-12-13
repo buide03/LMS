@@ -41,5 +41,10 @@ function xmldb_local_aitutor_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026120902, 'local', 'aitutor');
     }
 
+    if ($oldversion < 2026121302) {
+        // The importer creates new question versions on demand using Moodle's existing schema.
+        upgrade_plugin_savepoint(true, 2026121302, 'local', 'aitutor');
+    }
+
     return true;
 }

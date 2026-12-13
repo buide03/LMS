@@ -28,11 +28,7 @@ from lms.content.review.loader import (
     page_id,
 )
 from lms.content.review.readiness import Decisions, effective_tree, evaluate_readiness
-from lms.content.review.store import (
-    ReviewError,
-    ReviewStore,
-    Status,
-)
+from lms.content.review.store import DecisionStatus, ReviewError, ReviewStore
 from lms.content.schemas import (
     AnswerSource,
     BlockKind,
@@ -87,20 +83,24 @@ BLOCK_KINDS = {
 def _form_key(store: ReviewStore, kind: ItemType, ref: str, suffix: str = "") -> str:
     item = store.get(kind, ref)
     timestamp = item.updated_at if item else ""
-    return f"{kind}:{ref}:{timestamp}:{suffix}"
+    return f"{kind}:{ref}:{store.source_hash(kind, ref)}:{timestamp}:{suffix}"
 
 
 def _decision(
     store: ReviewStore, kind: ItemType, ref: str
-) -> tuple[Status | None, str]:
+) -> tuple[DecisionStatus | None, str]:
     item = store.get(kind, ref)
-    if item:
+    if item and item.status == "stale":
+        st.warning("Nội dung nguồn đã thay đổi – cần duyệt lại")
+    elif item:
         st.caption(
             f"{STATUSES[item.status]} · {item.reviewer or 'Chưa có tên người duyệt'}"
         )
         if item.answer_checked:
             st.caption("Đã kiểm đáp án")
-    note = st.text_input("Ghi chú", value=item.note if item else "")
+    note = st.text_input(
+        "Ghi chú", value=item.note if item and item.status != "stale" else ""
+    )
     save, approve, reject = st.columns(3)
     if save.form_submit_button("Lưu nháp"):
         return "draft", note
@@ -115,7 +115,7 @@ def _save(
     store: ReviewStore,
     kind: ItemType,
     ref: str,
-    decision: tuple[Status | None, str],
+    decision: tuple[DecisionStatus | None, str],
     candidate: Callable[[], Payload | None],
     *,
     checked: bool = False,
@@ -413,10 +413,9 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
     lesson_id = lesson.lesson_id
     original = {item.question_id: item for item in store.sources.questions[lesson_id]}
     effective = {
-        item.question_id: (
-            cast(QuestionItem, decision.payload)
-            if (decision := decisions.get(("question", item.question_id)))
-            else item
+        item.question_id: cast(
+            QuestionItem,
+            store.effective("question", item.question_id, snapshot=decisions),
         )
         for items in store.sources.questions.values()
         for item in items

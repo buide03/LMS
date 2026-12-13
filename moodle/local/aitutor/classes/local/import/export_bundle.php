@@ -304,14 +304,7 @@ class export_bundle {
             } else {
                 $idnumber->textContent = $qid;
             }
-            $answers = null;
-            $graderinfo = null;
-            if ($type === 'shortanswer' && $difficulty !== null) {
-                $answers = [];
-                foreach ($node->getElementsByTagName('answer') as $answer) {
-                    $answers[] = trim($answer->getElementsByTagName('text')->item(0)?->textContent ?? '');
-                }
-            } else if ($type === 'essay') {
+            if ($type === 'essay') {
                 $feedback = $node->getElementsByTagName('generalfeedback')->item(0);
                 $grader = $node->getElementsByTagName('graderinfo')->item(0);
                 if ($feedback !== null && $grader === null) {
@@ -325,15 +318,11 @@ class export_bundle {
                 if ($feedback !== null) {
                     $node->removeChild($feedback);
                 }
-                $graderinfo = trim($grader?->getElementsByTagName('text')->item(0)?->textContent ?? '');
             }
             $questions[$qid] = [
                 'xml' => $document->saveXML($node),
                 'kcs' => array_unique($codes),
-                'type' => $type,
                 'difficulty' => $difficulty ?? count($difficultyorder),
-                'answers' => $answers,
-                'graderinfo' => $graderinfo,
             ];
         }
         if (!$questions) {

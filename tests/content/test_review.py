@@ -147,11 +147,42 @@ def test_atomic_history_and_current_decision(review_store):
     assert store.history("page", ref) == [draft]
 
 
+def test_legacy_approval_is_stale_after_sqlite_migration(review_store):
+    store = review_store
+    question = store.sources.questions[LESSON_ID][0]
+    ref = question.question_id
+    edited = question.model_copy(update={"stem_md": "Đề đã sửa trước migration."})
+    store.approve(
+        "question", ref, reviewer=REVIEWER, payload=edited, answer_checked=True
+    )
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("ALTER TABLE review_item DROP COLUMN source_hash")
+        db.execute("ALTER TABLE review_history DROP COLUMN source_hash")
+
+    migrated = ReviewStore(store.path, store.sources)
+    stale = migrated.items()["question", ref]
+    assert stale.status == "stale"
+    assert not stale.answer_checked
+    assert migrated.effective("question", ref) == question
+    with pytest.raises(ReviewError, match="Đã kiểm đáp án"):
+        migrated.approve("question", ref, reviewer=REVIEWER)
+    approved = migrated.approve("question", ref, reviewer=REVIEWER, answer_checked=True)
+    assert approved.payload == question
+    assert approved.source_hash == migrated.source_hash("question", ref)
+    legacy, current = ReviewStore(store.path, store.sources).history("question", ref)
+    assert legacy.status == "approved" and legacy.answer_checked
+    assert legacy.source_hash is None
+    assert legacy.payload == edited
+    assert current == approved
+
+
 def test_store_rejects_bad_status_identity_and_payload(review_store):
     store = review_store
     ref = page_id(BOOK_ID, 1)
     with pytest.raises(ReviewError, match="trạng thái"):
         store.save("page", ref, "made_up", reviewer=REVIEWER)
+    with pytest.raises(ReviewError, match="trạng thái"):
+        store.save("page", ref, "stale", reviewer=REVIEWER)
     with pytest.raises(ReviewError, match="Không tìm thấy"):
         store.approve("page", page_id(BOOK_ID, 10), reviewer=REVIEWER)
     with pytest.raises(ReviewError, match="không hợp lệ"):

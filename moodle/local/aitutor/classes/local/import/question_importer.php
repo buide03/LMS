@@ -26,12 +26,16 @@ namespace local_aitutor\local\import;
 
 use context_course;
 use context_module;
+use context_user;
 use core_question\category_manager;
 use core_question\local\bank\question_version_status;
+use core_tag_tag;
 use mod_quiz\quiz_settings;
 use qformat_xml;
+use question_bank;
 use RuntimeException;
 use stdClass;
+use stored_file;
 
 /**
  * Reuse existing question bank entries when importing an export again.
@@ -42,7 +46,7 @@ use stdClass;
  */
 class question_importer {
     /**
-     * Import missing questions and questions with updated grading.
+     * Import missing questions and version changed questions in the lesson bank.
      *
      * @param stdClass $course Target course.
      * @param string $bookid Exported book identifier.
@@ -61,52 +65,85 @@ class question_importer {
         $root = question_get_top_category($context->id, true);
         $parent = self::get_category($context, (int) $root->id, $bookid);
         $category = self::get_category($context, (int) $parent->id, $lessonid);
+        if (!$questions) {
+            return [];
+        }
+
+        $format = new qformat_xml();
+        $format->setCategory($category);
+        $format->setCourse($course);
+        $format->set_display_progress(false);
+        $fragments = array_column($questions, 'xml');
+        ob_start();
+        try {
+            $forms = $format->readquestions(['<quiz>', ...$fragments, '</quiz>']);
+        } finally {
+            ob_end_clean();
+        }
+        if (!$forms || $format->importerrors || count($forms) !== count($questions)) {
+            throw new RuntimeException("Moodle không đọc được câu hỏi của bài {$lessonid}.");
+        }
+
         $existing = self::get_questions((int) $category->id);
-        $missing = array_diff_key($questions, $existing);
-        foreach (array_intersect_key($questions, $existing) as $qid => $question) {
-            $entry = $existing[$qid];
-            if ($entry->questionid && self::grading_changed($question, $entry)) {
-                // Release the LMS identifier while leaving the original entry available to existing uses.
-                $DB->set_field('question_bank_entries', 'idnumber', null, ['id' => $entry->entryid]);
-                $missing[$qid] = $question;
+        $desired = [];
+        $grades = question_bank::fraction_options_full();
+        foreach ($forms as $form) {
+            $qid = $form->idnumber;
+            foreach ($form->fraction ?? [] as $index => $fraction) {
+                $grade = match_grade_options($grades, $fraction, 'error');
+                if ($grade === false) {
+                    throw new RuntimeException("Điểm đáp án không hợp lệ cho câu {$qid} của bài {$lessonid}.");
+                }
+                $form->fraction[$index] = $grade;
             }
-        }
-        if ($missing) {
-            $fragments = array_column($missing, 'xml');
-            $path = make_request_directory() . '/questions.xml';
-            $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<quiz>\n" . implode("\n", $fragments) . "\n</quiz>\n";
-            if (file_put_contents($path, $xml) === false) {
-                throw new RuntimeException("Không ghi được tệp XML tạm cho bài {$lessonid}.");
+            // Convert the fields imported by qformat_xml to the edit form required by save_question().
+            foreach (['questiontext', 'generalfeedback'] as $field) {
+                $form->$field = [
+                    'text' => $form->$field,
+                    'format' => $form->{$field . 'format'},
+                    'itemid' => $form->{$field . 'itemid'} ?? null,
+                ];
             }
-            $format = new qformat_xml();
-            $format->setCategory($category);
-            $format->setCourse($course);
-            $format->setFilename($path);
-            $format->setMatchgrades('error');
-            $format->setStoponerror(true);
-            $format->setCatfromfile(false);
-            $format->setContextfromfile(false);
-            $format->set_display_progress(false);
-            ob_start();
+
+            $entry = $existing[$qid] ?? null;
+            $question = (object) ['qtype' => $form->qtype];
+            $fields = get_object_vars($form);
             try {
-                $ok = $format->importpreprocess() && $format->importprocess() && $format->importpostprocess();
+                if ($entry && $entry->qtype === $form->qtype) {
+                    if (
+                        $entry->status === question_version_status::QUESTION_STATUS_READY
+                        && !self::content_changed($form, question_bank::load_question_data($entry->questionid), $context)
+                    ) {
+                        $desired[$qid] = $entry;
+                        continue;
+                    }
+                    $question->id = $entry->questionid;
+                } else if ($entry) {
+                    // Keep the old entry and its versions available to other references and attempts.
+                    $DB->set_field('question_bank_entries', 'idnumber', null, ['id' => $entry->entryid]);
+                }
+
+                $form->category = (string) $category->id;
+                $saved = question_bank::get_qtype($form->qtype)->save_question($question, $form);
+                $tags = array_merge($form->coursetags ?? [], $form->tags ?? []);
+                if ($tags) {
+                    core_tag_tag::set_item_tags('core_question', 'question', $saved->id, $context, $tags);
+                }
+                $version = $DB->get_record('question_versions', ['questionid' => $saved->id], '*', MUST_EXIST);
+                $desired[$qid] = (object) [
+                    'entryid' => $version->questionbankentryid,
+                    'questionid' => $saved->id,
+                    'version' => $version->version,
+                ];
             } finally {
-                ob_end_clean();
-                unlink($path);
+                array_walk_recursive($fields, static function ($value, $key): void {
+                    if ($key === 'itemid' && $value) {
+                        file_clear_draft_area($value);
+                    }
+                });
             }
-            if (!$ok) {
-                throw new RuntimeException("Moodle không nhập được câu hỏi của bài {$lessonid}.");
-            }
-            $existing = self::get_questions((int) $category->id);
         }
-        $ordered = [];
-        foreach (array_keys($questions) as $qid) {
-            if (empty($existing[$qid]->questionid)) {
-                throw new RuntimeException("Không tìm thấy phiên bản sẵn sàng cho câu {$qid}.");
-            }
-            $ordered[$qid] = $existing[$qid];
-        }
-        return $ordered;
+        return $desired;
     }
 
     /**
@@ -129,19 +166,20 @@ class question_importer {
     }
 
     /**
-     * Find existing entries and their latest ready version.
+     * Find existing entries and prefer the latest ready version.
      *
      * @param int $categoryid Question category ID.
      * @return stdClass[] Question bank entries keyed by idnumber.
      */
     private static function get_questions(int $categoryid): array {
         global $DB;
-        $sql = "SELECT entry.idnumber, entry.id AS entryid, version.questionid, question.qtype, question.generalfeedback
+        $sql = "SELECT entry.idnumber, entry.id AS entryid, version.questionid, version.version, version.status, question.qtype
                   FROM {question_bank_entries} entry
              LEFT JOIN {question_versions} version ON version.questionbankentryid = entry.id
-                       AND version.version = (SELECT MAX(v.version)
+                       AND version.version = (SELECT COALESCE(MAX(CASE WHEN v.status = :status THEN v.version END),
+                                                              MAX(v.version))
                                                 FROM {question_versions} v
-                                               WHERE v.questionbankentryid = entry.id AND v.status = :status)
+                                               WHERE v.questionbankentryid = entry.id)
              LEFT JOIN {question} question ON question.id = version.questionid
                  WHERE entry.questioncategoryid = :categoryid AND entry.idnumber IS NOT NULL AND entry.idnumber <> ''";
         return $DB->get_records_sql($sql, [
@@ -151,28 +189,103 @@ class question_importer {
     }
 
     /**
-     * Check whether the exported grading requires replacing an imported bank entry.
+     * Compare the imported content against the stored question and type options.
      *
-     * @param array $question Exported question metadata.
-     * @param stdClass $entry Current Moodle bank entry and ready question.
-     * @return bool Whether the grading has changed.
+     * @param stdClass $form Parsed Moodle XML question.
+     * @param stdClass $current Current version and type options.
+     * @param context_course $context Question bank context.
+     * @return bool Whether question content has changed.
      */
-    private static function grading_changed(array $question, stdClass $entry): bool {
-        global $DB;
-        if ($entry->qtype !== $question['type']) {
+    private static function content_changed(stdClass $form, stdClass $current, context_course $context): bool {
+        foreach (['questiontext', 'generalfeedback'] as $field) {
+            if (self::text_changed($form->$field, $current, $field, $context, 'question', $field, $current->id)) {
+                return true;
+            }
+        }
+        if ($form->qtype === 'essay') {
+            return self::text_changed(
+                $form->graderinfo,
+                $current->options,
+                'graderinfo',
+                $context,
+                'qtype_essay',
+                'graderinfo',
+                $current->id
+            );
+        }
+        $answers = array_values($current->options->answers);
+        if (count($form->answer) !== count($answers)) {
             return true;
         }
-        if ($question['answers'] !== null) {
-            $answers = $DB->get_fieldset_select('question_answers', 'answer', 'question = ?', [$entry->questionid]);
-            sort($answers, SORT_STRING);
-            sort($question['answers'], SORT_STRING);
-            return $answers !== $question['answers'];
-        }
-        if ($question['graderinfo'] !== null) {
-            $options = $DB->get_record('qtype_essay_options', ['questionid' => $entry->questionid], '*', MUST_EXIST);
-            return trim($entry->generalfeedback) !== '' || trim($options->graderinfo) !== $question['graderinfo'];
+        foreach ($answers as $index => $answer) {
+            if ((float) $form->fraction[$index] !== (float) $answer->fraction) {
+                return true;
+            }
+            $expected = $form->answer[$index];
+            $changed = match ($form->qtype) {
+                'multichoice' => self::text_changed($expected, $answer, 'answer', $context, 'question', 'answer', $answer->id),
+                'numerical' => (is_numeric($expected) && is_numeric($answer->answer)
+                        ? (float) $expected !== (float) $answer->answer : $expected !== $answer->answer)
+                    || (float) $form->tolerance[$index] !== (float) $answer->tolerance,
+                default => $expected !== $answer->answer,
+            };
+            if ($changed || self::text_changed(
+                $form->feedback[$index],
+                $answer,
+                'feedback',
+                $context,
+                'question',
+                'answerfeedback',
+                $answer->id
+            )) {
+                return true;
+            }
         }
         return false;
+    }
+
+    /**
+     * Compare a Moodle editor field, including the files it references.
+     *
+     * @param array $expected Parsed editor field.
+     * @param stdClass $current Stored record containing the text and format.
+     * @param string $field Text field name on the record.
+     * @param context_course $context Question bank context.
+     * @param string $component Stored file component.
+     * @param string $filearea Stored file area.
+     * @param int $itemid Stored file item ID.
+     * @return bool Whether the text, format or files have changed.
+     */
+    private static function text_changed(
+        array $expected,
+        stdClass $current,
+        string $field,
+        context_course $context,
+        string $component,
+        string $filearea,
+        int $itemid
+    ): bool {
+        global $USER;
+        $text = trim((string) $current->$field);
+        if ($expected['text'] !== $text || ($text !== '' && $expected['format'] !== (int) $current->{$field . 'format'})) {
+            return true;
+        }
+        $fs = get_file_storage();
+        $draft = empty($expected['itemid']) ? [] : $fs->get_area_files(
+            context_user::instance($USER->id)->id,
+            'user',
+            'draft',
+            $expected['itemid'],
+            'filepath, filename',
+            false
+        );
+        $stored = $fs->get_area_files($context->id, $component, $filearea, $itemid, 'filepath, filename', false);
+        $signature = static fn(stored_file $file): array => [
+            $file->get_filepath(),
+            $file->get_filename(),
+            $file->get_contenthash(),
+        ];
+        return array_map($signature, array_values($draft)) !== array_map($signature, array_values($stored));
     }
 
     /**
@@ -188,26 +301,24 @@ class question_importer {
         $quizsettings = quiz_settings::create($quizid);
         $quiz = $quizsettings->get_quiz();
         $context = context_module::instance($quizsettings->get_cmid());
-        $sql = "SELECT s.slot, r.questionbankentryid
+        $sql = "SELECT s.slot, s.id, r.questionbankentryid, r.version
                   FROM {quiz_slots} s
              LEFT JOIN {question_references} r ON r.itemid = s.id AND r.usingcontextid = :contextid
                        AND r.component = 'mod_quiz' AND r.questionarea = 'slot'
                  WHERE s.quizid = :quizid
               ORDER BY s.slot";
-        $slots = $DB->get_records_sql_menu($sql, ['contextid' => $context->id, 'quizid' => $quizid]);
+        $slots = $DB->get_records_sql($sql, ['contextid' => $context->id, 'quizid' => $quizid]);
         $desired = array_values($questions);
         $prefix = 0;
-        foreach ($slots as $entryid) {
-            if (!isset($desired[$prefix]) || (int) $entryid !== (int) $desired[$prefix]->entryid) {
+        foreach ($slots as $slot) {
+            if (!isset($desired[$prefix]) || (int) $slot->questionbankentryid !== (int) $desired[$prefix]->entryid) {
                 break;
             }
             $prefix++;
         }
         $shuffled = $DB->get_records('quiz_sections', ['quizid' => $quizid, 'shufflequestions' => 1], '', 'id');
-        if ($prefix === count($slots) && $prefix === count($desired) && !$shuffled) {
-            return;
-        }
-        if (quiz_has_attempts($quizid)) {
+        $structurechanged = $prefix !== count($slots) || $prefix !== count($desired) || $shuffled;
+        if ($structurechanged && quiz_has_attempts($quizid)) {
             throw new RuntimeException("Quiz {$quiz->name} đã có lượt làm. Không thể đổi danh sách câu hỏi.");
         }
 
@@ -221,7 +332,22 @@ class question_importer {
         foreach (array_slice($desired, $prefix) as $question) {
             quiz_add_quiz_question($question->questionid, $quiz);
         }
-        quiz_delete_previews($quiz);
-        $quizsettings->get_grade_calculator()->recompute_quiz_sumgrades();
+        if ($structurechanged) {
+            $quizsettings = quiz_settings::create($quizid);
+            $slots = $DB->get_records_sql($sql, ['contextid' => $context->id, 'quizid' => $quizid]);
+            $quizsettings->get_grade_calculator()->recompute_quiz_sumgrades();
+        }
+        $versionchanged = false;
+        $structure = null;
+        foreach (array_values($slots) as $index => $slot) {
+            $version = (int) $desired[$index]->version;
+            if ($version !== (int) $slot->version) {
+                $structure ??= $quizsettings->get_structure();
+                $versionchanged = $structure->update_slot_version((int) $slot->id, $version) || $versionchanged;
+            }
+        }
+        if ($structurechanged || $versionchanged) {
+            quiz_delete_previews($quiz);
+        }
     }
 }

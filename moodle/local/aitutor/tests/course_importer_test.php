@@ -29,6 +29,8 @@ use context_course;
 use context_module;
 use InvalidArgumentException;
 use local_aitutor\local\import\course_importer;
+use mod_quiz\quiz_settings;
+use question_bank;
 use RuntimeException;
 
 /**
@@ -298,6 +300,160 @@ final class course_importer_test extends \advanced_testcase {
         $this->assertEquals(2, $DB->count_records('local_aitutor_kc'));
         $this->assertEquals(1, $DB->count_records('local_aitutor_kc_prereq'));
         $this->assertEquals(4, $DB->count_records('local_aitutor_kc_question'));
+    }
+
+    /**
+     * Verify that a text, answer, or feedback change is visible as a new quiz question version.
+     *
+     * @param string $lessonid Lesson identifier.
+     * @param string $questionnumber Question number within the lesson.
+     * @param string $field XML field changed in isolation.
+     * @dataProvider question_content_provider
+     */
+    public function test_question_content_update(string $lessonid, string $questionnumber, string $field): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $directory = $this->copy_fixture();
+        $path = "{$directory}/moodle/{$lessonid}.xml";
+        $document = new \DOMDocument();
+        $this->assertTrue($document->load($path));
+        $index = $questionnumber === 'Q001' ? 1 : 2;
+        $question = $document->getElementsByTagName('question')->item($index);
+        if ($field === 'file') {
+            $stem = $question->getElementsByTagName('questiontext')->item(0);
+            $stem->getElementsByTagName('text')->item(0)->textContent = '<a href="@@PLUGINFILE@@/note.txt">Ghi chú</a>';
+            $file = $stem->appendChild($document->createElement('file', base64_encode('Ghi chú ban đầu.')));
+            $file->setAttribute('name', 'note.txt');
+            $file->setAttribute('path', '/');
+            $file->setAttribute('encoding', 'base64');
+            $document->save($path);
+        }
+        $map = course_importer::run((int) $course->id, $directory);
+        $qid = "{$lessonid}.{$questionnumber}";
+        $oldversion = $DB->get_record('question_versions', ['questionid' => $map[$qid]], '*', MUST_EXIST);
+        $quiz = get_coursemodule_from_id('quiz', $map[$lessonid]['quiz_cmid'], $course->id, false, MUST_EXIST);
+        $refparams = [
+            'usingcontextid' => context_module::instance($quiz->id)->id,
+            'component' => 'mod_quiz',
+            'questionarea' => 'slot',
+            'questionbankentryid' => $oldversion->questionbankentryid,
+        ];
+        $oldref = $DB->get_record('question_references', $refparams, '*', MUST_EXIST);
+
+        $message = 'Nội dung tổng hợp đã cập nhật.';
+        if ($field === 'fraction') {
+            $answers = $question->getElementsByTagName('answer');
+            $answers->item(0)->setAttribute('fraction', '0');
+            $answers->item(1)->setAttribute('fraction', '100');
+        } else if ($field === 'tolerance') {
+            $question->getElementsByTagName('tolerance')->item(0)->textContent = '0.05';
+        } else if ($field === 'file') {
+            $file->textContent = base64_encode($message);
+        } else {
+            $xmlfield = $field === 'graderinfo' ? 'generalfeedback' : $field;
+            $question->getElementsByTagName($xmlfield)->item(0)->getElementsByTagName('text')->item(0)->textContent = $message;
+        }
+        $document->save($path);
+
+        $updated = course_importer::run((int) $course->id, $directory);
+        $this->assertNotSame($map[$qid], $updated[$qid]);
+        $otherqid = $lessonid . ($questionnumber === 'Q001' ? '.Q002' : '.Q001');
+        $this->assertSame($map[$otherqid], $updated[$otherqid]);
+        $entry = ['questionbankentryid' => $oldversion->questionbankentryid];
+        $newversion = $DB->get_record('question_versions', ['questionid' => $updated[$qid]] + $entry, '*', MUST_EXIST);
+        $this->assertEquals(2, $newversion->version);
+        $reference = $DB->get_record('question_references', $refparams, '*', MUST_EXIST);
+        $this->assertSame($oldref->itemid, $reference->itemid);
+        $this->assertEquals($newversion->version, $reference->version);
+
+        $settings = quiz_settings::create($quiz->instance);
+        $settings->preload_questions();
+        $settings->load_questions();
+        $displayed = $settings->get_questions();
+        $this->assertArrayNotHasKey($map[$qid], $displayed);
+        $current = $displayed[$updated[$qid]];
+        $this->assertTrue($DB->record_exists('question', ['id' => $map[$qid]]));
+        if ($field === 'fraction') {
+            $this->assertEquals([0, 1], array_column($current->options->answers, 'fraction'));
+        } else if ($field === 'tolerance') {
+            $this->assertEquals(0.05, reset($current->options->answers)->tolerance);
+        } else if ($field === 'graderinfo') {
+            $this->assertSame($message, $current->options->graderinfo);
+        } else if ($field === 'answer') {
+            $this->assertSame($message, reset($current->options->answers)->answer);
+        } else if ($field === 'file') {
+            $context = context_course::instance($course->id);
+            $stored = get_file_storage()->get_file($context->id, 'question', 'questiontext', $updated[$qid], '/', 'note.txt');
+            $this->assertSame($message, $stored->get_content());
+        } else {
+            $this->assertSame($message, $current->$field);
+        }
+
+        $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
+        $this->assertEquals(2, $DB->count_records('question_versions', $entry));
+        $this->assertEquals(4, $DB->count_records('question_bank_entries'));
+    }
+
+    /**
+     * Provide independent content changes for each supported question type.
+     *
+     * @return array Test cases keyed by content field.
+     */
+    public static function question_content_provider(): array {
+        return [
+            'question text' => ['demo9.C1.L2', 'Q001', 'questiontext'],
+            'short answer' => ['demo9.C1.L2', 'Q001', 'answer'],
+            'attached file' => ['demo9.C1.L2', 'Q001', 'file'],
+            'essay grader info' => ['demo9.C1.L2', 'Q002', 'graderinfo'],
+            'general feedback' => ['demo9.C1.L1', 'Q002', 'generalfeedback'],
+            'choice fractions' => ['demo9.C1.L1', 'Q001', 'fraction'],
+            'numerical tolerance' => ['demo9.C1.L1', 'Q002', 'tolerance'],
+        ];
+    }
+
+    /**
+     * A different question type replaces the slot with an entry of its own.
+     */
+    public function test_question_type_change_replaces_quiz_slot(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $directory = $this->copy_fixture();
+        $lessonid = 'demo9.C1.L2';
+        $qid = "{$lessonid}.Q001";
+        $map = course_importer::run((int) $course->id, $directory);
+        $oldentry = get_question_bank_entry($map[$qid]);
+
+        $path = "{$directory}/moodle/{$lessonid}.xml";
+        $document = new \DOMDocument();
+        $this->assertTrue($document->load($path));
+        $question = $document->getElementsByTagName('question')->item(1);
+        $question->setAttribute('type', 'essay');
+        $question->removeChild($question->getElementsByTagName('answer')->item(0));
+        $document->save($path);
+
+        $updated = course_importer::run((int) $course->id, $directory);
+        $newentry = get_question_bank_entry($updated[$qid]);
+        $this->assertNotEquals($oldentry->id, $newentry->id);
+        $this->assertSame($qid, $newentry->idnumber);
+        $this->assertNull(get_question_bank_entry($map[$qid])->idnumber);
+        $this->assertSame('shortanswer', question_bank::load_question_data($map[$qid])->qtype);
+        $quiz = get_coursemodule_from_id('quiz', $map[$lessonid]['quiz_cmid'], $course->id, false, MUST_EXIST);
+        $settings = quiz_settings::create($quiz->instance);
+        $settings->preload_questions();
+        $settings->load_questions();
+        $displayed = $settings->get_questions();
+        $this->assertSame([$updated[$qid], $map["{$lessonid}.Q002"]], array_keys($displayed));
+        $this->assertSame('essay', $displayed[$updated[$qid]]->qtype);
+
+        $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
+        $this->assertEquals(1, $DB->count_records('question_versions', ['questionbankentryid' => $newentry->id]));
+        $this->assertEquals(5, $DB->count_records('question_bank_entries'));
     }
 
     /**

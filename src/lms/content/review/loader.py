@@ -125,7 +125,7 @@ class ReviewSources:
                     question.lesson_id != ref
                     or key in self.generated
                     or not re.fullmatch(
-                        rf"{re.escape(ref)}\.Q[0-9]+", question.question_id
+                        rf"{re.escape(ref)}\.Q[0-9]+[a-z]?", question.question_id
                     )
                 ):
                     raise ReviewInputError(
