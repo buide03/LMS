@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from lms.content.books import BookId
+
 PageType = Literal["toc", "content", "answer_key", "cover", "blank", "other"]
 BlockKind = Literal[
     "heading",
@@ -174,6 +176,7 @@ class Source(BaseModel):
     page_no: int
     block_ids: list[str]
     label: str | None
+    book_id: BookId | None = None
 
 
 def check_choices(question_type: QuestionType, choices: list[Choice]) -> None:
@@ -235,6 +238,14 @@ class QuestionItem(BaseModel):
         if self.answer_source == "ai_generated" and not self.needs_verification:
             raise ValueError("AI-generated answers require verification")
         return self
+
+
+class QuestionCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    question_id: str
+    agree: bool | None
+    second_answer: str | None
 
 
 class LessonPackChapter(BaseModel):

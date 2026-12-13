@@ -10,7 +10,11 @@ def test_load_book_catalog_fields(data_root: Path, catalog_entry: dict) -> None:
     book = load_book(data_root, catalog_entry["book_id"])
 
     assert book.file == (data_root / "raw" / catalog_entry["file"]).resolve()
-    assert {**book.model_dump(), "file": book.file.name} == catalog_entry
+    assert {
+        **book.model_dump(exclude={"kind", "pair"}),
+        "file": book.file.name,
+    } == catalog_entry
+    assert (book.kind, book.pair) == ("textbook", None)
 
 
 def test_load_book_not_found_or_duplicate(data_root: Path, catalog_entry: dict) -> None:

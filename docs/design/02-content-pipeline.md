@@ -1,7 +1,7 @@
 # 02 – Content pipeline: PDF scan → bài học có cấu trúc
 
 ## 1. Mục tiêu
-Biến sách giáo khoa Toán THCS dạng **PDF scan** thành:
+Biến tài liệu Toán THCS dạng PDF, gồm SGK và cặp lý thuyết – bài tập, thành:
 1. Cây **Chương → Bài → Mục**, mỗi bài là `lesson.md` (Markdown + LaTeX) có anchor cho từng mục.
 2. **Knowledge Components (KC)** cho mỗi bài, quan hệ tiên quyết, map KC → mục.
 3. **Ngân hàng câu hỏi** (ví dụ + bài tập) kèm đáp án, lời giải, KC, độ khó.
@@ -18,7 +18,7 @@ uv run lms-content figures   --book <book_id>          # B3
 uv run lms-content qa        --book <book_id>          # B4
 uv run lms-content structure --book <book_id>          # B5
 uv run lms-content kc        --book <book_id> [--lesson <id>] [--sync]  # B6
-uv run lms-content questions --book <book_id> [--lesson <id>] [--sync]  # B7
+uv run lms-content questions --book <book_id> [--lesson <id>] [--sync] [--cross-check]  # B7
 uv run --group review lms-content review              # B8: mở Streamlit
 uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
 uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
@@ -38,7 +38,9 @@ data/
 │   ├── structure/{tree,decisions,glossary}.json  # B5
 │   ├── lessons/<lesson_id>/lesson.md       # B5
 │   ├── kc/<lesson_id>.json                 # B6: KcProposal
-│   └── questions/<lesson_id>.json          # B7: list[QuestionItem]
+│   └── questions/
+│       ├── <lesson_id>.json                # B7: list[QuestionItem]
+│       └── <lesson_id>.check.json          # B7: kiểm chéo khi được yêu cầu
 ├── review/review.sqlite                    # B8: trạng thái duyệt + bản sửa
 └── export/<book_id>/
     ├── lesson_packs/<lesson_id>.json       # B9
@@ -69,6 +71,13 @@ data/
 - **Bài tập cuối bài** đánh số `chương.số` (vd `1.1`, `1.2`); bài tập cuối chương có phần trắc nghiệm A–D và tự luận.
 - **Không có đáp số cuối sách** → mọi bài tập (trừ Ví dụ có Giải) là `ai_generated` + `needs_verification`; khối lượng duyệt đáp án của giáo viên lớn → công cụ review cần ưu tiên màn câu hỏi.
 - Header trang ghi phân môn "Đại số"/"Hình học" → lưu `strand` ở cấp chương.
+
+### 2.2 Cặp lý thuyết – bài tập (#47)
+
+- Danh mục hỗ trợ `kind: textbook | theory | exercises`. Mặc định là `textbook`. Mỗi mục `exercises` có `pair` trỏ đến một mục `theory`. Một sách lý thuyết có thể ghép với một sách bài tập.
+- `ontap-lt` (`theory`) dùng `Tong_hop_kien_thuc_Toan.pdf`. `ontap-bt` (`exercises`, `pair: ontap-lt`) dùng `Bai_tap_Luyện_tập.pdf`. Cả hai có `grade: 9`, `toc_pages: []`, `skip_pages: []`, `page_offset: 0`.
+- Tách ảnh, OCR và dựng cây riêng cho từng tài liệu. Lớp text PDF có thể làm mất số mũ hoặc ngắt phân số, nên B2 lấy ảnh trang làm nguồn. Prompt OCR của cặp tài liệu giữ nhãn bài `Bài c.l.`, các nhóm bài tập, số câu và phần lời giải in trong ví dụ.
+- Chạy `kc --book ontap-lt`, rồi `questions --book ontap-bt --cross-check` sau khi có cấu trúc của cả hai. Lệnh `questions` cũng nhận `--book ontap-lt`. Cả hai cách ghi một bộ câu hỏi dưới `work/ontap-lt/questions/`. Duyệt câu hỏi và xuất bài từ `ontap-lt`.
 
 ## 3. Các bước
 
@@ -117,17 +126,21 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Nếu có `ocr/pNNNN.assets.json` và `figures/<block_id>.png`, copy PNG vào thư mục `assets/` của bài; nếu thiếu, xuất `![alt]()` và ghi cảnh báo.
 - Bỏ qua `skip_pages`; không đưa trang mục lục, đáp số và tra cứu vào bài. `glossary_pages` sinh `structure/glossary.json` (`[{term, definition_md, page}]`) dùng cho RAG.
 - ID: `<book_id>.C<chương>.L<bài>` cho bài thường, `.C<chương>.P<n>` cho luyện tập (đánh số trong chương), `.C<chương>.R` cho cuối chương và `.X<n>` cho trải nghiệm (đánh số toàn sách, nhóm trong chương trải nghiệm). Anchor theo ID bài bỏ tiền tố sách, ví dụ `c2-l5-s1`, `c2-l5-s1-1`, `c2-p1-s1`, `x1-s1`. Mảng `sections` dùng cùng thứ tự với Markdown. Phân môn lấy từ heading Đại số/Hình học nếu có; mặc định Đại số nếu không thấy.
+- `toc_pages: []` dựng cây chỉ từ heading OCR và bỏ qua resolver. `Bài c.l.` tạo `<book_id>.C<c>.L<l>` với `lesson_no = l`, bỏ đuôi `(trang N)` khỏi tiêu đề. Hỗ trợ `CHƯƠNG n.` và `CHƯƠNG n /`. Với `exercises`, lấy chương theo `c`, lấy tên từ heading chương đi trước, và ghi `chapter_heading_mismatch` khi số chương in khác `c`. Trong `theory`, nhận “Kiến thức cần nhớ” và “Ví dụ” làm mục chính.
 
 ### B6 – `kc` (issue #9)
 - Đọc `structure/tree.json` và `lessons/<lesson_id>/lesson.md` từ B5. Chỉ sinh KC cho `lesson_type = lesson`, theo thứ tự số chương rồi số bài. Mỗi bài nhận mã và tên KC đã kiểm tra của các bài trước trong sách. Với `--lesson`, lệnh dùng cache hợp lệ của các bài trước và xử lý bài đích sau khi hoàn tất batch đang dở, kể cả lượt thử lại nếu cần. Khi một bài thất bại, bài sau vẫn dùng các KC hợp lệ hiện có.
 - Task `kc_extract` có effort mặc định `high` và trả `KcProposal` (§4.3). Mặc định gửi một request mỗi batch để bài sau có thể dùng kết quả bài trước. Dùng `kc_<sha1(ref)[:16]>` làm `custom_id`, mã bài làm `ref`. `--sync` dùng `lms.core.llm.parse`. Batch đang chờ trong `manifest.kc_batch` được tiếp tục trước khi gửi request mới. Chỉ cleanup sau khi ghi kết quả và checkpoint. Kết quả batch chỉ áp dụng khi hash đầu vào còn khớp.
-- Trích gạch đầu dòng của cột “Kiến thức, kĩ năng” trong bảng đầu bài bằng code và dùng làm **nguồn ưu tiên**. `goal_coverage` phải có đúng một mục cho mỗi `goal_index` (đánh số từ 1), mỗi mục chứa ít nhất một mã KC của bài. Nếu bài không có bảng thì `goal_coverage` là `[]`.
+- Trích gạch đầu dòng của cột “Kiến thức, kĩ năng” trong bảng đầu bài bằng code. Khi thiếu nguồn đó, lấy mỗi gạch đầu dòng hoặc hàng dữ liệu trong “Kiến thức cần nhớ” làm một mục tiêu. Nếu vượt quá 8 mục tiêu thì ghép các mục liền nhau thành 8 nhóm, giữ đủ nội dung. `goal_coverage` phải có đúng một mục cho mỗi `goal_index` (đánh số từ 1), mỗi mục chứa ít nhất một mã KC của bài. Khi không có mục tiêu, dùng `[]`.
 - Kiểm tra 3–8 KC, mã duy nhất theo `G<grade>.C<chapter_no>.L<lesson_no>.K<n>` (lớp lấy từ `books.yaml`, `n` từ 1 đến số KC), ít nhất một anchor của bài, và `example_block_ids` thuộc các mục của bài trong cây. Tiên quyết chỉ trỏ tới mã được cung cấp của bài trước hoặc mã có trong đề xuất hiện tại. Quan hệ tiên quyết phải là đồ thị không vòng lặp. Mỗi KC có tên ngắn, mô tả tối đa hai câu và lỗi sai cụ thể của học sinh THCS.
 - Nếu lỗi kiểm tra, gửi lại một lần kèm danh sách lỗi. Nếu lần thử lại vẫn lỗi, item batch hoặc lời gọi đồng bộ trả lỗi LLM, ghi `manifest.lessons[lesson_id].steps.kc = failed` cùng `error`. Lưu trạng thái chờ thử lại để có thể tiếp tục sau khi gián đoạn. Đề xuất hợp lệ được ghi nguyên tử vào `kc/<lesson_id>.json` và cache theo hash của Markdown, ngữ cảnh KC trước, dữ liệu mục, prompt, schema và effort.
 
 ### B7 – `questions` (issue #10)
 - Đọc `structure/tree.json` và các block OCR được mục của bài tham chiếu. Tách câu từ `example`, `practice`, `application`, `question`, `exercise`; bỏ `activity`. Lấy đường dẫn hình liên quan từ `ocr/pNNNN.assets.json` có hash khớp OCR, ghi vào `figure_assets`. Khi giải, gửi ảnh có hash khớp sidecar nếu có.
 - Task `question_extract` (effort `medium`) nhận một đơn vị mỗi request và tách các ý a), b), c) cùng dòng hoặc khác dòng. Cấp ID `<lesson_id>.Q<NNN>` theo thứ tự xuất hiện và `<lesson_id>.G<NNN>` cho nhóm nhiều ý. Chọn KC đã có của bài; với `practice` và `chapter_review`, dùng hợp KC của các bài thường trong cùng chương. Thiếu KC thì cảnh báo và tiếp tục với danh sách hiện có.
+- Với cặp tài liệu, ghép bài tập với bài lý thuyết theo `(c, l)` và lấy mã KC từ bài lý thuyết. Mỗi số in là một câu, giữ các ý a), b), c) trong cùng đề. Bỏ dòng điền họ tên, lớp và các dòng chấm trước khi gửi LLM. Gán `easy` cho CƠ BẢN, `medium` cho VẬN DỤNG, `hard` cho THỬ THÁCH, LẬP LUẬN và bài toán độc lập có tên in đậm. Kiểm tra đầu ra có đủ từng câu nhận diện từ OCR.
+- Dùng ID bài lý thuyết để đánh số câu bài tập theo thứ tự xuất hiện, sau đó đến các ví dụ in trong tài liệu lý thuyết. `source.book_id`, `page_no` và `block_ids` chỉ tài liệu và vị trí OCR gốc. Với hình từ tài liệu bài tập, `figure_assets` dùng `figures/<book_id>/<block_id>.png`. Ví dụ có lời giải in dùng `book_solution`. Câu bài tập dùng `question_solve` và yêu cầu xác nhận của giáo viên.
+- `--cross-check` dùng task `question_solve_check` với effort mặc định `high` và prompt riêng. Lượt này chỉ nhận đề, lựa chọn và hình giống lượt giải ban đầu. Kết quả từng bài ở `questions/<lesson_id>.check.json` có `question_id`, `agree` và `second_answer`. So khớp số sau khi chuẩn hóa dấu thập phân và biểu thức theo quy tắc LaTeX của OCR eval. Dùng `true` hoặc `false` khi so được hai đáp án, `null` khi thiếu kết quả. Tệp kết quả được cập nhật khi chạy kiểm chéo và bị loại bỏ nếu câu hỏi của bài thay đổi. Kết quả hợp lệ dùng lại cache khi chạy tiếp.
 - Phân loại `mcq` cho câu có lựa chọn, `numeric` chỉ khi đáp án là đúng một số hữu hạn, `short` cho hai đại lượng trở lên, cặp nghiệm, tập nghiệm, biểu thức hoặc câu trả lời ngắn, và `essay` cho chứng minh hoặc trình bày. Kiểm tra block và hình thuộc bài, KC thuộc danh sách được cấp, câu MCQ có ít nhất hai lựa chọn khác nhau và một khóa đáp án hợp lệ, đáp án numeric đọc được dưới dạng số (gồm dấu phẩy thập phân).
 - Ưu tiên `book_solution` từ phần sau dòng “Giải” trong block `example`, hoặc từ các block theo sau nếu block liền sau bắt đầu bằng “Giải”. Phần theo sau kết thúc trước block câu hỏi hoặc heading kế tiếp. Tiếp đến dùng đáp số OCR khớp nhãn và ý (ví dụ “Bài 2.18” và “2.18”, `book_answer_key`). Giữ đề riêng trong `stem_md`.
 - Nếu còn thiếu đáp án, gửi từng câu cho `question_solve` (effort `high`) để giải từng bước bằng tiếng Việt và LaTeX. Dùng dấu chấm phẩy trong cặp số và dấu phẩy thập phân. Dùng `expression` cho nghiệm, cặp số hoặc biểu thức và `text` cho kết luận bằng lời. Code đặt `answer_source=ai_generated` và `needs_verification=true`. Nếu một câu `numeric` nhận đáp án `expression` hoặc `text` hợp lệ, đổi câu sang `short` và ghi cảnh báo.
@@ -139,6 +152,7 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Màn **Trang** đặt ảnh `pages/pNNNN.png` cạnh bản OCR. `st.markdown` hiển thị Markdown và LaTeX qua KaTeX. Giáo viên sửa nội dung và loại block. Hàng đợi dùng điểm QA của B4 và hiển thị trích đoạn theo báo cáo.
 - Màn **Cấu trúc** cho đổi tiêu đề bài và mục, gộp hai mục liền nhau hoặc tách trước một block, và sửa ranh giới trang PDF. Khi đổi ranh giới, bỏ tham chiếu block ngoài khoảng mới và đưa block của các trang nội dung mới vào mép tương ứng. Bản sửa là một `BookTree` đã được Pydantic kiểm tra. Mỗi bản ghi theo mã bài chỉ áp dụng phần bài tương ứng.
 - Màn **KC** cho thêm, sửa, xóa KC và cập nhật mục, tiên quyết, lỗi thường gặp. Màn **Câu hỏi** lọc theo bài, `needs_verification` và `answer_source`, cho sửa đề, đáp án, lời giải, mã KC và độ khó. Đáp án giáo viên bổ sung cho câu còn trống có nguồn `teacher_review` trong dữ liệu review.
+- Màn **Câu hỏi** có cột “Kiểm chéo”, hiển thị đáp án lần hai và có bộ lọc chỉ lấy `agree=false`. Kiểm chéo so hai kết quả AI ban đầu. Giáo viên vẫn xác nhận đáp án khi duyệt.
 - `review/loader.py` đọc đầu ra đã sinh theo schema. `review/store.py` lưu ảnh chụp dữ liệu cùng trạng thái `draft | approved | rejected` vào bảng `review_item(item_type, item_id, status, payload_json, reviewer, updated_at, note, answer_checked)` trong `review/review.sqlite` dưới thư mục dữ liệu. Mỗi thay đổi ghi một dòng vào `review_history` trong cùng giao dịch. `effective()` lấy dữ liệu từ bản ghi review nếu có, rồi mới dùng đầu ra tự động. Các tệp trong `work/` chỉ đọc.
 - Mã mục duyệt là `<book_id>:pNNNN` cho `page`, mã bài cho `lesson_tree` và `kc_set`, mã câu cho `question`. Store yêu cầu tên người duyệt cho mọi phê duyệt và yêu cầu `answer_checked=true` cho câu `ai_generated` hoặc `needs_verification=true`.
 - Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt, có ít nhất một câu được duyệt, và mọi câu được duyệt cần kiểm đáp án đều có xác nhận. `practice` và `chapter_review` được miễn duyệt bộ KC.
@@ -147,6 +161,7 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Chỉ xuất bài sẵn sàng theo B8. CLI liệt kê bài bị bỏ qua và lý do. Dùng cùng một snapshot duyệt để dựng cả `LessonPack` (mục 4.5), `solutions.json` và Moodle XML. Ghi nguyên tử từng tệp khi byte thay đổi. Bài trong phạm vi lệnh mà mất trạng thái sẵn sàng sẽ được gỡ khỏi đầu ra lesson pack, Moodle XML và danh sách lời giải. Với `--lesson`, giữ các mục đã xuất của bài khác.
 - `sections[].content_md` lấy từ `lesson.md` theo anchor. Khi giáo viên sửa khối OCR hoặc đổi cách chia mục, dựng lại mục bị ảnh hưởng từ các khối hiệu lực đã duyệt. Lấy `kc_codes` theo `section_anchors` của bộ KC đã duyệt. Hình dùng trong đầu ra trỏ tới `assets/<file>` hoặc nhúng trong Moodle XML. `approved_by` và `approved_at` lấy từ lần duyệt gần nhất của cấu trúc bài, bộ KC hoặc các câu hỏi được xuất.
 - `content_hash` là SHA-256 của JSON UTF-8 đã sắp xếp khoá và bỏ trường `content_hash`, dạng `sha256:<hex>`.
+- Với `ontap-lt`, `practice_question_ids`, `solutions.json` và Moodle XML theo bài dùng các câu bài tập đã duyệt của `ontap-bt`. Ví dụ được đưa vào `worked_examples`. Tên ảnh khi xuất có tiền tố mã tài liệu bài tập để phân biệt hai ảnh có cùng mã block.
 - Mapping Moodle XML như sau.
 
 | `type` | Moodle question type |
@@ -234,7 +249,7 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "question_id": "toan7-t1.C2.L5.Q007",
   "group_id": "toan7-t1.C2.L5.G003",       // các ý a,b,c cùng một bài; null nếu đơn
   "lesson_id": "toan7-t1.C2.L5",
-  "source": {"kind": "exercise", "page_no": 34, "block_ids": ["p0034-b06"], "label": "Bài 2.18a"},
+  "source": {"book_id": "toan7-t1", "kind": "exercise", "page_no": 34, "block_ids": ["p0034-b06"], "label": "Bài 2.18a"},
   "type": "short",                         // mcq | numeric | short | essay
   "stem_md": "Viết phân số $\\frac{1}{3}$ dưới dạng số thập phân.",
   "choices": [],                           // mcq: [{"key":"A","text_md":"..."}]

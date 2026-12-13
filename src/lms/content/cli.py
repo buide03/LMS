@@ -270,6 +270,12 @@ def questions(
     sync: Annotated[
         bool, typer.Option("--sync", help="Gọi đồng bộ thay vì gửi batch.")
     ] = False,
+    cross_check: Annotated[
+        bool,
+        typer.Option(
+            "--cross-check", help="Giải độc lập lần nữa để kiểm chéo đáp án AI."
+        ),
+    ] = False,
 ) -> None:
     from lms.content.questions import QuestionsError, run_questions
 
@@ -280,6 +286,7 @@ def questions(
             data_dir,
             lesson_id=lesson,
             sync=sync,
+            cross_check=cross_check,
         )
     except (
         BookConfigError,

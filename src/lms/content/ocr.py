@@ -241,6 +241,9 @@ def run_ocr(
 
         selected = _selected_pages(manifest, book, selection, retry_failed)
         prompt = files("lms.content").joinpath("prompts", "ocr_vi.md").read_bytes()
+        if book.kind != "textbook":
+            variant = files("lms.content").joinpath("prompts", f"ocr_{book.kind}_vi.md")
+            prompt += b"\n" + variant.read_bytes()
         system = prompt.decode("utf-8")
         schema = json.dumps(PageBlocks.model_json_schema(), sort_keys=True)
         version = OCRVersion(
