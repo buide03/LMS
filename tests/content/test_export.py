@@ -177,6 +177,43 @@ def test_pack_keeps_exercise_solutions_for_rag_only(
     ]
 
 
+def test_export_preserves_subitem_ids(tmp_path: Path, store: ReviewStore) -> None:
+    work = store.sources.work
+    path = work / "questions" / f"{PRACTICE_ID}.json"
+    (question,) = json.loads(path.read_bytes())
+    question_ids = [f"{PRACTICE_ID}.Q001a", f"{PRACTICE_ID}.Q001b"]
+    path.write_text(
+        json.dumps(
+            [
+                {**question, "question_id": qid, "group_id": f"{PRACTICE_ID}.G001"}
+                for qid in question_ids
+            ]
+        ),
+        encoding="utf-8",
+    )
+    approve(ReviewStore(store.path, ReviewSources(work)), PRACTICE_ID)
+
+    result = run_export(tmp_path, BOOK_ID, lesson_id=PRACTICE_ID)
+
+    assert result.exported == [PRACTICE_ID]
+    output = export_dir(tmp_path)
+    pack = load_lesson_pack(pack_file(tmp_path, PRACTICE_ID))
+    assert pack.practice_question_ids == question_ids
+    solutions = _resolve_solutions_for_dir(output, None)
+    assert [item.question_id for item in solutions] == question_ids
+    xml = ET.parse(output / "moodle" / f"{PRACTICE_ID}.xml")
+    questions = [
+        node for node in xml.findall("question") if node.get("type") != "category"
+    ]
+    assert [node.findtext("idnumber") for node in questions] == question_ids
+    for node, qid in zip(questions, question_ids, strict=True):
+        assert f"lms_qid:{qid}" in [tag.text for tag in node.findall("tags/tag/text")]
+    assert run_export(tmp_path, BOOK_ID, lesson_id=PRACTICE_ID) == result
+    assert [
+        item.question_id for item in _resolve_solutions_for_dir(output, None)
+    ] == question_ids
+
+
 def test_pack_applies_approved_page_structure_and_kc_edits(
     tmp_path: Path, store: ReviewStore
 ) -> None:
