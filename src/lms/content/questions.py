@@ -3,13 +3,11 @@
 import json
 import logging
 import re
-import unicodedata
 from base64 import b64encode
 from collections import Counter
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from functools import cache, partial
 from hashlib import sha1, sha256
 from html import escape
@@ -20,6 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from lms.content.answer_equivalence import equivalent_by_normalization
 from lms.content.books import BookConfig, load_book, paired_exercises
 from lms.content.exercises import Exercise, worksheet_exercises, worksheet_filler
 from lms.content.figures import _FigureAsset, _Sidecar
@@ -29,7 +28,6 @@ from lms.content.grading import (
     matchable_short_answer,
     requires_manual_grading,
 )
-from lms.content.latex import normalize_latex
 from lms.content.manifest import (
     Manifest,
     QuestionsBatch,
@@ -66,6 +64,7 @@ from lms.core.config import Effort, get_settings
 EXTRACT = "question_extract"
 SOLVE = "question_solve"
 CHECK = "question_solve_check"
+EQUIVALENCE = "answer_equivalence"
 STEP = "questions"
 QUESTION_KINDS = {"example", "practice", "application", "question", "exercise"}
 CONTEXT_KINDS = {"heading", "figure", "paragraph", "formula", "table"}
@@ -137,6 +136,13 @@ class SecondSolution(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     answer: Answer
+
+
+class AnswerEquivalence(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    equivalent: bool
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -702,35 +708,6 @@ def _validate_second_solution(item: QuestionItem, solution: SecondSolution) -> N
     )
 
 
-def _normalized_answer(answer: Answer) -> tuple[str, Decimal | str] | None:
-    if answer.value is None:
-        return None
-    value = unicodedata.normalize("NFC", answer.value).strip()
-    for left, right in (("$$", "$$"), ("$", "$"), (r"\(", r"\)"), (r"\[", r"\]")):
-        if value.startswith(left) and value.endswith(right):
-            value = value[len(left) : -len(right)].strip()
-            break
-    if answer.kind == "choice":
-        return "choice", value.upper()
-    if answer.kind == "expression" or "\\" in value:
-        value = normalize_latex(value)
-    if re.fullmatch(
-        r"[+-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:[eE][+-]?[0-9]+)?", value
-    ):
-        try:
-            return "number", Decimal(value.replace(",", "."))
-        except InvalidOperation:
-            return None
-    if answer.kind == "text":
-        value = " ".join(value.split()).rstrip(".")
-    return ("answer", value) if value else None
-
-
-def _compare_answers(first: Answer, second: Answer) -> bool | None:
-    left, right = _normalized_answer(first), _normalized_answer(second)
-    return left == right if left is not None and right is not None else None
-
-
 def _solve_parts(
     source: LessonInput, item: QuestionItem
 ) -> list[llm.TextPart | llm.ImagePart]:
@@ -763,7 +740,7 @@ def _solve_parts(
 
 @dataclass(frozen=True)
 class Task[Output: BaseModel]:
-    name: QuestionTask
+    name: QuestionTask | Literal["answer_equivalence"]
     prompt: str
     effort: Effort
     model: type[Output]
@@ -771,7 +748,7 @@ class Task[Output: BaseModel]:
 
 
 def _task[Output: BaseModel](
-    name: QuestionTask,
+    name: QuestionTask | Literal["answer_equivalence"],
     model: type[Output],
     *,
     worksheet: bool = False,
@@ -950,7 +927,7 @@ class Checkpoint:
                         llm.TextPart(f"Lỗi kiểm tra cần sửa:\n{escape(feedback)}")
                     )
                 messages = [llm.Message("user", parts)]
-                if sync:
+                if sync or task.name == EQUIVALENCE:
                     _record(
                         path,
                         attempt,
@@ -1265,20 +1242,48 @@ def _cross_check(
     outputs, failures = checkpoint.run(_task(CHECK, SecondSolution), jobs, sync=sync)
     for question_id, failure in failures.items():
         logger.warning("Kiểm chéo câu %s: %s", question_id, failure.reason)
-    for ref, items in generated.items():
-        results = []
+
+    checks = {}
+    equivalence_jobs = {}
+    for items in generated.values():
         for item in items:
-            output = outputs.get(item.question_id)
+            question_id = item.question_id
+            output = outputs.get(question_id)
             second = output.answer if output else NO_ANSWER
-            results.append(
-                QuestionCheck(
-                    question_id=item.question_id,
-                    agree=_compare_answers(item.answer, second)
-                    if item.grading == "auto"
-                    else None,
-                    second_answer=second.value,
-                )
+            check = checks[question_id] = QuestionCheck(
+                question_id=question_id, agree=None, second_answer=second.value
             )
+            if item.grading != "auto" or second.value is None:
+                continue
+            if item.answer.value == second.value:
+                check.agree, check.method = True, "exact"
+            elif equivalent_by_normalization(item.answer, second, item.stem_md):
+                check.agree, check.method = True, "normalized"
+            else:
+                check.method = "llm"
+                answers = "\n".join(
+                    [
+                        _tag("first_answer", item.answer.model_dump()),
+                        _tag("second_answer", second.model_dump()),
+                    ]
+                )
+                equivalence_jobs[question_id] = Job(
+                    [*jobs[question_id].parts, llm.TextPart(answers)], lambda _: None
+                )
+
+    if equivalence_jobs:
+        equivalences, failures = checkpoint.run(
+            _task(EQUIVALENCE, AnswerEquivalence), equivalence_jobs, sync=sync
+        )
+        for question_id, result in equivalences.items():
+            checks[question_id].agree = result.equivalent
+        for question_id, failure in failures.items():
+            logger.warning(
+                "So tương đương đáp án câu %s: %s", question_id, failure.reason
+            )
+
+    for ref, items in generated.items():
+        results = [checks[item.question_id] for item in items]
         path = checkpoint.path.parent / STEP / f"{ref}.check.json"
         contents = CHECK_LIST.dump_json(results, indent=2) + b"\n"
         if not path.is_file() or path.read_bytes() != contents:

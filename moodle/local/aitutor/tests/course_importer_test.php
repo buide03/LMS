@@ -132,6 +132,21 @@ final class course_importer_test extends \advanced_testcase {
         );
         $this->assertEquals(0, $DB->get_field('quiz_sections', 'shufflequestions', $section));
         $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
+
+        // Keep the first slot while removing and rebuilding the remaining two slots in reverse order.
+        $firstslot = $DB->get_field('quiz_slots', 'id', $params + ['slot' => 1], MUST_EXIST);
+        $difficultytags['easy']->textContent = 'lms_difficulty:hard';
+        $difficultytags['hard']->textContent = 'lms_difficulty:medium';
+        $document->save($path);
+        $reordered = course_importer::run((int) $course->id, $directory);
+        $this->assertEquals($updated, $reordered);
+        $this->assertSame(
+            ["{$lessonid}.Q001", "{$lessonid}.Q003", "{$lessonid}.Q002"],
+            $DB->get_fieldset_sql($sql, $params)
+        );
+        $this->assertEquals($firstslot, $DB->get_field('quiz_slots', 'id', $params + ['slot' => 1], MUST_EXIST));
+        $this->assertEquals(3, $DB->get_field('quiz', 'sumgrades', ['id' => $quiz->instance]));
+        $this->assertSame($reordered, course_importer::run((int) $course->id, $directory));
         $this->assertEquals(2, $DB->count_records('quiz', ['course' => $course->id]));
     }
 

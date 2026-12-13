@@ -211,12 +211,12 @@ class question_importer {
             throw new RuntimeException("Quiz {$quiz->name} đã có lượt làm. Không thể đổi danh sách câu hỏi.");
         }
 
-        $structure = $quizsettings->get_structure();
         foreach ($shuffled as $section) {
-            $structure->set_section_shuffle($section->id, false);
+            $quizsettings->get_structure()->set_section_shuffle($section->id, false);
         }
         foreach (array_reverse(array_slice(array_keys($slots), $prefix)) as $slot) {
-            $structure->remove_slot($slot);
+            // Moodle 4.5 can retain the deleted last slot in this structure's slot list.
+            quiz_settings::create($quizid)->get_structure()->remove_slot($slot);
         }
         foreach (array_slice($desired, $prefix) as $question) {
             quiz_add_quiz_question($question->questionid, $quiz);

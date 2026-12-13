@@ -256,6 +256,7 @@ class QuestionCheck(BaseModel):
     question_id: str
     agree: bool | None
     second_answer: str | None
+    method: Literal["exact", "normalized", "llm"] | None = None
 
 
 class LessonPackChapter(BaseModel):
