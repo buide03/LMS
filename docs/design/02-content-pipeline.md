@@ -153,10 +153,10 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Màn **Trang** đặt ảnh `pages/pNNNN.png` cạnh bản OCR. `st.markdown` hiển thị Markdown và LaTeX qua KaTeX. Giáo viên sửa nội dung và loại block. Hàng đợi dùng điểm QA của B4 và hiển thị trích đoạn theo báo cáo.
 - Màn **Cấu trúc** cho đổi tiêu đề bài và mục, gộp hai mục liền nhau hoặc tách trước một block, và sửa ranh giới trang PDF. Khi đổi ranh giới, bỏ tham chiếu block ngoài khoảng mới và đưa block của các trang nội dung mới vào mép tương ứng. Bản sửa là một `BookTree` đã được Pydantic kiểm tra. Mỗi bản ghi theo mã bài chỉ áp dụng phần bài tương ứng.
 - Màn **KC** cho thêm, sửa, xóa KC và cập nhật mục, tiên quyết, lỗi thường gặp. Màn **Câu hỏi** đếm `auto/manual` trên dữ liệu hiệu lực của toàn sách, lọc theo bài, `grading`, `needs_verification` và `answer_source`, cho sửa cách chấm, loại câu, đề, đáp án, lời giải, mã KC và độ khó. Đáp án giáo viên bổ sung cho câu còn trống có nguồn `teacher_review` trong dữ liệu review.
-- Màn **Câu hỏi** có cột “Kiểm chéo”, hiển thị đáp án lần hai và có bộ lọc chỉ lấy `agree=false`. Kiểm chéo so hai kết quả AI ban đầu. Giáo viên vẫn xác nhận đáp án khi duyệt.
+- Màn **Câu hỏi** có cột “Kiểm chéo”, hiển thị đáp án lần hai và có bộ lọc chỉ lấy `agree=false`. Kiểm chéo so hai kết quả AI ban đầu. Giáo viên có thể sửa hoặc xác nhận lời giải AI để ghi nguồn `teacher_review` và đánh dấu đã kiểm đáp án khi duyệt.
 - `review/loader.py` đọc đầu ra đã sinh theo schema. `review/store.py` lưu ảnh chụp dữ liệu cùng trạng thái `draft | approved | rejected` vào bảng `review_item(item_type, item_id, status, payload_json, reviewer, updated_at, note, answer_checked)` trong `review/review.sqlite` dưới thư mục dữ liệu. Mỗi thay đổi ghi một dòng vào `review_history` trong cùng giao dịch. `effective()` lấy dữ liệu từ bản ghi review nếu có, rồi mới dùng đầu ra tự động. Các tệp trong `work/` chỉ đọc.
 - Mã mục duyệt là `<book_id>:pNNNN` cho `page`, mã bài cho `lesson_tree` và `kc_set`, mã câu cho `question`. Store yêu cầu tên người duyệt cho mọi phê duyệt và yêu cầu `answer_checked=true` cho câu `ai_generated` hoặc `needs_verification=true`.
-- Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt, có ít nhất một câu được duyệt, và mọi câu được duyệt cần kiểm đáp án đều có xác nhận. `practice` và `chapter_review` được miễn duyệt bộ KC.
+- Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt và có ít nhất một câu được duyệt. `practice` và `chapter_review` được miễn duyệt bộ KC. Độ tin cậy của từng lời giải được kiểm tra khi xuất.
 
 ### B9 – `export` (issue #12)
 - Chỉ xuất bài sẵn sàng theo B8. CLI liệt kê bài bị bỏ qua và lý do. Dùng cùng một snapshot duyệt để dựng cả `LessonPack` (mục 4.5), `solutions.json` và Moodle XML. Ghi nguyên tử từng tệp khi byte thay đổi. Bài trong phạm vi lệnh mà mất trạng thái sẵn sàng sẽ được gỡ khỏi đầu ra lesson pack, Moodle XML và danh sách lời giải. Với `--lesson`, giữ các mục đã xuất của bài khác.
@@ -172,7 +172,10 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 | short | `shortanswer` (`usecase=0`, mỗi dạng đáp án tương đương có fraction 100) |
 | essay | `essay` (`responseformat=editor`, `attachments=1`, lời giải trong `graderinfo` dành cho giáo viên) |
 
-- Category là `$course$/<book_id>/<lesson_id>`. Mỗi câu có `idnumber` là `question_id` và các tag `kc:<kc_code>`, `lms_qid:<question_id>`, `lms_difficulty:<easy|medium|hard>`. Câu chấm tự động có lời giải trong `generalfeedback`. Cặp số và danh sách có các đáp án thay thế dùng dấu chấm phẩy hoặc dấu phẩy, có hoặc không có khoảng trắng khi cách viết rõ nghĩa. Đề yêu cầu nhập các phần tử của tập số theo thứ tự tăng dần. Câu `ai_generated` cần xác nhận `answer_checked`. Hình đính kèm dưới dạng `<file encoding="base64">`.
+- Category là `$course$/<book_id>/<lesson_id>`. Mỗi câu có `idnumber` là `question_id` và các tag `kc:<kc_code>`, `lms_qid:<question_id>`, `lms_difficulty:<easy|medium|hard>`. Lời giải đáng tin được gắn tag `lms_solution_approved` và đưa vào `generalfeedback` cho câu chấm tự động hoặc `graderinfo` cho câu tự luận. Hình đính kèm dưới dạng `<file encoding="base64">`.
+- Lời giải nguồn `ai_generated` cần `agree=true` trong tệp kiểm chéo của đúng câu với nội dung đã kiểm chéo. Lời giải giáo viên sửa hoặc xác nhận cần `answer_source=teacher_review` và `answer_checked=true`. Câu đã duyệt có nguồn đáp án chưa đủ tin cậy vẫn xuất dạng `essay`, giữ nguyên nội dung đề và các lựa chọn dưới dạng văn bản. Moodle và RAG chỉ nhận lời giải đạt điều kiện.
+- Cặp số và danh sách có các đáp án thay thế dùng dấu chấm phẩy hoặc dấu phẩy, có hoặc không có khoảng trắng khi cách viết rõ nghĩa. Đề yêu cầu nhập các phần tử của tập số theo thứ tự tăng dần.
+- Câu dạng `short` có nguồn `ai_generated` hoặc `teacher_review` mang tag `lms_leak_judge`. G4 kiểm tra ngữ nghĩa vì một đáp án mẫu có thể chỉ là một trong nhiều cách trả lời hợp lệ.
 - Đổi `$…$` và `$$…$$` thành `\(…\)` và `\[…\]` cho MathJax. Giữ `\$` và nội dung LaTeX bên trong.
 - Dùng `xml.etree` để parse và so cấu trúc XML với fixture của bốn loại câu. Kiểm thử import ở M2 (#15).
 
@@ -280,7 +283,7 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "content_hash": "sha256:..."
 }
 ```
-`worked_examples` chỉ lấy câu đã duyệt có `source.kind = example`. Lesson pack chỉ ghi mã của các câu tự luyện đã duyệt. `solutions.json` cấp sách chứa các lời giải đã duyệt ngoài ví dụ theo schema `list[SolutionItem]`, với `quiz_cmids: []` để importer M2 điền. RAG ingest đọc tệp này và gắn `answer_bearing=true` (xem 03-tutor-harness).
+`worked_examples` chỉ lấy câu đã duyệt có `source.kind = example`. Lesson pack chỉ ghi mã của các câu tự luyện đã duyệt. `solutions.json` cấp sách chứa các lời giải đạt điều kiện ngoài ví dụ theo schema `list[SolutionItem]`, với `quiz_cmids: []` để importer M2 điền. Mỗi lời giải có `approval` gồm `answer_source`, `answer_checked` và `cross_check_agree`. Ingest kiểm tra các trường này trước khi gắn `answer_bearing=true` và `solution_approved=true`. Cần xuất lại gói cũ để bổ sung bằng chứng duyệt trước khi ingest (xem 03-tutor-harness).
 
 ## 5. Chi phí & giám sát
 - Mọi lời gọi ghi `llm_usage(task, book_id, page_no|lesson_id, model, input, output, cache_read, cache_write, batch_id, cost_usd_est)`.

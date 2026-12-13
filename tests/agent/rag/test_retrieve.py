@@ -36,7 +36,7 @@ def test_retrieve_reranks_only_first_twenty_and_returns_requested_limit(
         "phân số",
         courseid=1,
         scope="whole_course",
-        inprogress_question_ids=[],
+        finished_question_ids=[],
         top_k=2,
         engine=Mock(),
         embedder=FakeEmbedder(),
@@ -77,7 +77,7 @@ def test_retrieve_rejects_invalid_inputs_before_embedding(
         rag.retrieve(
             "phân số",
             courseid=1,
-            inprogress_question_ids=[],
+            finished_question_ids=[],
             embedder=embedder,
             **params,
         )
@@ -94,7 +94,7 @@ def test_retrieve_skips_reranking_without_candidates(
     params = {
         "courseid": 1,
         "scope": "whole_course",
-        "inprogress_question_ids": [],
+        "finished_question_ids": [],
         "engine": Mock(),
         "embedder": embedder,
         "reranker": reranker,
@@ -106,7 +106,9 @@ def test_retrieve_skips_reranking_without_candidates(
     reranker.score.assert_not_called()
 
 
-def test_both_queries_filter_unmapped_answers_and_unavailable_lessons(monkeypatch):
+def test_both_queries_allow_only_approved_finished_answers_and_visible_lessons(
+    monkeypatch,
+):
     read = Mock(return_value=[])
     monkeypatch.setattr(rag, "_read_candidates", read)
     assert (
@@ -114,8 +116,7 @@ def test_both_queries_filter_unmapped_answers_and_unavailable_lessons(monkeypatc
             "phân số",
             courseid=1,
             scope="whole_course",
-            inprogress_question_ids=["question-1"],
-            exclude_answer_bearing=True,
+            finished_question_ids=["question-1"],
             allowed_lesson_ids=["visible"],
             engine=Mock(),
             embedder=FakeEmbedder(),
@@ -127,6 +128,8 @@ def test_both_queries_filter_unmapped_answers_and_unavailable_lessons(monkeypatc
     for call in read.call_args_list:
         statement = call.args[1].compile(dialect=postgresql.dialect())
         assert "answer_bearing IS false" in str(statement)
+        assert "question_id = ANY" in str(statement)
+        assert {"solution_approved": True} in statement.params.values()
         assert "lesson_id IN" in str(statement)
-        assert statement.params["inprogress_qids"] == ["question-1"]
+        assert statement.params["finished_qids"] == ["question-1"]
         assert ["visible"] in statement.params.values()

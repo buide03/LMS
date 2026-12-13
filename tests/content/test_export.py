@@ -15,7 +15,7 @@ from lms.content.export.assets import ExportError, LessonAssets
 from lms.content.export.lesson_pack import run_export
 from lms.content.export.moodle_xml import moodle_xml, to_mathjax
 from lms.content.grading import short_answer_variants
-from lms.content.review.editing import SectionEdit, edit_structure
+from lms.content.review.editing import SectionEdit, edit_question, edit_structure
 from lms.content.review.loader import ReviewSources, page_id
 from lms.content.review.store import ReviewStore
 from lms.content.schemas import Answer
@@ -95,6 +95,12 @@ def store(tmp_path: Path) -> ReviewStore:
     }
     draft = {**short, "question_id": f"{LESSON_ID}.Q005", "solution_md": "Bản nháp."}
     path.write_text(json.dumps([mcq, numeric, short, essay, draft]), encoding="utf-8")
+    path.with_suffix(".check.json").write_text(
+        json.dumps(
+            [{"question_id": mcq["question_id"], "agree": True, "second_answer": "A"}]
+        ),
+        encoding="utf-8",
+    )
     sources = ReviewSources(work)
     return ReviewStore(tmp_path / "review" / "review.sqlite", sources)
 
@@ -202,7 +208,12 @@ def test_pack_applies_approved_page_structure_and_kc_edits(
         "question",
         question.question_id,
         reviewer="Giáo viên duyệt ví dụ",
-        payload=question.model_copy(update={"solution_md": "Ví dụ đã duyệt lại."}),
+        payload=question.model_copy(
+            update={
+                "answer_source": "teacher_review",
+                "solution_md": "Ví dụ đã duyệt lại.",
+            }
+        ),
         answer_checked=True,
     )
     final = store.approve(
@@ -225,19 +236,72 @@ def test_pack_applies_approved_page_structure_and_kc_edits(
     assert pack.approved_at.isoformat() == final.updated_at
 
 
-def test_unchecked_ai_answer_blocks_export(tmp_path: Path, store: ReviewStore) -> None:
+def test_unchecked_ai_answer_exports_as_essay(
+    tmp_path: Path, store: ReviewStore
+) -> None:
     approve(store)
+    (store.sources.work / "questions" / f"{LESSON_ID}.check.json").unlink()
     with sqlite3.connect(store.path) as db:
         db.execute(
             "UPDATE review_item SET answer_checked = 0 WHERE item_type = ? AND item_id = ?",
             ("question", f"{LESSON_ID}.Q001"),
         )
     result = run_export(tmp_path, BOOK_ID, lesson_id=LESSON_ID)
-    assert result.skipped == {
-        LESSON_ID: [f"Câu {LESSON_ID}.Q001 đã duyệt nhưng chưa kiểm đáp án."]
-    }
-    assert not pack_file(tmp_path).exists()
-    assert _resolve_solutions_for_dir(export_dir(tmp_path), None) == []
+    assert result.exported == [LESSON_ID]
+    node = ET.parse(export_dir(tmp_path) / "moodle" / f"{LESSON_ID}.xml").findall(
+        "question"
+    )[1]
+    assert node.get("type") == "essay"
+    assert node.find("answer") is None
+    assert not node.findtext("generalfeedback/text")
+    assert not node.findtext("graderinfo/text")
+    assert "lms_solution_approved" not in [
+        tag.text for tag in node.findall("tags/tag/text")
+    ]
+    assert "A. " in node.findtext("questiontext/text")
+    assert not load_lesson_pack(pack_file(tmp_path)).worked_examples[0].solution_md
+
+
+@pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.parametrize("question_type", ["mcq", "essay"])
+def test_teacher_can_publish_an_ai_solution_after_review(
+    tmp_path, store, edited, question_type
+):
+    approve(store)
+    (store.sources.work / "questions" / f"{LESSON_ID}.check.json").unlink()
+    question = store.sources.questions[LESSON_ID][0]
+    reviewed = edit_question(
+        question,
+        stem=question.stem_md,
+        value=question.answer.value,
+        tolerance=question.answer.tolerance,
+        solution="Lời giải đã sửa." if edited else question.solution_md,
+        codes=question.kc_codes,
+        difficulty=question.difficulty,
+        question_type=question_type,
+        confirm_solution=not edited,
+    )
+    assert reviewed.answer_source == "teacher_review"
+    store.approve(
+        "question",
+        question.question_id,
+        reviewer="Giáo viên",
+        answer_checked=True,
+        payload=reviewed,
+    )
+    run_export(tmp_path, BOOK_ID)
+    assert (
+        load_lesson_pack(pack_file(tmp_path)).worked_examples[0].solution_md
+        == reviewed.solution_md
+    )
+    if question_type == "essay":
+        node = ET.parse(export_dir(tmp_path) / "moodle" / f"{LESSON_ID}.xml").findall(
+            "question"
+        )[1]
+        assert reviewed.grading == "manual"
+        assert node.get("type") == "essay"
+        assert node.findtext("graderinfo/text") == to_mathjax(reviewed.solution_md)
+        assert node.find("generalfeedback") is None
 
 
 def test_export_hash_is_stable_and_unchanged_files_are_not_rewritten(
@@ -335,7 +399,7 @@ def test_moodle_xml_matches_four_question_types(
     <answer format="html" fraction="100"><text>\(1{{,}}5x\)</text></answer>
     <answer format="html" fraction="0"><text>\(2x\)</text></answer>
     <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q001</text></tag>
-      <tag><text>lms_difficulty:easy</text></tag></tags>
+      <tag><text>lms_difficulty:easy</text></tag><tag><text>lms_solution_approved</text></tag></tags>
   </question>
   <question type="numerical">
     <name><text>{lesson}.Q002</text></name>
@@ -347,7 +411,7 @@ def test_moodle_xml_matches_four_question_types(
     <idnumber>{lesson}.Q002</idnumber>
     <answer format="moodle_auto_format" fraction="100"><text>0.5</text><tolerance>0</tolerance></answer>
     <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q002</text></tag>
-      <tag><text>lms_difficulty:easy</text></tag></tags>
+      <tag><text>lms_difficulty:easy</text></tag><tag><text>lms_solution_approved</text></tag></tags>
   </question>
   <question type="shortanswer">
     <name><text>{lesson}.Q003</text></name>
@@ -358,7 +422,7 @@ def test_moodle_xml_matches_four_question_types(
     <answer format="plain_text" fraction="100"><text>\dfrac{{6}}{{3}}</text></answer>
     <answer format="plain_text" fraction="100"><text>\frac{{6}}{{3}}</text></answer>
     <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q003</text></tag>
-      <tag><text>lms_difficulty:easy</text></tag></tags>
+      <tag><text>lms_difficulty:easy</text></tag><tag><text>lms_solution_approved</text></tag></tags>
   </question>
   <question type="essay">
     <name><text>{lesson}.Q004</text></name>
@@ -367,7 +431,7 @@ def test_moodle_xml_matches_four_question_types(
     <responseformat>editor</responseformat><attachments>1</attachments>
     <graderinfo format="html"><text>Mẫu trình bày.</text></graderinfo>
     <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q004</text></tag>
-      <tag><text>lms_difficulty:easy</text></tag></tags>
+      <tag><text>lms_difficulty:easy</text></tag><tag><text>lms_solution_approved</text></tag></tags>
   </question>
 </quiz>
 """

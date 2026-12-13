@@ -3,9 +3,11 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from lms.agent.rag import ingest
 from lms.agent.rag.chunking import ChunkSpec
 from lms.agent.rag.embed import FakeEmbedder
 from lms.agent.rag.ingest import (
@@ -20,6 +22,7 @@ from lms.content.schemas import (
     LessonPack,
     LessonPackChapter,
     LessonPackSection,
+    SolutionApproval,
     SolutionItem,
 )
 
@@ -92,6 +95,54 @@ def test_resolve_solutions_for_file_filters_by_lesson_and_practice_ids(
 
     matched = _resolve_solutions_for_file(p_a, pack_a, None)
     assert [s.question_id for s in matched] == ["toan7-t1.C2.L5.Q001", "EXT-1"]
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_ingest_skips_legacy_and_untrusted_solutions(tmp_path, monkeypatch, directory):
+    lesson_id = "toan7-t1.C2.L5"
+    pack_path = tmp_path / f"{lesson_id}.json"
+    pack_path.write_text(_pack(lesson_id).model_dump_json(), encoding="utf-8")
+    approvals = [
+        None,
+        SolutionApproval(
+            answer_source="ai_generated", answer_checked=True, cross_check_agree=False
+        ),
+        SolutionApproval(
+            answer_source="ai_generated", answer_checked=True, cross_check_agree=None
+        ),
+        SolutionApproval(
+            answer_source="teacher_review", answer_checked=False, cross_check_agree=None
+        ),
+        SolutionApproval(
+            answer_source="ai_generated", answer_checked=False, cross_check_agree=True
+        ),
+        SolutionApproval(
+            answer_source="teacher_review", answer_checked=True, cross_check_agree=False
+        ),
+    ]
+    solutions = [
+        SolutionItem(
+            question_id=f"{lesson_id}.Q{number:03}",
+            lesson_id=lesson_id,
+            solution_md=f"Lời giải {number}.",
+            approval=approval,
+        ).model_dump(exclude={"approval"} if approval is None else None)
+        for number, approval in enumerate(approvals, start=1)
+    ]
+    (tmp_path / "solutions.json").write_text(json.dumps(solutions), encoding="utf-8")
+    persist = Mock()
+    monkeypatch.setattr(ingest, "ingest_chunks", persist)
+    ingest_path(
+        None,
+        FakeEmbedder(),
+        course_id=1,
+        pack_path=tmp_path if directory else pack_path,
+    )
+    assert [
+        chunk.question_id
+        for chunk in persist.call_args.kwargs["chunks"]
+        if chunk.answer_bearing
+    ] == [f"{lesson_id}.Q005", f"{lesson_id}.Q006"]
 
 
 def test_ingest_path_and_chunks_validation_errors(tmp_path: Path) -> None:

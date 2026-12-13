@@ -90,7 +90,7 @@ class TurnContext:
     def protected(self) -> bool:
         return self.attempt is not None and (
             self.attempt.attempt_state != "finished"
-            or self.attempt.question_id in self.lesson.inprogress_question_ids
+            or self.attempt.question_id not in self.lesson.finished_question_ids
         )
 
 
@@ -214,7 +214,7 @@ async def build_context(
     # Replace only template variables. The example link placeholders are literal.
     system_prompt = (
         _prompt()
-        .replace("{grade_level}", str(pack.grade))
+        .replace("{grade_level}", lesson.grade_level or "THCS")
         .replace("{course_name}", escape(lesson.course_name))
     )
     return TurnContext(

@@ -16,7 +16,7 @@ from sqlalchemy import (
     bindparam,
     func,
     literal_column,
-    not_,
+    or_,
     select,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -74,25 +74,26 @@ def _filters(
     *,
     courseid: int,
     scope: Scope,
-    inprogress_question_ids: Sequence[str],
+    finished_question_ids: Sequence[str],
     current_lesson_id: str | None = None,
     lesson_order: list[str] | None = None,
     source_types: Sequence[str] | None = None,
     kc_codes: Sequence[str] | None = None,
     allowed_lesson_ids: Sequence[str] | None = None,
-    exclude_answer_bearing: bool = False,
 ) -> list[ColumnElement[bool]]:
-    inprogress_qids = bindparam(
-        "inprogress_qids", list(inprogress_question_ids), type_=ARRAY(Text)
+    finished_qids = bindparam(
+        "finished_qids", list(finished_question_ids), type_=ARRAY(Text)
     )
     filters = [
         RagChunk.courseid == courseid,
-        not_(
-            and_(RagChunk.answer_bearing, RagChunk.question_id == any_(inprogress_qids))
+        or_(
+            RagChunk.answer_bearing.is_(False),
+            and_(
+                RagChunk.question_id == any_(finished_qids),
+                RagChunk.meta.contains({"solution_approved": True}),
+            ),
         ),
     ]
-    if exclude_answer_bearing:
-        filters.append(RagChunk.answer_bearing.is_(False))
     if allowed_lesson_ids is not None:
         filters.append(RagChunk.lesson_id.in_(allowed_lesson_ids))
     if scope == "current_lesson":
@@ -148,14 +149,13 @@ def retrieve(
     *,
     courseid: int,
     scope: Scope,
-    inprogress_question_ids: Sequence[str],
+    finished_question_ids: Sequence[str],
     current_lesson_id: str | None = None,
     source_types: Sequence[str] | None = None,
     kc_codes: Sequence[str] | None = None,
     top_k: int = 5,
     lesson_order: list[str] | None = None,
     allowed_lesson_ids: Sequence[str] | None = None,
-    exclude_answer_bearing: bool = False,
     engine: Engine | None = None,
     embedder: Embedder = _EMBEDDER,
     reranker: Reranker = _RERANKER,
@@ -170,9 +170,8 @@ def retrieve(
         lesson_order=lesson_order,
         source_types=source_types,
         kc_codes=kc_codes,
-        inprogress_question_ids=inprogress_question_ids,
+        finished_question_ids=finished_question_ids,
         allowed_lesson_ids=allowed_lesson_ids,
-        exclude_answer_bearing=exclude_answer_bearing,
     )
     if not query.strip():
         return []

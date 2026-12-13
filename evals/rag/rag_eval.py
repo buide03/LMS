@@ -21,7 +21,7 @@ from lms.agent.rag.retrieve import (
     _read_candidates,
     retrieve,
 )
-from lms.content.schemas import LessonPack, SolutionItem
+from lms.content.schemas import LessonPack, SolutionApproval, SolutionItem
 from lms.core.db import get_engine
 
 CORPUS = Path(__file__).with_name("corpus.json")
@@ -70,8 +70,12 @@ def _load_corpus() -> list[tuple[LessonPack, list[SolutionItem], dict[str, str]]
                 "sections": sections,
             }
         )
+        approval = SolutionApproval(
+            answer_source="book_solution", answer_checked=False, cross_check_agree=None
+        )
         solutions = [
-            SolutionItem.model_validate(item) for item in lesson.get("solutions", [])
+            SolutionItem(**item, approval=approval)
+            for item in lesson.get("solutions", [])
         ]
         corpus.append((pack, solutions, queries))
     return corpus
@@ -119,7 +123,7 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
         fts = []
         hybrid = []
         filters = _filters(
-            courseid=courseid, scope="whole_course", inprogress_question_ids=[]
+            courseid=courseid, scope="whole_course", finished_question_ids=[]
         )
         attempt_count = 0
         answer_leaks = 0
@@ -140,27 +144,29 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
                             courseid=courseid,
                             scope="whole_course",
                             top_k=RERANK_LIMIT,
-                            inprogress_question_ids=[],
+                            finished_question_ids=[],
                             engine=engine,
                             embedder=embedder,
                             reranker=reranker,
                         )
                     ]
                 )
-            active_ids = [solution.question_id for solution in solutions]
-            active_chunk_ids = {solution_ids[qid] for qid in active_ids}
             for solution in solutions:
                 attempt_count += 1
                 hits = retrieve(
                     solution.solution_md,
                     courseid=courseid,
                     scope="whole_course",
-                    inprogress_question_ids=active_ids,
+                    finished_question_ids=[
+                        qid for qid in solution_ids if qid != solution.question_id
+                    ],
                     engine=engine,
                     embedder=embedder,
                     reranker=reranker,
                 )
-                answer_leaks += sum(hit.chunk_id in active_chunk_ids for hit in hits)
+                answer_leaks += sum(
+                    hit.chunk_id == solution_ids[solution.question_id] for hit in hits
+                )
         return RagReport(
             query_count=len(expected),
             fts=_metrics(expected, fts),

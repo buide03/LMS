@@ -207,8 +207,7 @@ def _router() -> APIRouter:
             request.attempt_id,
             context.protected,
             context.lesson.lesson_id,
-            frozenset(context.lesson.inprogress_question_ids),
-            context.lesson.unmapped_active_questions,
+            frozenset(context.lesson.finished_question_ids),
             frozenset((book.cmid, book.lesson_id) for book in context.lesson.books),
         )
         if session.turns >= SESSION_TURN_LIMIT:

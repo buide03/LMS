@@ -189,6 +189,7 @@ def edit_question(
     grading: Grading | None = None,
     question_type: QuestionType | None = None,
     choices_text: str | None = None,
+    confirm_solution: bool = False,
 ) -> QuestionItem:
     if not stem.strip():
         raise ReviewError("Hãy nhập đề bài.")
@@ -239,6 +240,16 @@ def edit_question(
     answer = Answer(
         kind=kind, value=value, tolerance=tolerance if kind == "numeric" else None
     )
+    if source == "ai_generated" and (
+        confirm_solution
+        or (value or "") != (question.answer.value or "").strip()
+        or solution.strip() != (question.solution_md or "").strip()
+        or (
+            question_type == question.type == "numeric"
+            and answer.tolerance != question.answer.tolerance
+        )
+    ):
+        source = "teacher_review"
     if question_type == "short" and answer.kind != "none":
         if (comparable := matchable_short_answer(stem, answer)) is None:
             # Keep legacy short answers editable until a teacher changes their grading or answer.

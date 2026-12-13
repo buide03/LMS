@@ -75,7 +75,7 @@ class GetAttempt(ToolInput):
 _TOOL_MODELS = {
     "search_course_knowledge": (
         Search,
-        "Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải của câu đang làm dở tự động bị loại.",
+        "Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải bài tập chỉ có cho câu học sinh đã nộp và hiện không làm lại.",
     ),
     "get_lesson_section": (
         GetSection,
@@ -216,25 +216,18 @@ class TutorTools:
         books = {book.lesson_id: book.cmid for book in lesson.books}
         if lesson.lesson_id not in books and args.scope != "whole_course":
             raise MoodleError("NOT_FOUND")
-        untracked_attempt = (
-            ctx.protected
-            and ctx.attempt is not None
-            and ctx.attempt.question_id not in lesson.inprogress_question_ids
-        )
         chunks = await run_in_threadpool(
             retrieve,
             args.query,
             courseid=self.context.claims.courseid,
             scope=args.scope,
-            inprogress_question_ids=lesson.inprogress_question_ids,
+            finished_question_ids=lesson.finished_question_ids,
             current_lesson_id=lesson.lesson_id,
             source_types=args.source_types,
             kc_codes=args.kc_codes,
             top_k=args.top_k,
             lesson_order=list(books),
             allowed_lesson_ids=list(books),
-            exclude_answer_bearing=lesson.unmapped_active_questions
-            or untracked_attempt,
         )
         candidates = {chunk.lesson_id for chunk in chunks if chunk.lesson_ref.anchor}
 

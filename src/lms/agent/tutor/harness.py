@@ -3,10 +3,11 @@
 import asyncio
 from dataclasses import dataclass
 
+from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 
-from lms.agent.guards import output_guard
-from lms.agent.tutor.auth import TutorQuota
+from lms.agent.guards import leak_judge, output_guard
+from lms.agent.tutor.auth import QuotaExceeded, TutorQuota
 from lms.agent.tutor.context_builder import TurnContext
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
@@ -76,21 +77,42 @@ def _safe_reply(context: TurnContext) -> str:
     )
 
 
-async def _leak_checker(tools: TutorTools, answer: str) -> bool:
-    """Ask Moodle to compare against the private answer for the verified slot."""
+async def _leak_checker(tools: TutorTools, answer: str, quota: TutorQuota) -> bool:
+    """Check the verified slot before delivering any candidate text."""
     ctx = tools.context
-    assert ctx.request.attempt_id is not None and ctx.slot is not None
+    assert ctx.request.attempt_id is not None and ctx.slot is not None and ctx.attempt
+    scope = (ctx.request.attempt_id, ctx.slot, ctx.claims.userid, ctx.claims.cmid)
     try:
-        result = await tools.moodle.attempt_detail(
-            ctx.request.attempt_id,
-            ctx.slot,
-            ctx.claims.userid,
-            ctx.claims.cmid,
-            candidate=answer,
-        )
+        result = await tools.moodle.attempt_detail(*scope, candidate=answer)
     except MoodleError:
+        tools.audit.guard("G4", "answer_leak", "fallback", outcome="moodle_error")
         return True
-    return result.answer_leak is not False
+    if result.answer_leak is not None:
+        if result.answer_leak:
+            tools.audit.guard("G4", "answer_leak", "fallback")
+        return result.answer_leak
+
+    blocked = True
+    try:
+        reference = await tools.moodle.reference_solution(*scope)
+        if reference and reference.strip():
+            day = await run_in_threadpool(quota.check_budget)
+            blocked = await run_in_threadpool(
+                leak_judge.leaks_answer,
+                ctx.attempt.question_text,
+                reference,
+                answer,
+                lambda usage: quota.charge(day, usage),
+            )
+            outcome = "judged"
+        else:
+            outcome = "missing_reference"
+    except (MoodleError, llm.LLMError, QuotaExceeded, RedisError):
+        outcome = "error"
+    tools.audit.guard(
+        "G4", "answer_leak_judge", "fallback" if blocked else "allow", outcome=outcome
+    )
+    return blocked
 
 
 async def run_turn(
@@ -154,8 +176,7 @@ async def run_turn(
             continue
         if not response.text.strip():
             break
-        if ctx.protected and await _leak_checker(tools, response.text):
-            tools.audit.guard("G4", "answer_leak", "fallback")
+        if ctx.protected and await _leak_checker(tools, response.text, quota):
             fallback = _safe_reply(ctx)
             break
         if rules := output_guard.violations(response.text, tools.lesson_links):

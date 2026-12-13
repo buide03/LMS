@@ -34,8 +34,8 @@ class LessonContext(BaseModel):
     course_name: str
     module: Literal["book", "quiz"]
     books: list[CourseBook]
-    inprogress_question_ids: list[str]
-    unmapped_active_questions: bool
+    grade_level: Literal["6", "7", "8", "9"] | None = None
+    finished_question_ids: list[str] = Field(default_factory=list)
 
 
 class AttemptDetail(BaseModel):
@@ -50,6 +50,10 @@ class AttemptDetail(BaseModel):
     correct_answer: str | None = None
     solution: str | None = None
     answer_leak: bool | None = None
+
+
+class ReferenceSolution(BaseModel):
+    solution: str | None
 
 
 class MoodleClient:
@@ -125,3 +129,16 @@ class MoodleClient:
             cmid=cmid,
             **params,
         )
+
+    async def reference_solution(
+        self, attempt_id: int, slot: int, userid: int, cmid: int
+    ) -> str | None:
+        result = await self._call(
+            "get_reference_solution",
+            ReferenceSolution,
+            attemptid=attempt_id,
+            slot=slot,
+            userid=userid,
+            cmid=cmid,
+        )
+        return result.solution

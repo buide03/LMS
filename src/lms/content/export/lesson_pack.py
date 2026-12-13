@@ -20,6 +20,7 @@ from lms.content.review.loader import ReviewSources, page_id
 from lms.content.review.readiness import Decisions, effective_tree, evaluate_readiness
 from lms.content.review.store import ReviewStore
 from lms.content.schemas import (
+    Answer,
     Block,
     BookTree,
     Chapter,
@@ -30,6 +31,7 @@ from lms.content.schemas import (
     LessonPackSection,
     QuestionItem,
     Section,
+    SolutionApproval,
     SolutionItem,
     WorkedExample,
 )
@@ -285,9 +287,31 @@ def _retained_solutions(path: Path, lesson_id: str) -> list[SolutionItem]:
     return [
         item
         for item in solutions
-        if item.lesson_id != lesson_id
+        if item.approval is not None
+        and item.approval.trusted
+        and item.lesson_id != lesson_id
         and not item.question_id.startswith(f"{lesson_id}.Q")
     ]
+
+
+def _without_answer(question: QuestionItem) -> QuestionItem:
+    stem = "\n\n".join(
+        [
+            question.stem_md,
+            *(f"{choice.key}. {choice.text_md}" for choice in question.choices),
+        ]
+    )
+    return question.model_copy(
+        update={
+            "type": "essay",
+            "grading": "manual",
+            "stem_md": stem,
+            "choices": [],
+            "answer": Answer(kind="none", value=None, tolerance=None),
+            "answer_source": "none",
+            "solution_md": None,
+        }
+    )
 
 
 def run_export(
@@ -338,16 +362,36 @@ def _publish(
             if not readiness[ref].ready:
                 skipped[ref] = readiness[ref].reasons
                 continue
-            questions = [
-                cast(
-                    QuestionItem,
-                    store.effective("question", item.question_id, snapshot=snapshot),
+            questions = []
+            approvals = {}
+            for original in sources.questions[ref]:
+                qid = original.question_id
+                decision = snapshot.get(("question", qid))
+                if decision is None or decision.status != "approved":
+                    continue
+                question = cast(QuestionItem, decision.payload)
+                check = sources.question_checks.get(qid)
+                same_solution = (
+                    question.stem_md,
+                    question.choices,
+                    question.answer,
+                    question.solution_md,
+                ) == (
+                    original.stem_md,
+                    original.choices,
+                    original.answer,
+                    original.solution_md,
                 )
-                for item in sources.questions[ref]
-                if (decision := snapshot.get(("question", item.question_id)))
-                is not None
-                and decision.status == "approved"
-            ]
+                approval = SolutionApproval(
+                    answer_source=question.answer_source,
+                    answer_checked=decision.answer_checked,
+                    cross_check_agree=check.agree if check and same_solution else None,
+                )
+                if approval.trusted:
+                    approvals[qid] = approval
+                else:
+                    question = _without_answer(question)
+                questions.append(question)
             assets = LessonAssets(
                 sources.work,
                 sources.work / "lessons" / ref,
@@ -387,6 +431,7 @@ def _publish(
                             lesson_id=ref,
                             solution_md=solution,
                             kc_codes=question.kc_codes,
+                            approval=approvals[question.question_id],
                         )
                     )
             for name, contents in assets.files.items():

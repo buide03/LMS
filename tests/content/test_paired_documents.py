@@ -550,13 +550,25 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
     assert [item.question_id for item in pack.worked_examples] == [
         item["question_id"] for item in examples
     ]
-    assert [
-        item["question_id"] for item in read_json(output / "solutions.json")
-    ] == pack.practice_question_ids
+    untrusted = [f"{LESSON}.Q{number:03}" for number in (2, 3, 5)]
+    assert [item["question_id"] for item in read_json(output / "solutions.json")] == [
+        qid for qid in pack.practice_question_ids if qid not in untrusted
+    ]
     xml = ElementTree.parse(output / "moodle" / f"{LESSON}.xml")
+    assert xml.findtext(".//tag/text[.='lms_leak_judge']") == "lms_leak_judge"
+    for qid in untrusted:
+        node = xml.find(f"question[idnumber='{qid}']")
+        assert node is not None
+        assert node.get("type") == "essay"
+        assert node.find("answer") is None
+        assert not node.findtext("generalfeedback/text")
+        assert not node.findtext("graderinfo/text")
+        assert "lms_solution_approved" not in [
+            tag.text for tag in node.findall("tags/tag/text")
+        ]
     assert len(xml.findall(".//idnumber")) == len(questions)
     assert (
-        xml.find(".//question[@type='essay']/graderinfo/text").text
+        xml.findtext(f"question[idnumber='{LESSON}.Q004']/generalfeedback/text")
         == "Lời giải thử lần một."
     )
     assert xml.find(".//questiontext/file").get("name") == f"{WORKSHEET}-p0003-b02.png"

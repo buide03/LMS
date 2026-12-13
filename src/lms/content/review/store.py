@@ -274,7 +274,7 @@ class ReviewStore:
             case QuestionItem():
                 source = cast(QuestionItem, baseline)
                 provenance_valid = value.answer_source == source.answer_source or (
-                    source.answer_source == "none"
+                    source.answer_source in {"none", "ai_generated"}
                     and value.answer_source == "teacher_review"
                 )
                 valid = (

@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import cast
 
 from lms.content.review.loader import ItemType, ReviewSources, lessons, page_id
-from lms.content.review.store import ReviewItem, requires_answer_check
-from lms.content.schemas import BookTree, Lesson, QuestionItem
+from lms.content.review.store import ReviewItem
+from lms.content.schemas import BookTree, Lesson
 
 Decisions = dict[tuple[ItemType, str], ReviewItem]
 
@@ -76,19 +76,9 @@ def _lesson_readiness(
     ):
         reasons.append("Bộ KC chưa được duyệt.")
 
-    approved_questions = 0
-    for original in questions:
-        item = decisions.get(("question", original.question_id))
-        if item is None or item.status != "approved":
-            continue
-        approved_questions += 1
-        question = cast(QuestionItem, item.payload)
-        if not item.answer_checked and (
-            requires_answer_check(original) or requires_answer_check(question)
-        ):
-            reasons.append(
-                f"Câu {question.question_id} đã duyệt nhưng chưa kiểm đáp án."
-            )
+    approved_questions = sum(
+        _approved(decisions, "question", question.question_id) for question in questions
+    )
     if not approved_questions:
         reasons.append("Chưa có câu hỏi được duyệt.")
     return LessonReadiness(

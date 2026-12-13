@@ -25,15 +25,16 @@
 namespace local_aitutor\external;
 
 use context_system;
-use core_text;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
+use core_tag_tag;
+use core_text;
 use invalid_parameter_exception;
+use local_aitutor\local\attempt_access;
 use mod_quiz\quiz_attempt;
-use moodle_exception;
 use question_attempt;
 use question_utils;
 
@@ -74,9 +75,6 @@ class get_attempt_detail extends external_api {
      * @return array Question attempt detail payload.
      */
     public static function execute(int $attemptid, int $slot, int $userid, int $cmid = 0, string $candidate = ''): array {
-        global $CFG;
-        require_once($CFG->dirroot . '/mod/quiz/locallib.php');
-
         $params = self::validate_parameters(self::execute_parameters(), [
             'attemptid' => $attemptid,
             'slot' => $slot,
@@ -89,25 +87,11 @@ class get_attempt_detail extends external_api {
         self::validate_context($systemcontext);
         require_capability('local/aitutor:manage', $systemcontext);
 
-        if (
-            $params['attemptid'] <= 0 || $params['slot'] <= 0 || $params['userid'] <= 0 || $params['cmid'] < 0
-            || ($params['candidate'] !== '' && ($params['cmid'] === 0 || core_text::strlen($params['candidate']) > 16000))
-        ) {
-            throw new invalid_parameter_exception('Invalid attemptid, slot, or userid.');
+        if ($params['candidate'] !== '' && ($params['cmid'] <= 0 || core_text::strlen($params['candidate']) > 16000)) {
+            throw new invalid_parameter_exception('Invalid quiz module or candidate reply.');
         }
 
-        $attemptobj = quiz_attempt::create($params['attemptid']);
-        if ((int) $attemptobj->get_userid() !== (int) $params['userid']) {
-            throw new moodle_exception('error_attempt_not_owned', 'local_aitutor');
-        }
-        if ($params['cmid'] > 0 && $params['cmid'] !== (int) $attemptobj->get_cmid()) {
-            throw new moodle_exception('error_tutor_scope', 'local_aitutor');
-        }
-
-        $slots = array_map('intval', $attemptobj->get_slots());
-        if (!in_array((int) $params['slot'], $slots, true)) {
-            throw new invalid_parameter_exception('Invalid question slot for attempt.');
-        }
+        $attemptobj = attempt_access::verify($params['attemptid'], $params['slot'], $params['userid'], $params['cmid']);
 
         $attemptstate = (string) $attemptobj->get_state();
         $qa = $attemptobj->get_question_attempt((int) $params['slot']);
@@ -152,14 +136,7 @@ class get_attempt_detail extends external_api {
                 $correctanswer = (string) $rightanswer;
             }
 
-            $generalfeedback = (string) ($question->generalfeedback ?? '');
-            if (trim($generalfeedback) !== '') {
-                $feedbackformat = $question->generalfeedbackformat ?? FORMAT_HTML;
-                $plainfeedback = trim(question_utils::to_plain_text($generalfeedback, $feedbackformat));
-                if ($plainfeedback !== '') {
-                    $solution = $plainfeedback;
-                }
-            }
+            $solution = attempt_access::solution($qa, true);
         }
 
         return [
@@ -257,16 +234,32 @@ class get_attempt_detail extends external_api {
      *
      * @param question_attempt $qa Verified question attempt.
      * @param string $candidate Tutor reply.
-     * @return bool|null Null when the correct answer is unavailable.
+     * @return bool|null Null when the slot needs semantic checking.
      */
     private static function detect_answer_leak(question_attempt $qa, string $candidate): ?bool {
+        $question = $qa->get_question();
+        $type = $question->get_type_name();
+        if (!in_array($type, ['multichoice', 'numerical', 'shortanswer', 'truefalse'], true)) {
+            return null;
+        }
+        if ($type === 'shortanswer') {
+            $tags = core_tag_tag::get_item_tags_array('core_question', 'question', $qa->get_question_id());
+            if (in_array('lms_leak_judge', $tags, true)) {
+                return null;
+            }
+        }
+        if ($type === 'numerical' || $type === 'shortanswer') {
+            $accepted = array_filter($question->answers, static fn($answer) => (float) $answer->fraction >= 1.0);
+            if (count($accepted) !== 1 || ($type === 'shortanswer' && str_contains(reset($accepted)->answer, '*'))) {
+                return null;
+            }
+        }
         $reply = self::normalise_answer($candidate);
         $answer = self::normalise_answer((string) $qa->get_right_answer_summary());
         if ($answer !== '' && preg_match('/(?<![\pL\pN])' . preg_quote($answer, '/') . '(?![\pL\pN])/u', $reply)) {
             return true;
         }
-        $question = $qa->get_question();
-        if ($question->get_type_name() === 'multichoice') {
+        if ($type === 'multichoice') {
             $correct = $qa->get_correct_response() ?? [];
             $indices = [];
             foreach ($correct as $key => $value) {
@@ -275,6 +268,9 @@ class get_attempt_detail extends external_api {
                 } else if ($value && preg_match('/^choice(\d+)$/', $key, $match)) {
                     $indices[] = (int) $match[1];
                 }
+            }
+            if (count($indices) !== 1) {
+                return null;
             }
             foreach ($indices as $index) {
                 if ($index >= 0 && $index < 26 && preg_match('/(?<![\pL\pN])' . chr(97 + $index) . '(?![\pL\pN])/u', $reply)) {

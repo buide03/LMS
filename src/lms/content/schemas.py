@@ -308,6 +308,26 @@ class LessonPack(BaseModel):
     content_hash: str
 
 
+class SolutionApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    answer_source: AnswerSource
+    answer_checked: bool
+    cross_check_agree: bool | None
+
+    @property
+    def trusted(self) -> bool:
+        match self.answer_source:
+            case "book_solution" | "book_answer_key":
+                return True
+            case "ai_generated":
+                return self.cross_check_agree is True
+            case "teacher_review":
+                return self.answer_checked
+            case "none":
+                return False
+
+
 class SolutionItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -316,6 +336,7 @@ class SolutionItem(BaseModel):
     kc_codes: list[str] = Field(default_factory=list)
     quiz_cmids: list[int] = Field(default_factory=list)
     lesson_id: str | None = None
+    approval: SolutionApproval | None = None
 
 
 LessonType = Literal["lesson", "practice", "chapter_review", "experiential"]
