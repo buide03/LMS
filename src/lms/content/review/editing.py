@@ -181,6 +181,7 @@ def edit_question(
     solution: str,
     codes: list[str],
     difficulty: Difficulty,
+    confirm_solution: bool = False,
 ) -> QuestionItem:
     if not stem.strip():
         raise ReviewError("Hãy nhập đề bài.")
@@ -193,6 +194,16 @@ def edit_question(
             source = "teacher_review"
         else:
             tolerance = None
+    elif source == "ai_generated" and (
+        confirm_solution
+        or (value, tolerance, solution.strip())
+        != (
+            question.answer.value,
+            question.answer.tolerance,
+            (question.solution_md or "").strip(),
+        )
+    ):
+        source = "teacher_review"
     return question.model_copy(
         update={
             "stem_md": stem,

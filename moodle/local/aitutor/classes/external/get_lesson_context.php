@@ -24,8 +24,9 @@
 
 namespace local_aitutor\external;
 
-use context_system;
 use context_module;
+use context_system;
+use core_course\customfield\course_handler;
 use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_multiple_structure;
@@ -129,7 +130,7 @@ class get_lesson_context extends external_api {
     }
 
     /**
-     * Add learner-visible books in course order and the private RAG exclusion scope.
+     * Add learner-visible books in course order and the RAG allow-list.
      *
      * @param array $result Basic mapped lesson.
      * @param int $userid Learner from the verified Tutor token.
@@ -177,40 +178,57 @@ class get_lesson_context extends external_api {
             }
         }
 
-        $sql = "SELECT DISTINCT qat.questionid, qbe.idnumber
+        $sql = "SELECT DISTINCT qat.questionid, qbe.idnumber, quiza.state
                   FROM {quiz_attempts} quiza
                   JOIN {quiz} q ON q.id = quiza.quiz
-             LEFT JOIN {question_attempts} qat ON qat.questionusageid = quiza.uniqueid
+                  JOIN {question_attempts} qat ON qat.questionusageid = quiza.uniqueid
              LEFT JOIN {question_versions} qv ON qv.questionid = qat.questionid
              LEFT JOIN {question_bank_entries} qbe ON qbe.id = qv.questionbankentryid
-                 WHERE quiza.userid = :userid AND q.course = :courseid
-                   AND quiza.state IN (:inprogress, :overdue)";
-        $active = $DB->get_recordset_sql($sql, [
+                 WHERE quiza.userid = :userid AND q.course = :courseid AND quiza.preview = 0
+                   AND quiza.state IN (:finished, :inprogress, :overdue)";
+        $attempts = $DB->get_recordset_sql($sql, [
             'userid' => $userid,
             'courseid' => $course->id,
+            'finished' => quiz_attempt::FINISHED,
             'inprogress' => quiz_attempt::IN_PROGRESS,
             'overdue' => quiz_attempt::OVERDUE,
         ]);
-        $ids = [];
-        $unmapped = false;
-        foreach ($active as $record) {
-            if ($record->questionid !== null) {
-                $ids[] = (string) $record->questionid;
-            }
+        $idsbystate = [];
+        foreach ($attempts as $record) {
+            $idsbystate[$record->state][] = (string) $record->questionid;
             if (trim((string) $record->idnumber) !== '') {
-                $ids[] = (string) $record->idnumber;
-            } else {
-                $unmapped = true;
+                $idsbystate[$record->state][] = (string) $record->idnumber;
             }
         }
-        $active->close();
+        $attempts->close();
+        $finished = array_diff(
+            $idsbystate[quiz_attempt::FINISHED] ?? [],
+            $idsbystate[quiz_attempt::IN_PROGRESS] ?? [],
+            $idsbystate[quiz_attempt::OVERDUE] ?? []
+        );
         return $result + [
             'course_name' => (string) $course->fullname,
+            'grade_level' => self::get_grade_level((int) $course->id),
             'module' => $cm->modname,
             'books' => $books,
-            'inprogress_question_ids' => array_values(array_unique($ids)),
-            'unmapped_active_questions' => $unmapped,
+            'finished_question_ids' => array_values(array_unique($finished)),
         ];
+    }
+
+    /**
+     * Read the explicit course grade, when configured as a text custom field.
+     *
+     * @param int $courseid Course ID.
+     * @return string|null Grade in the range 6 to 9.
+     */
+    private static function get_grade_level(int $courseid): ?string {
+        foreach (course_handler::create()->get_instance_data($courseid, true) as $data) {
+            if ($data->get('id') && $data->get_field()->get('shortname') === 'grade_level') {
+                $grade = trim((string) $data->get_value());
+                return in_array($grade, ['6', '7', '8', '9'], true) ? $grade : null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -268,6 +286,7 @@ class get_lesson_context extends external_api {
                 'Ordered sections belonging to the lesson'
             ),
             'course_name' => new external_value(PARAM_TEXT, 'Course name', VALUE_OPTIONAL),
+            'grade_level' => new external_value(PARAM_TEXT, 'Explicit course grade', VALUE_OPTIONAL, null, NULL_ALLOWED),
             'module' => new external_value(PARAM_ALPHA, 'Activity type', VALUE_OPTIONAL),
             'books' => new external_multiple_structure(
                 new external_single_structure([
@@ -277,12 +296,11 @@ class get_lesson_context extends external_api {
                 'Visible mapped books in course order',
                 VALUE_OPTIONAL
             ),
-            'inprogress_question_ids' => new external_multiple_structure(
+            'finished_question_ids' => new external_multiple_structure(
                 new external_value(PARAM_TEXT, 'Moodle question ID or imported idnumber'),
-                'Questions in active attempts in this course',
+                'Questions that the learner has submitted in this course and is not currently attempting',
                 VALUE_OPTIONAL
             ),
-            'unmapped_active_questions' => new external_value(PARAM_BOOL, 'Missing question idnumbers', VALUE_OPTIONAL),
         ]);
     }
 }

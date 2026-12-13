@@ -302,7 +302,7 @@ def test_readiness_requires_all_conditions_and_consumes_current_status(review_st
         db.execute(
             "UPDATE review_item SET answer_checked = 0 WHERE item_id = ?", (ai_ref,)
         )
-    assert result().reasons == [f"Câu {ai_ref} đã duyệt nhưng chưa kiểm đáp án."]
+    assert result().ready
     store.save("question", ai_ref, "rejected", reviewer=REVIEWER)
     assert result().ready
     store.save("question", question_ref, "rejected", reviewer=REVIEWER)

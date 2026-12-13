@@ -27,6 +27,7 @@ namespace local_aitutor\external;
 
 use context_system;
 use core_external\external_api;
+use core_tag_tag;
 use mod_quiz\quiz_attempt;
 
 defined('MOODLE_INTERNAL') || die();
@@ -56,9 +57,10 @@ final class get_attempt_detail_test extends \advanced_testcase {
     /**
      * Create a course, a student, and an in-progress attempt on a one-question quiz.
      *
+     * @param bool $usejudge Whether the export marked the question for semantic checking.
      * @return array Fixture: course, student, question, attemptid.
      */
-    private function create_fixture(): array {
+    private function create_fixture(bool $usejudge = false): array {
         $generator = $this->getDataGenerator();
         $course = $generator->create_course();
         $student = $generator->create_and_enrol($course, 'student');
@@ -77,6 +79,15 @@ final class get_attempt_detail_test extends \advanced_testcase {
             'questiontext' => ['text' => 'Name an amphibian that croaks.', 'format' => FORMAT_PLAIN],
             'generalfeedback' => ['text' => self::SOLUTION, 'format' => FORMAT_PLAIN],
         ]);
+        if ($usejudge) {
+            core_tag_tag::set_item_tags(
+                'core_question',
+                'question',
+                $question->id,
+                \context::instance_by_id($category->contextid),
+                ['lms_leak_judge']
+            );
+        }
         quiz_add_quiz_question($question->id, $quiz);
 
         $this->setUser($student);
@@ -187,6 +198,17 @@ final class get_attempt_detail_test extends \advanced_testcase {
 
         $safe = get_attempt_detail::execute($attemptid, 1, (int) $student->id, $cmid, 'What sound does it make?');
         $this->assertFalse($safe['answer_leak']);
+    }
+
+    /**
+     * A short answer marked for semantic checking delegates to G4.
+     */
+    public function test_marked_short_answer_requests_semantic_check(): void {
+        $this->resetAfterTest();
+        [, $student, , $attemptid] = $this->create_fixture(true);
+        $cmid = (int) quiz_attempt::create($attemptid)->get_cmid();
+        $result = get_attempt_detail::execute($attemptid, 1, (int) $student->id, $cmid, 'A toad is an amphibian.');
+        $this->assertNull($result['answer_leak']);
     }
 
     /**

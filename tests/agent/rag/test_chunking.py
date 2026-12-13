@@ -16,6 +16,7 @@ from lms.content.schemas import (
     LessonPack,
     LessonPackChapter,
     LessonPackSection,
+    SolutionApproval,
     SolutionItem,
     WorkedExample,
 )
@@ -97,6 +98,11 @@ def test_chunk_lesson_pack_produces_theory_example_and_solution_chunks() -> None
             solution_md="Ta có $\\frac{5}{6} = 0,8(3)$.",
             kc_codes=["G7.C2.L5.K2"],
             quiz_cmids=[345],
+            approval=SolutionApproval(
+                answer_source="book_solution",
+                answer_checked=False,
+                cross_check_agree=None,
+            ),
         )
     ]
 

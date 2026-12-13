@@ -49,7 +49,7 @@ final class services_test extends \advanced_testcase {
     }
 
     /**
-     * The restricted agent service contains only the three read-only functions.
+     * The restricted agent service contains only its read-only functions.
      */
     public function test_functions_are_read_only_and_in_service(): void {
         [$functions, $services] = $this->load_services();
@@ -57,6 +57,7 @@ final class services_test extends \advanced_testcase {
         $expected = [
             'local_aitutor_get_lesson_context',
             'local_aitutor_get_attempt_detail',
+            'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
         ];
         $this->assertEqualsCanonicalizing([...$expected, 'local_aitutor_get_token'], array_keys($functions));

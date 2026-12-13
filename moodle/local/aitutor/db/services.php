@@ -49,6 +49,14 @@ $functions = [
         'ajax' => false,
         'capabilities' => 'local/aitutor:manage',
     ],
+    'local_aitutor_get_reference_solution' => [
+        'classname' => 'local_aitutor\external\get_reference_solution',
+        'methodname' => 'execute',
+        'description' => 'Return the approved solution for the private Tutor output guard.',
+        'type' => 'read',
+        'ajax' => false,
+        'capabilities' => 'local/aitutor:manage',
+    ],
     'local_aitutor_get_enrolled_teachers' => [
         'classname' => 'local_aitutor\external\get_enrolled_teachers',
         'methodname' => 'execute',
@@ -64,6 +72,7 @@ $services = [
         'functions' => [
             'local_aitutor_get_lesson_context',
             'local_aitutor_get_attempt_detail',
+            'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
         ],
         'restrictedusers' => 1,

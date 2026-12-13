@@ -181,7 +181,7 @@ def chunk_solution(
 ) -> ChunkSpec | None:
     """Build a single answer-bearing chunk for an exercise solution."""
     content_md = solution.solution_md.strip()
-    if not content_md:
+    if not content_md or solution.approval is None or not solution.approval.trusted:
         return None
     metadata: dict[str, Any] = {
         "courseid": course_id,
@@ -190,6 +190,7 @@ def chunk_solution(
         "quiz_cmids": list(solution.quiz_cmids),
         "kc_codes": list(solution.kc_codes),
         "answer_bearing": True,
+        "solution_approved": True,
     }
     content_hash = compute_content_hash(
         course_id=course_id,

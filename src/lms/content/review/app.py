@@ -31,7 +31,6 @@ from lms.content.review.store import (
     ReviewError,
     ReviewStore,
     Status,
-    requires_answer_check,
 )
 from lms.content.schemas import (
     AnswerSource,
@@ -475,10 +474,10 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
             index=get_args(Difficulty).index(item.difficulty),
             format_func=DIFFICULTIES.__getitem__,
         )
-        needs_check = requires_answer_check(item) or requires_answer_check(
-            original[ref]
+        checked = st.checkbox("Đã kiểm đáp án")
+        confirm_solution = item.answer_source == "ai_generated" and st.checkbox(
+            "Giáo viên xác nhận lời giải có thể công bố"
         )
-        checked = needs_check and st.checkbox("Đã kiểm đáp án")
         decision = _decision(store, "question", ref)
     _save(
         store,
@@ -493,6 +492,7 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
             solution=solution,
             codes=codes,
             difficulty=difficulty,
+            confirm_solution=confirm_solution,
         ),
         checked=checked,
     )

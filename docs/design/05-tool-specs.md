@@ -32,7 +32,7 @@
 ```json
 [
 {"name":"search_course_knowledge",
- "description":"Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải của câu đang làm dở tự động bị loại.",
+ "description":"Tìm kiến thức trong tài liệu khoá học (lý thuyết, ví dụ mẫu, lời giải; transcript khi có video). Dùng khi cần kiến thức ngoài mục đang đọc hoặc kiến thức nền bài trước. Trả về tối đa top_k đoạn kèm lesson_ref và chunk_id. Lời giải bài tập chỉ có cho câu học sinh đã nộp và hiện không làm lại.",
  "strict":true,"eager_input_streaming":true,
  "input_schema":{"type":"object","additionalProperties":false,
   "properties":{
@@ -150,13 +150,15 @@
 - `local_aitutor_get_lesson_context(cmid)` trả `{courseid, cmid, lesson_id, title, sections:[{anchor,title}]}`.
   Mỗi anchor khác rỗng trong `lesson_map` định danh một mục của bài. Các mục được trả theo thứ tự ghi ánh xạ.
   Dòng anchor rỗng lưu tiêu đề bài. Nếu thiếu dòng này, Moodle dùng tên hoạt động khi có.
-  Khi agent truyền thêm `userid` từ JWT, Moodle trả tên khoá, loại hoạt động, các Book đã ánh xạ mà người học được xem theo thứ tự khoá, và tập mã câu hỏi đang làm. Với Quiz đã ánh xạ, các mục lấy từ Book hiển thị cùng bài. Mã câu hỏi lấy từ Moodle và `idnumber` đã import. Cờ `unmapped_active_questions` báo cho RAG loại toàn bộ lời giải nếu thiếu ánh xạ.
+  Khi agent truyền thêm `userid` từ JWT, Moodle trả tên khoá, lớp nếu được cấu hình, loại hoạt động, các Book đã ánh xạ mà người học được xem theo thứ tự khoá và `finished_question_ids`. Danh sách này chứa mã câu của chính học sinh đủ điều kiện tra cứu lời giải theo 03 §3.3. Với Quiz đã ánh xạ, các mục lấy từ Book hiển thị cùng bài.
 - `local_aitutor_get_attempt_detail(attemptid, slot, userid)` trả
   `{attempt_state, question_text, student_response, attempts_count, kc_codes, correct_answer, solution}`.
   Agent lấy `userid` từ `sub` của JWT đã xác thực. Moodle kiểm tra giá trị này với chủ lượt làm bài.
   Hai trường `correct_answer` và `solution` là `null` cho mọi trạng thái ngoài `finished`.
-  Khi đã nộp, chúng lần lượt lấy từ tóm tắt đáp án của Moodle và phản hồi chung của câu hỏi, nếu có.
+  Khi đã nộp, chúng lần lượt lấy từ tóm tắt đáp án của Moodle và phản hồi chung của câu hỏi, nếu có. Phản hồi nhập từ export cần tag `lms_solution_approved`.
   Agent truyền thêm `cmid` từ JWT để Moodle kiểm tra Quiz của lượt làm. Web service trả mã, loại câu hỏi và các lựa chọn trắc nghiệm theo thứ tự hiển thị. Sau khi sinh câu trả lời cho lượt chưa nộp, agent có thể gọi lại cùng phạm vi với `candidate`. Moodle trả `answer_leak` là `true`, `false` hoặc `null` khi không xác minh được. Tool của model không nhận tham số `candidate`.
+  Câu tự luận, câu có nhiều đáp án Moodle chấp nhận và câu trả lời ngắn có tag `lms_leak_judge` dùng kiểm tra ngữ nghĩa cho G4.
+- `local_aitutor_get_reference_solution(attemptid, slot, userid, cmid)` trả `{solution: string|null}` cho G4. Moodle yêu cầu tài khoản có quyền quản lý và được cấp quyền dùng `local_aitutor_service`. Hàm kiểm chủ lượt làm, Quiz và slot, rồi đọc phản hồi có tag `lms_solution_approved`. Guard gọi hàm này khi cờ so khớp là `null`.
 - `local_aitutor_get_enrolled_teachers(courseid)` trả danh sách `{userid, fullname, email, roles}`
   của các tài khoản giáo viên còn hoạt động và có ghi danh hiệu lực trong khoá.
 
@@ -214,6 +216,7 @@ Mọi tool kiểm `courseid` ∈ các course giáo viên dạy (từ JWT) — sa
 | `KcProposal` | KC (#9) | 02-content-pipeline §4.3 |
 | `QuestionItem` | Câu hỏi (#10) | 02-content-pipeline §4.4 |
 | `InputGuardVerdict` `{label: on_topic|off_topic|wellbeing|abuse|injection, confidence: low|medium|high}` | G2 | 03-tutor-harness §5 |
+| `LeakVerdict` `{leaks: bool, reason: hint_only|final_answer|copyable_solution|uncertain}` | G4 | 03-tutor-harness §5 |
 | `SessionSummary` `{summary, proposed_memories:[{type,kc_code,content,evidence,confidence}]}` | memory writer | 03-tutor-harness §4.2 |
 | `ClassReport` | báo cáo GV | 04-analytics-workflow §5.2 |
 | `JudgeVerdict` `{score_1_5, pass, reason}` | eval | 06-evals |

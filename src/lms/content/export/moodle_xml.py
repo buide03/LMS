@@ -158,12 +158,18 @@ def moodle_xml(
         _text(node, "idnumber", question.question_id)
         _answers(node, question, assets)
         tags = ET.SubElement(node, "tags")
-        for value in dict.fromkeys(
-            [
-                *(f"kc:{code}" for code in question.kc_codes),
-                f"lms_qid:{question.question_id}",
-            ]
-        ):
+        values = [
+            *(f"kc:{code}" for code in question.kc_codes),
+            f"lms_qid:{question.question_id}",
+        ]
+        if (question.solution_md or "").strip():
+            values.append("lms_solution_approved")
+        if question.type == "short" and question.answer_source in {
+            "ai_generated",
+            "teacher_review",
+        }:
+            values.append("lms_leak_judge")
+        for value in dict.fromkeys(values):
             _text(ET.SubElement(tags, "tag"), "text", value)
 
     ET.indent(quiz)

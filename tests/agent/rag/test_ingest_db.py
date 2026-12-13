@@ -32,6 +32,7 @@ from lms.content.schemas import (
     LessonPack,
     LessonPackChapter,
     LessonPackSection,
+    SolutionApproval,
     SolutionItem,
     WorkedExample,
 )
@@ -156,14 +157,19 @@ def _build_pack(
 
 
 def _sample_solutions(lesson_id: str = "toan7-t1.C2.L5") -> list[SolutionItem]:
+    approval = SolutionApproval(
+        answer_source="book_solution", answer_checked=False, cross_check_agree=None
+    )
     return [
         SolutionItem(
+            approval=approval,
             question_id=f"{lesson_id}.Q001",
             solution_md="Chia tử cho mẫu: $5 : 6 = 0,8(3)$.",
             kc_codes=["G7.C2.L5.K2"],
             quiz_cmids=[345],
         ),
         SolutionItem(
+            approval=approval,
             question_id=f"{lesson_id}.Q002",
             solution_md="Mẫu $20 = 2^2 \\cdot 5$ nên $\\frac{3}{20} = 0,15$ là số thập phân hữu hạn.",
             kc_codes=["G7.C2.L5.K1"],
@@ -346,6 +352,11 @@ def test_ingest_directory_prunes_removed_pack_without_reembedding_other_pack(
             solution_md="Lời giải câu Q001.",
             kc_codes=["G7.C2.L5.K2"],
             quiz_cmids=[345],
+            approval=SolutionApproval(
+                answer_source="book_solution",
+                answer_checked=False,
+                cross_check_agree=None,
+            ),
         )
     ]
 
@@ -431,7 +442,7 @@ def test_retrieve_filters_course_and_scope_in_both_branches(
         "current_lesson_id": "m-current",
         "lesson_order": ["z-before", "m-current", "a-after"],
         "scope": scope,
-        "inprogress_question_ids": [],
+        "finished_question_ids": [],
     }
     filters = _filters(**params)
     for statement in (
@@ -462,7 +473,7 @@ def test_retrieve_applies_source_and_kc_filters_and_builds_section_ref(
         "current_lesson_id": "m-current",
         "source_types": ["theory", "transcript"],
         "kc_codes": ["unknown", "G7.C2.L5.K1"],
-        "inprogress_question_ids": ["m-current.Q001"],
+        "finished_question_ids": ["m-current.Q001"],
     }
     query = "so thap phan"
     embedder = FakeEmbedder()
@@ -488,7 +499,7 @@ def test_retrieve_applies_source_and_kc_filters_and_builds_section_ref(
     assert hit.chunk_id == candidate.id
 
 
-def test_retrieve_hides_exact_solution_match_from_both_branches(
+def test_retrieve_shows_exact_solution_only_after_submission_in_both_branches(
     retrieval_corpus: Engine,
 ) -> None:
     blocked, other = _sample_solutions("m-current")
@@ -501,38 +512,43 @@ def test_retrieve_hides_exact_solution_match_from_both_branches(
         "source_types": ["solution"],
     }
 
-    unrestricted = _filters(**params, inprogress_question_ids=[])
-    restricted = _filters(**params, inprogress_question_ids=[blocked.question_id])
+    unattempted = _filters(**params, finished_question_ids=[])
+    submitted = _filters(**params, finished_question_ids=[blocked.question_id])
+    submitted_other = _filters(**params, finished_question_ids=[other.question_id])
     for build_statement in (_vector_query, _fts_query):
         request = query_vector if build_statement is _vector_query else query
-        before = _read_candidates(
-            retrieval_corpus, build_statement(unrestricted, request)
+        assert (
+            _read_candidates(retrieval_corpus, build_statement(unattempted, request))
+            == []
         )
-        after = _read_candidates(retrieval_corpus, build_statement(restricted, request))
-        assert before[0].content_md == query
-        assert query not in {hit.content_md for hit in after}
+        (hit,) = _read_candidates(retrieval_corpus, build_statement(submitted, request))
+        assert hit.content_md == query
+        other_hits = _read_candidates(
+            retrieval_corpus, build_statement(submitted_other, request)
+        )
+        assert query not in {hit.content_md for hit in other_hits}
         if build_statement is _vector_query:
-            assert [hit.content_md for hit in after] == [other.solution_md]
+            assert [hit.content_md for hit in other_hits] == [other.solution_md]
 
     (hit,) = retrieve(
         query,
         **params,
-        inprogress_question_ids=[blocked.question_id],
+        finished_question_ids=[blocked.question_id],
         engine=retrieval_corpus,
         embedder=embedder,
         reranker=FakeReranker(),
     )
-    assert hit.content_md == other.solution_md
+    assert hit.content_md == query
     assert hit.lesson_ref == LessonRef("section", None, "", "m-current")
 
-    # A non-answer-bearing worked example stays visible for an active question ID.
+    # A worked example stays visible with an empty submission allow-list.
     (example,) = retrieve(
         query,
         courseid=TEST_COURSE_ID,
         scope="current_lesson",
         current_lesson_id="m-current",
         source_types=["worked_example"],
-        inprogress_question_ids=["m-current.EX1"],
+        finished_question_ids=[],
         engine=retrieval_corpus,
         embedder=embedder,
         reranker=FakeReranker(),

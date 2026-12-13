@@ -70,7 +70,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 - Moodle lưu secret dùng chung ở cấu hình plugin `local_aitutor/jwt_secret`.
 - `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget giữ JWT trong bộ nhớ của trang, lấy mới trước lượt gửi khi đã hết hạn và thử lấy lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
 - Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
-  Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service chỉ công bố ba hàm đọc.
+  Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service công bố bốn hàm đọc, gồm hàm lấy lời giải tham chiếu cho guard.
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
 
 ## 7. Mô hình LLM

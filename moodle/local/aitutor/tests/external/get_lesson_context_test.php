@@ -25,6 +25,7 @@
 
 namespace local_aitutor\external;
 
+use core_course\customfield\course_handler;
 use core_external\external_api;
 
 defined('MOODLE_INTERNAL') || die();
@@ -140,18 +141,20 @@ final class get_lesson_context_test extends \advanced_testcase {
     }
 
     /**
-     * Quiz context uses the visible Book and active questions of the specified student.
+     * Quiz context uses the visible Book and submissions of the specified student.
      */
-    public function test_tutor_scope_includes_book_and_active_question_ids(): void {
+    public function test_tutor_scope_includes_book_and_finished_question_ids(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $generator = $this->getDataGenerator();
         $course = $generator->create_course();
         $student = $generator->create_and_enrol($course, 'student');
+        $other = $generator->create_and_enrol($course, 'student');
         $book = $generator->create_module('book', ['course' => $course->id]);
         $hidden = $generator->create_module('book', ['course' => $course->id, 'visible' => 0]);
         $quizgenerator = $generator->get_plugin_generator('mod_quiz');
         $quiz = $quizgenerator->create_instance(['course' => $course->id, 'sumgrades' => 1, 'grade' => 10]);
+        $retake = $quizgenerator->create_instance(['course' => $course->id, 'sumgrades' => 1, 'grade' => 10]);
         $this->add_map($course->id, 'lesson-1', $book->cmid, 'theory-1', 'Theory');
         $this->add_map($course->id, 'hidden', $hidden->cmid, 'theory-2', 'Hidden theory');
         $this->add_map($course->id, 'lesson-1', $quiz->cmid, '', 'Quiz');
@@ -163,8 +166,12 @@ final class get_lesson_context_test extends \advanced_testcase {
             'idnumber' => 'lesson-1.Q001',
         ]);
         quiz_add_quiz_question($question->id, $quiz);
+        quiz_add_quiz_question($question->id, $retake);
         $this->setUser($student);
-        $quizgenerator->create_attempt($quiz->id, $student->id);
+        $attempt = $quizgenerator->create_attempt($quiz->id, $student->id);
+        $this->setUser($other);
+        $otherattempt = $quizgenerator->create_attempt($quiz->id, $other->id);
+        \mod_quiz\quiz_attempt::create($otherattempt->id)->process_finish(time(), false);
         $this->setAdminUser();
 
         $result = get_lesson_context::execute((int) $quiz->cmid, (int) $student->id);
@@ -173,7 +180,40 @@ final class get_lesson_context_test extends \advanced_testcase {
         $this->assertSame($course->fullname, $result['course_name']);
         $this->assertSame([['cmid' => (int) $book->cmid, 'lesson_id' => 'lesson-1']], $result['books']);
         $this->assertSame([['anchor' => 'theory-1', 'title' => 'Theory']], $result['sections']);
-        $this->assertEqualsCanonicalizing([(string) $question->id, 'lesson-1.Q001'], $result['inprogress_question_ids']);
-        $this->assertFalse($result['unmapped_active_questions']);
+        $this->assertNull($result['grade_level']);
+        $this->assertSame([], $result['finished_question_ids']);
+
+        $this->setUser($student);
+        \mod_quiz\quiz_attempt::create($attempt->id)->process_finish(time(), false);
+        $this->setAdminUser();
+        $result = get_lesson_context::execute((int) $quiz->cmid, (int) $student->id);
+        $this->assertEqualsCanonicalizing([(string) $question->id, 'lesson-1.Q001'], $result['finished_question_ids']);
+
+        $this->setUser($student);
+        $quizgenerator->create_attempt($retake->id, $student->id);
+        $this->setAdminUser();
+        $result = get_lesson_context::execute((int) $quiz->cmid, (int) $student->id);
+        $this->assertSame([], $result['finished_question_ids']);
+    }
+
+    /**
+     * The course's explicit grade is independent of the lesson identifier.
+     */
+    public function test_lesson_context_returns_configured_course_grade(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator();
+        $fields = $generator->get_plugin_generator('core_customfield');
+        $category = $fields->create_category();
+        $fields->create_field(['categoryid' => $category->get('id'), 'shortname' => 'grade_level', 'type' => 'text']);
+        $course = $generator->create_course();
+        course_handler::create()->instance_form_save((object) ['id' => $course->id, 'customfield_grade_level' => '8']);
+        $student = $generator->create_and_enrol($course, 'student');
+        $book = $generator->create_module('book', ['course' => $course->id]);
+        $this->add_map($course->id, 'toan7.C1.L1', $book->cmid, '', 'Bài học');
+
+        $result = get_lesson_context::execute((int) $book->cmid, (int) $student->id);
+        $this->assertSame('8', $result['grade_level']);
+        $this->assertSame([], $result['finished_question_ids']);
     }
 }

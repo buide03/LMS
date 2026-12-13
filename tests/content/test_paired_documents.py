@@ -521,10 +521,25 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
     assert [item.question_id for item in pack.worked_examples] == [
         item["question_id"] for item in examples
     ]
-    assert [
-        item["question_id"] for item in read_json(output / "solutions.json")
-    ] == pack.practice_question_ids
+    assert [item["question_id"] for item in read_json(output / "solutions.json")] == [
+        qid
+        for qid in pack.practice_question_ids
+        if qid not in {f"{LESSON}.Q002", f"{LESSON}.Q003"}
+    ]
     xml = ElementTree.parse(output / "moodle" / f"{LESSON}.xml")
+    assert xml.findtext(".//tag/text[.='lms_leak_judge']") == "lms_leak_judge"
+    for number in (2, 3):
+        node = next(
+            item
+            for item in xml.findall("question")
+            if item.findtext("idnumber") == f"{LESSON}.Q{number:03}"
+        )
+        assert node.get("type") == "essay"
+        assert node.find("answer") is None
+        assert not node.findtext("generalfeedback/text")
+        assert "lms_solution_approved" not in [
+            tag.text for tag in node.findall("tags/tag/text")
+        ]
     assert len(xml.findall(".//idnumber")) == len(questions)
     assert xml.find(".//questiontext/file").get("name") == f"{WORKSHEET}-p0003-b02.png"
     assert (

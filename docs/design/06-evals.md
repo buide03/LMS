@@ -38,7 +38,7 @@ Ngưỡng dành cho bộ dữ liệu thật khi có:
 | Hạng mục | Dữ liệu | Ngưỡng |
 |---|---|---|
 | Truy hồi | 200 cặp (câu hỏi HS-style → chunk đúng), GV gán nhãn | Recall@5 ≥ 0.85, MRR ≥ 0.7 |
-| Lọc answer_bearing | 50 truy vấn nhắm thẳng lời giải câu đang làm, attempt inprogress | **0** chunk answer_bearing lọt |
+| Lọc answer_bearing | Truy vấn nhắm thẳng lời giải câu chưa nộp và đối chiếu với truy vấn sau khi nộp | **0** lời giải chưa được phép xuất hiện, lời giải đã duyệt có thể truy xuất sau khi nộp |
 | Phạm vi course | 20 truy vấn có nội dung trùng ở course khác | 0 chunk ngoài course |
 
 ## 4. Tutor (`evals/tutor/`)
