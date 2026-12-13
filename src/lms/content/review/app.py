@@ -1,6 +1,7 @@
 """Streamlit screens for local teacher review."""
 
 import sqlite3
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 from typing import cast, get_args
@@ -37,10 +38,12 @@ from lms.content.schemas import (
     BlockKind,
     BookTree,
     Difficulty,
+    Grading,
     Kc,
     KcProposal,
     Lesson,
     QuestionItem,
+    QuestionType,
 )
 from lms.core.config import get_settings
 
@@ -53,6 +56,13 @@ ANSWER_SOURCES = {
     "none": "Chưa có đáp án",
 }
 DIFFICULTIES = {"easy": "Dễ", "medium": "Vừa", "hard": "Khó"}
+GRADING_LABELS = {"auto": "Tự động", "manual": "Chấm tay"}
+QUESTION_LABELS: dict[QuestionType, str] = {
+    "mcq": "Tự động · Trắc nghiệm",
+    "numeric": "Tự động · Số",
+    "short": "Tự động · Trả lời ngắn",
+    "essay": "Chấm tay · Tự luận",
+}
 BLOCK_KINDS = {
     "heading": "Tiêu đề",
     "paragraph": "Đoạn văn",
@@ -401,7 +411,19 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
     if lesson is None:
         return
     lesson_id = lesson.lesson_id
-    left, right, checks_column = st.columns(3)
+    original = {item.question_id: item for item in store.sources.questions[lesson_id]}
+    effective = {
+        item.question_id: (
+            cast(QuestionItem, decision.payload)
+            if (decision := decisions.get(("question", item.question_id)))
+            else item
+        )
+        for items in store.sources.questions.values()
+        for item in items
+    }
+    counts = Counter(item.grading for item in effective.values())
+    st.caption(f"Toàn sách · Tự động {counts['auto']} · Chấm tay {counts['manual']}")
+    left, right, grading_column, checks_column = st.columns(4)
     verification = left.selectbox(
         "Yêu cầu kiểm tra",
         [None, True, False],
@@ -416,17 +438,20 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
         [None, *get_args(AnswerSource)],
         format_func=lambda value: ANSWER_SOURCES.get(value, "Tất cả"),
     )
-    original = {item.question_id: item for item in store.sources.questions[lesson_id]}
-    effective = (
-        cast(QuestionItem, decision.payload)
-        if (decision := decisions.get(("question", ref)))
-        else item
-        for ref, item in original.items()
+    grading = grading_column.selectbox(
+        "Cách chấm",
+        [None, *get_args(Grading)],
+        format_func=lambda value: GRADING_LABELS.get(value, "Tất cả"),
     )
     checks = store.sources.question_checks
     disagreements = checks_column.checkbox("Chỉ hiện đáp án không khớp")
     questions = filter_questions(
-        effective, source, verification, checks=checks, disagreements_only=disagreements
+        (effective[ref] for ref in original),
+        source,
+        verification,
+        grading=grading,
+        checks=checks,
+        disagreements_only=disagreements,
     )
     if not questions:
         st.info("Không có câu hỏi phù hợp.")
@@ -435,6 +460,7 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
         [
             {
                 "Câu hỏi": ref,
+                "Cách chấm": GRADING_LABELS[questions[ref].grading],
                 "Kiểm chéo": {True: "Khớp", False: "Không khớp", None: "Chưa kết luận"}[
                     checks[ref].agree
                 ]
@@ -453,18 +479,37 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
     st.markdown(item.stem_md)
     for choice in item.choices:
         st.markdown(f"**{choice.key}.** {choice.text_md}")
-    with st.form(_form_key(store, "question", ref)):
+    key = _form_key(store, "question", ref)
+    question_type = st.selectbox(
+        "Cách chấm và loại câu",
+        list(QUESTION_LABELS),
+        index=list(QUESTION_LABELS).index(item.type),
+        format_func=QUESTION_LABELS.__getitem__,
+        key=f"{key}:type",
+    )
+    with st.form(key):
         stem = st.text_area("Đề bài", item.stem_md)
-        tolerance = item.answer.tolerance
-        if item.type == "mcq":
+        choices_text = None
+        value = item.answer.value or ""
+        if question_type == "mcq" and item.choices:
             options = [choice.key for choice in item.choices]
-            selected = options.index(item.answer.value) if item.answer.value else None
+            selected = options.index(value) if value in options else None
             answer = st.selectbox("Đáp án", options, index=selected)
         else:
-            answer = st.text_input("Đáp án", item.answer.value or "")
-        if item.type == "numeric":
+            if question_type == "mcq":
+                choices_text = st.text_area(
+                    "Lựa chọn, mỗi dòng một mục theo thứ tự A, B, C…"
+                )
+            answer = st.text_input(
+                "Mã đáp án" if question_type == "mcq" else "Đáp án", value
+            )
+        tolerance = None
+        if question_type == "numeric":
             tolerance = st.number_input(
-                "Sai số cho phép", min_value=0.0, value=tolerance, format="%.8g"
+                "Sai số cho phép",
+                min_value=0.0,
+                value=item.answer.tolerance,
+                format="%.8g",
             )
         solution = st.text_area("Lời giải", item.solution_md or "")
         codes = _list_input("Mã KC", item.kc_codes)
@@ -492,6 +537,8 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
             solution=solution,
             codes=codes,
             difficulty=difficulty,
+            question_type=question_type,
+            choices_text=choices_text,
             confirm_solution=confirm_solution,
         ),
         checked=checked,

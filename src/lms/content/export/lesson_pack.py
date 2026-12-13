@@ -304,6 +304,7 @@ def _without_answer(question: QuestionItem) -> QuestionItem:
     return question.model_copy(
         update={
             "type": "essay",
+            "grading": "manual",
             "stem_md": stem,
             "choices": [],
             "answer": Answer(kind="none", value=None, tolerance=None),

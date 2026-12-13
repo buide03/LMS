@@ -269,6 +269,43 @@ def test_edit_missing_answer(review_store, question_type, answer_kind, answer_va
     assert row.payload == edited
 
 
+def test_review_can_reclassify_legacy_question_and_filter_effective_grading(
+    review_store,
+):
+    source = review_store.sources.questions[LESSON_ID][0]
+    edits = {
+        "stem": "Giải thích kết quả.",
+        "value": "5",
+        "tolerance": None,
+        "solution": "Lời giải tổng hợp.",
+        "codes": source.kc_codes,
+        "difficulty": source.difficulty,
+    }
+    assert source.grading == "auto"
+    manual = edit_question(source, **edits, grading="manual", question_type="essay")
+    assert manual.type == "essay" and manual.grading == "manual"
+    row = review_store.save(
+        "question", source.question_id, "draft", reviewer=REVIEWER, payload=manual
+    )
+    assert filter_questions([row.payload], None, None, grading="manual") == {
+        source.question_id: manual
+    }
+    assert filter_questions([row.payload], None, None, grading="auto") == {}
+    restored = edit_question(manual, **edits, grading="auto", question_type="numeric")
+    assert restored.type == "numeric" and restored.answer.kind == "numeric"
+    legacy = manual.model_dump(exclude={"grading"})
+    assert QuestionItem.model_validate(legacy).grading == "manual"
+    with pytest.raises(ReviewError, match="Chấm tay"):
+        edit_question(source, **edits, grading="manual", question_type="short")
+    with pytest.raises(ReviewError, match="có thể so khớp"):
+        edit_question(manual, **(edits | {"value": "1 hoặc 2"}), question_type="short")
+    created = edit_question(
+        manual, **(edits | {"value": "b"}), question_type="mcq", choices_text="4\n5"
+    )
+    assert [choice.key for choice in created.choices] == ["A", "B"]
+    assert created.answer.value == "B"
+
+
 def test_readiness_requires_all_conditions_and_consumes_current_status(review_store):
     store = review_store
     sources = store.sources

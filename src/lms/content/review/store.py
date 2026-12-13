@@ -188,6 +188,13 @@ class ReviewStore:
                 payload if isinstance(payload, dict) else payload.model_dump()
             )
             self._validate_identity(item_id, value, baseline)
+            if (
+                status == "approved"
+                and isinstance(value, QuestionItem)
+                and value.grading == "auto"
+                and value.answer.kind == "none"
+            ):
+                raise ReviewError("Hãy nhập đáp án trước khi duyệt câu chấm tự động.")
 
             checked = (
                 status == "approved"

@@ -48,7 +48,7 @@ require_once($CFG->dirroot . '/mod/quiz/locallib.php');
  * @covers     \local_aitutor\external\get_reference_solution
  */
 final class get_reference_solution_test extends \advanced_testcase {
-    /** @var string Synthetic solution in the question's general feedback. */
+    /** @var string Synthetic solution in the essay's grading information. */
     private const SOLUTION = 'Group the first two and last two terms.';
 
     /**
@@ -56,9 +56,10 @@ final class get_reference_solution_test extends \advanced_testcase {
      *
      * @param bool $approved Whether to add the approval tag.
      * @param bool $listed Whether to authorise the user for the restricted service.
+     * @param bool $legacyfeedback Whether the solution is stored as general feedback.
      * @return int[] Quiz attempt ID, student ID, and quiz course module ID.
      */
-    private function create_fixture(bool $approved, bool $listed = true): array {
+    private function create_fixture(bool $approved, bool $listed = true, bool $legacyfeedback = false): array {
         global $DB;
         $this->resetAfterTest();
         $this->setAdminUser();
@@ -72,7 +73,8 @@ final class get_reference_solution_test extends \advanced_testcase {
         $question = $qgen->create_question('essay', null, [
             'category' => $category->id,
             'questiontext' => ['text' => 'Prove that four consecutive integers have an even sum.', 'format' => FORMAT_PLAIN],
-            'generalfeedback' => ['text' => self::SOLUTION, 'format' => FORMAT_PLAIN],
+            'generalfeedback' => ['text' => $legacyfeedback ? self::SOLUTION : '', 'format' => FORMAT_PLAIN],
+            'graderinfo' => ['text' => $legacyfeedback ? '' : self::SOLUTION, 'format' => FORMAT_PLAIN],
         ]);
         $tags = ['lms_qid:lesson-1.Q001'];
         if ($approved) {
@@ -121,9 +123,17 @@ final class get_reference_solution_test extends \advanced_testcase {
     }
 
     /**
-     * General feedback without the approval tag cannot be used by the guard.
+     * The guard also reads approved general feedback from earlier exports.
      */
-    public function test_hides_unapproved_feedback(): void {
+    public function test_returns_approved_legacy_feedback(): void {
+        [$attemptid, $userid, $cmid] = $this->create_fixture(true, legacyfeedback: true);
+        $this->assertSame(self::SOLUTION, get_reference_solution::execute($attemptid, 1, $userid, $cmid)['solution']);
+    }
+
+    /**
+     * Grading information without the approval tag cannot be used by the guard.
+     */
+    public function test_hides_unapproved_graderinfo(): void {
         [$attemptid, $userid, $cmid] = $this->create_fixture(false);
         $this->assertNull(get_reference_solution::execute($attemptid, 1, $userid, $cmid)['solution']);
     }

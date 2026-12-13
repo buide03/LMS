@@ -245,7 +245,7 @@ class export_bundle {
      * Read exported Moodle XML and normalize idnumbers from the LMS tags.
      *
      * @param string $path Moodle XML file.
-     * @return array Question XML fragments and KC tags indexed by LMS question ID.
+     * @return array Ordered question XML fragments and metadata indexed by LMS question ID.
      */
     private static function read_questions(string $path): array {
         $document = new DOMDocument();
@@ -257,6 +257,7 @@ class export_bundle {
             throw new InvalidArgumentException("Moodle XML không hợp lệ: {$path}.");
         }
         $questions = [];
+        $difficultyorder = ['easy' => 0, 'medium' => 1, 'hard' => 2];
         foreach ($document->documentElement->childNodes as $node) {
             if (
                 !$node instanceof DOMElement || $node->tagName !== 'question'
@@ -264,17 +265,25 @@ class export_bundle {
             ) {
                 continue;
             }
-            if (!in_array($node->getAttribute('type'), ['multichoice', 'numerical', 'shortanswer', 'essay'], true)) {
+            $type = $node->getAttribute('type');
+            if (!in_array($type, ['multichoice', 'numerical', 'shortanswer', 'essay'], true)) {
                 throw new InvalidArgumentException("Loại câu hỏi không được hỗ trợ trong {$path}.");
             }
             $ids = [];
             $codes = [];
+            $difficulty = null;
             foreach ($node->getElementsByTagName('tag') as $tag) {
                 $value = trim($tag->textContent);
                 if (str_starts_with($value, 'lms_qid:')) {
                     $ids[] = substr($value, 8);
                 } else if (str_starts_with($value, 'kc:')) {
                     $codes[] = substr($value, 3);
+                } else if (str_starts_with($value, 'lms_difficulty:')) {
+                    $label = substr($value, strlen('lms_difficulty:'));
+                    if ($difficulty !== null || !isset($difficultyorder[$label])) {
+                        throw new InvalidArgumentException("Tag độ khó không hợp lệ trong {$path}.");
+                    }
+                    $difficulty = $difficultyorder[$label];
                 }
             }
             $qid = $ids[0] ?? null;
@@ -295,11 +304,42 @@ class export_bundle {
             } else {
                 $idnumber->textContent = $qid;
             }
-            $questions[$qid] = ['xml' => $document->saveXML($node), 'kcs' => array_unique($codes)];
+            $answers = null;
+            $graderinfo = null;
+            if ($type === 'shortanswer' && $difficulty !== null) {
+                $answers = [];
+                foreach ($node->getElementsByTagName('answer') as $answer) {
+                    $answers[] = trim($answer->getElementsByTagName('text')->item(0)?->textContent ?? '');
+                }
+            } else if ($type === 'essay') {
+                $feedback = $node->getElementsByTagName('generalfeedback')->item(0);
+                $grader = $node->getElementsByTagName('graderinfo')->item(0);
+                if ($feedback !== null && $grader === null) {
+                    $grader = $document->createElement('graderinfo');
+                    $grader->setAttribute('format', $feedback->getAttribute('format') ?: 'html');
+                    while ($feedback->firstChild !== null) {
+                        $grader->appendChild($feedback->firstChild);
+                    }
+                    $node->appendChild($grader);
+                }
+                if ($feedback !== null) {
+                    $node->removeChild($feedback);
+                }
+                $graderinfo = trim($grader?->getElementsByTagName('text')->item(0)?->textContent ?? '');
+            }
+            $questions[$qid] = [
+                'xml' => $document->saveXML($node),
+                'kcs' => array_unique($codes),
+                'type' => $type,
+                'difficulty' => $difficulty ?? count($difficultyorder),
+                'answers' => $answers,
+                'graderinfo' => $graderinfo,
+            ];
         }
         if (!$questions) {
             throw new InvalidArgumentException("Không có câu hỏi trong {$path}.");
         }
+        uasort($questions, static fn(array $left, array $right): int => $left['difficulty'] <=> $right['difficulty']);
         return $questions;
     }
 }

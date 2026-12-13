@@ -89,7 +89,8 @@ final class get_reference_solution extends external_api {
             throw new invalid_parameter_exception('A quiz course module is required.');
         }
         $attempt = attempt_access::verify($params['attemptid'], $params['slot'], $params['userid'], $params['cmid']);
-        return ['solution' => attempt_access::solution($attempt->get_question_attempt($params['slot']))];
+        $solution = attempt_access::solution($attempt->get_question_attempt($params['slot']), allowgraderinfo: true);
+        return ['solution' => $solution];
     }
 
     /**

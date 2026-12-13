@@ -1,8 +1,10 @@
 """Transform review candidates before SQLite validates and stores them."""
 
 from dataclasses import dataclass
+from string import ascii_uppercase
 from typing import Literal
 
+from lms.content.grading import matchable_short_answer
 from lms.content.ocr import OCRArtifact
 from lms.content.review.loader import ReviewSources
 from lms.content.review.store import ReviewError
@@ -10,11 +12,14 @@ from lms.content.schemas import (
     Answer,
     BlockKind,
     BookTree,
+    Choice,
     Difficulty,
+    Grading,
     Kc,
     KcProposal,
     Lesson,
     QuestionItem,
+    QuestionType,
     Section,
 )
 
@@ -181,33 +186,91 @@ def edit_question(
     solution: str,
     codes: list[str],
     difficulty: Difficulty,
+    grading: Grading | None = None,
+    question_type: QuestionType | None = None,
+    choices_text: str | None = None,
     confirm_solution: bool = False,
 ) -> QuestionItem:
     if not stem.strip():
         raise ReviewError("Hãy nhập đề bài.")
-    kind = question.answer.kind
-    source = question.answer_source
-    if kind == "none":
-        value = (value or "").strip() or None
-        if value is not None:
-            kind = {"mcq": "choice", "numeric": "numeric"}.get(question.type, "text")
-            source = "teacher_review"
+    if question_type is None:
+        if grading == "manual":
+            question_type = "essay"
+        elif grading == "auto" and question.type == "essay":
+            question_type = "short"
         else:
-            tolerance = None
-    elif source == "ai_generated" and (
+            question_type = question.type
+    grading = grading or ("manual" if question_type == "essay" else "auto")
+    if (question_type == "essay") != (grading == "manual"):
+        raise ReviewError("Chấm tay yêu cầu loại Tự luận.")
+    choices: list[Choice] = []
+    if question_type == "mcq":
+        choices = question.choices
+        if choices_text is not None:
+            options = [
+                line.strip() for line in choices_text.splitlines() if line.strip()
+            ]
+            if not 2 <= len(options) <= len(ascii_uppercase):
+                raise ReviewError(
+                    "Hãy nhập từ 2 đến 26 lựa chọn, mỗi lựa chọn một dòng."
+                )
+            choices = [
+                Choice(key=key, text_md=text)
+                for key, text in zip(ascii_uppercase, options)
+            ]
+    elif grading == "manual" and question.choices:
+        stem = "\n\n".join(
+            [stem, *(f"{item.key}. {item.text_md}" for item in question.choices)]
+        )
+    kind = "none"
+    source = question.answer_source
+    value = (value or "").strip() or None
+    if value is not None:
+        if question_type == "mcq":
+            kind = "choice"
+            value = value.upper()
+        elif question_type == "numeric":
+            kind = "numeric"
+        else:
+            kind = "expression" if question.answer.kind == "expression" else "text"
+        if source == "none":
+            source = "teacher_review"
+    elif source != "none":
+        raise ReviewError("Hãy nhập đáp án.")
+    answer = Answer(
+        kind=kind, value=value, tolerance=tolerance if kind == "numeric" else None
+    )
+    if source == "ai_generated" and (
         confirm_solution
-        or (value, tolerance, solution.strip())
-        != (
-            question.answer.value,
-            question.answer.tolerance,
-            (question.solution_md or "").strip(),
+        or (value or "") != (question.answer.value or "").strip()
+        or solution.strip() != (question.solution_md or "").strip()
+        or (
+            question_type == question.type == "numeric"
+            and answer.tolerance != question.answer.tolerance
         )
     ):
         source = "teacher_review"
-    return question.model_copy(
-        update={
+    if question_type == "short" and answer.kind != "none":
+        if (comparable := matchable_short_answer(stem, answer)) is None:
+            # Keep legacy short answers editable until a teacher changes their grading or answer.
+            if (
+                question.type != "short"
+                or answer != question.answer
+                or stem != question.stem_md
+            ):
+                raise ReviewError(
+                    "Hãy nhập một đáp án ngắn có thể so khớp hoặc chọn chấm tay."
+                )
+        else:
+            answer = comparable
+    return QuestionItem.model_validate(
+        question.model_dump()
+        | {
             "stem_md": stem,
-            "answer": Answer(kind=kind, value=value, tolerance=tolerance),
+            "type": question_type,
+            "grading": grading,
+            "choices": [choice.model_dump() for choice in choices],
+            "answer": answer.model_dump(),
             "answer_source": source,
             "solution_md": solution or None,
             "kc_codes": codes,

@@ -28,6 +28,7 @@ use core_tag_tag;
 use invalid_parameter_exception;
 use mod_quiz\quiz_attempt;
 use moodle_exception;
+use qtype_essay_question;
 use question_attempt;
 use question_utils;
 
@@ -73,16 +74,18 @@ final class attempt_access {
      *
      * @param question_attempt $qa Verified question attempt.
      * @param bool $allowlocalfeedback Whether to allow feedback authored directly in Moodle.
+     * @param bool $allowgraderinfo Whether the private guard may read an approved essay reference.
      * @return string|null Plain text feedback, if allowed and present.
      */
-    public static function solution(question_attempt $qa, bool $allowlocalfeedback = false): ?string {
+    public static function solution(
+        question_attempt $qa,
+        bool $allowlocalfeedback = false,
+        bool $allowgraderinfo = false,
+    ): ?string {
         $question = $qa->get_question();
-        $feedback = trim((string) ($question->generalfeedback ?? ''));
-        if ($feedback === '') {
-            return null;
-        }
         $tags = core_tag_tag::get_item_tags_array('core_question', 'question', $qa->get_question_id());
-        if (!in_array('lms_solution_approved', $tags, true)) {
+        $approved = in_array('lms_solution_approved', $tags, true);
+        if (!$approved) {
             if (!$allowlocalfeedback) {
                 return null;
             }
@@ -92,7 +95,16 @@ final class attempt_access {
                 }
             }
         }
-        $plain = trim(question_utils::to_plain_text($feedback, $question->generalfeedbackformat ?? FORMAT_HTML));
+        $feedback = trim((string) ($question->generalfeedback ?? ''));
+        $format = $question->generalfeedbackformat ?? FORMAT_HTML;
+        if ($approved && $allowgraderinfo && $question instanceof qtype_essay_question) {
+            $graderinfo = trim((string) $question->graderinfo);
+            if ($graderinfo !== '') {
+                $feedback = $graderinfo;
+                $format = $question->graderinfoformat ?? FORMAT_HTML;
+            }
+        }
+        $plain = trim(question_utils::to_plain_text($feedback, $format));
         return $plain !== '' ? $plain : null;
     }
 }

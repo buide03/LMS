@@ -313,6 +313,7 @@ def response(model, ref, messages):
         "numeric": ("numeric", "-1,25"),
         "mcq": ("choice", "C"),
         "short": ("text", "Hình tròn"),
+        "essay": ("text", "Hình tròn"),
     }[problem["type"]]
     return model.model_validate(
         {"answer": answer(kind, value), "solution_md": "Ta tính từng bước."}
@@ -393,7 +394,7 @@ def test_default_batches_all_lessons_and_uses_chapter_kcs(workspace, api):
     result = invoke()
     assert result.exit_code == 0, (result.output, result.exception)
     assert (
-        f"{LESSON} | type [numeric=5, short=1] | "
+        f"{LESSON} | type [essay=1, numeric=5] | "
         "answer_source [ai_generated=1, book_answer_key=4, book_solution=1] | cảnh báo 0"
     ) in result.output
     assert (
@@ -553,14 +554,14 @@ def test_numeric_solutions_keep_review_unit_done(workspace, api, sync):
     result = invoke(*args)
     assert result.exit_code == 0, (result.output, result.exception)
     assert (
-        f"{REVIEW} | type [mcq=1, numeric=2, short=2] | "
+        f"{REVIEW} | type [essay=1, mcq=1, numeric=2, short=1] | "
         "answer_source [ai_generated=4, none=1] | cảnh báo 3"
     ) in result.output
     rows = [QuestionItem.model_validate(row) for row in items(work, REVIEW)]
     assert [(row.type, row.answer.kind, row.answer_source) for row in rows] == [
         ("mcq", "choice", "ai_generated"),
         ("short", "expression", "ai_generated"),
-        ("short", "text", "ai_generated"),
+        ("essay", "text", "ai_generated"),
         ("numeric", "none", "none"),
         ("numeric", "numeric", "ai_generated"),
     ]
@@ -671,15 +672,108 @@ def test_extracts_book_solution_from_following_blocks(workspace, api):
 def test_question_prompts_use_vietnamese_answer_conventions():
     prompts = files("lms.content").joinpath("prompts")
     extract = prompts.joinpath("question_extract_vi.md").read_text(encoding="utf-8")
+    worksheet = prompts.joinpath("question_extract_worksheet_vi.md").read_text(
+        encoding="utf-8"
+    )
     solve = prompts.joinpath("question_solve_vi.md").read_text(encoding="utf-8")
     assert "Chỉ dùng numeric khi đáp án là đúng một số hữu hạn" in extract
-    assert "Dùng short khi đề hỏi từ hai đại lượng trở lên" in extract
-    assert "cặp nghiệm hay tập nghiệm" in extract
+    assert "một cặp nghiệm" in extract and "grading manual" in extract
+    assert "Liệt kê các ước của 36" in worksheet and "grading: manual" in worksheet
     assert "dấu phẩy cho số thập phân" in solve
     assert "dấu chấm phẩy" in solve and "$(2; 1)$" in solve
     assert "$(x; y) = (-13; -5)$" in solve
     assert "answer.kind là expression cho nghiệm, cặp số" in solve
     assert "text cho kết luận bằng lời" in solve and "Hệ vô nghiệm" in solve
+
+
+def test_pipeline_checks_automatic_grading_against_stem_and_answer(workspace, api):
+    _, work = workspace
+    cases = [
+        (
+            "Viết bốn số nguyên lẻ liên tiếp lớn hơn 97.",
+            "text",
+            "99; 101; 103; 105",
+            "essay",
+        ),
+        (
+            "Tìm ba phân số có mẫu 20 nằm giữa $1/4$ và $1/2$.",
+            "text",
+            "6/20; 7/20; 8/20",
+            "essay",
+        ),
+        ("Chứng minh tổng hai số lẻ là số chẵn.", "text", "Số chẵn", "essay"),
+        ("Giải thích vì sao $2+2=4$.", "numeric", "4", "essay"),
+        ("Liệt kê một số ứng dụng của tỉ lệ.", "text", "Bản đồ", "essay"),
+        ("Chọn hai đáp án đúng.", "text", "A và B", "essay"),
+        ("Vẽ một tam giác vuông.", "text", "Tam giác vuông", "essay"),
+        ("Dựng hình theo các điều kiện đã cho.", "text", "Hình vuông", "essay"),
+        (
+            "Chọn cách chia tiền công và lập luận để bảo vệ cách chia.",
+            "numeric",
+            "4",
+            "essay",
+        ),
+        (
+            "Liệt kê các ước của 36.",
+            "expression",
+            r"$\{36;1;2;3;4;6;9;12;18\}$",
+            "short",
+        ),
+        ("Sắp xếp $-1,5; 3; 2$ theo thứ tự giảm dần.", "text", "3; 2; -1,5", "short"),
+        ("Giải hệ phương trình.", "expression", "$(2; 1)$", "short"),
+        ("Rút gọn biểu thức.", "expression", "$2x+1$", "short"),
+        ("Tính $2+2$.", "numeric", "4", "numeric"),
+        ("Chọn kết quả của $1+2$.", "choice", "C", "mcq"),
+        ("Tìm giá trị cần điền.", "text", "Có thể chọn 1 hoặc 2.", "essay"),
+        ("Đề tình huống có nhiều cách thực hiện.", "numeric", "4", "essay"),
+    ]
+    blocks = [block(4, i, "exercise", stem) for i, (stem, *_) in enumerate(cases, 1)]
+    page(work, 4, blocks)
+    tree_path = work / "structure/tree.json"
+    tree = json.loads(tree_path.read_bytes())
+    tree["chapters"][0]["lessons"][3]["sections"][0]["block_ids"] = [
+        entry["id"] for entry in blocks
+    ]
+    write_json(tree_path, tree)
+
+    def parse(task, *, output_model, ref, **kwargs):
+        if task == "question_extract":
+            return output_model.model_validate(
+                {
+                    "items": [
+                        candidate(
+                            4, i, stem, question_type=question_type, grading=grading
+                        )
+                        for i, (stem, *_) in enumerate(cases, 1)
+                        for question_type, grading in [
+                            (
+                                "mcq"
+                                if i in {6, 15}
+                                else "numeric"
+                                if i in {10, 14}
+                                else "short",
+                                "manual" if i == 17 else "auto",
+                            )
+                        ]
+                    ]
+                }
+            )
+        _, kind, value, _ = cases[int(ref[-3:]) - 1]
+        return output_model.model_validate(
+            {"answer": answer(kind, value), "solution_md": "Lời giải tổng hợp."}
+        )
+
+    api.parse.side_effect = parse
+    assert invoke("--lesson", REVIEW, "--sync").exit_code == 0
+    rows = [QuestionItem.model_validate(row) for row in items(work, REVIEW)]
+    assert [(row.type, row.grading) for row in rows] == [
+        (expected, "manual" if expected == "essay" else "auto")
+        for _, _, _, expected in cases
+    ]
+    assert rows[9].answer.kind == rows[10].answer.kind == "text"
+    assert rows[9].answer.value == "1; 2; 3; 4; 6; 9; 12; 18; 36"
+    assert rows[10].answer.value == "3; 2; -1,5"
+    assert not rows[5].choices and "A." in rows[5].stem_md
 
 
 @pytest.mark.parametrize("value", ["0,5", "-1,25", "0.5", "+1e-2"])
