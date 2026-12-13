@@ -348,7 +348,16 @@ def _publish(
                 is not None
                 and decision.status == "approved"
             ]
-            assets = LessonAssets(sources.work, sources.work / "lessons" / ref)
+            assets = LessonAssets(
+                sources.work,
+                sources.work / "lessons" / ref,
+                source_books=frozenset(
+                    item.source.book_id
+                    for item in sources.questions[ref]
+                    if item.source.book_id is not None
+                    and item.source.book_id != tree.book_id
+                ),
+            )
             pack = _pack(
                 store,
                 snapshot,

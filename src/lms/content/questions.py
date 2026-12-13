@@ -3,10 +3,13 @@
 import json
 import logging
 import re
+import unicodedata
 from base64 import b64encode
 from collections import Counter
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from functools import cache, partial
 from hashlib import sha1, sha256
 from html import escape
@@ -17,13 +20,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
-from lms.content.books import BookConfig
+from lms.content.books import BookConfig, load_book, paired_exercises
+from lms.content.exercises import Exercise, worksheet_exercises, worksheet_filler
 from lms.content.figures import _FigureAsset, _Sidecar
+from lms.content.latex import normalize_latex
 from lms.content.manifest import (
     Manifest,
     QuestionsBatch,
     QuestionsBatchItem,
     QuestionsLesson,
+    QuestionTask,
     QuestionWarning,
     read_manifest,
     write_atomic,
@@ -40,6 +46,7 @@ from lms.content.schemas import (
     Difficulty,
     KcProposal,
     Lesson,
+    QuestionCheck,
     QuestionItem,
     QuestionType,
     Source,
@@ -51,15 +58,13 @@ from lms.core.config import Effort, get_settings
 
 EXTRACT = "question_extract"
 SOLVE = "question_solve"
+CHECK = "question_solve_check"
 STEP = "questions"
 QUESTION_KINDS = {"example", "practice", "application", "question", "exercise"}
 CONTEXT_KINDS = {"heading", "figure", "paragraph", "formula", "table"}
 SOLUTION = re.compile(
-    r"^[ \t]*(?:#{1,6}[ \t]+)?[*_]*Giải[*_]*[ \t]*[:.]?[ \t]*[*_]*[ \t]*\r?$",
-    re.IGNORECASE | re.MULTILINE,
-)
-SOLUTION_PREFIX = re.compile(
-    r"^[ \t]*(?:#{1,6}[ \t]+)?[*_]*Giải[*_]*[ \t]*[:.][*_]*[ \t]*",
+    r"^[ \t]*(?:#{1,6}[ \t]+)?[*_]*(?:Lời\s+)?Giải[*_]*[ \t]*"
+    r"(?:[:.][ \t]*[*_]*[ \t]*|\r?$)",
     re.IGNORECASE | re.MULTILINE,
 )
 ANSWER_IN_STEM = re.compile(
@@ -74,6 +79,11 @@ KEY_LABEL = re.compile(
 )
 KEY_PART = re.compile(r"(?:^|[\n;])[ \t]*([a-z])\)[ \t]*", re.IGNORECASE)
 QUESTION_LIST = TypeAdapter(list[QuestionItem])
+CHECK_LIST = TypeAdapter(list[QuestionCheck])
+EXAMPLE_HEADING = re.compile(
+    r"^(?:#{1,6}\s+)?[*_]*Ví dụ[*_]*\s*:[*_]*\s*", re.IGNORECASE
+)
+SOLUTION_LABEL = re.compile(r"\s*[*_]*(?:Lời\s+)?Giải\s*[:.]?[*_]*\s*", re.IGNORECASE)
 NO_ANSWER = Answer(kind="none", value=None, tolerance=None)
 logger = logging.getLogger(__name__)
 
@@ -111,13 +121,27 @@ class Solution(BaseModel):
     solution_md: str
 
 
+class SecondSolution(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    answer: Answer
+
+
 @dataclass(frozen=True)
 class LessonInput:
+    work: Path
+    book_id: str
     blocks: dict[str, Block]
     figures: dict[str, _FigureAsset]
     solutions: dict[str, str]
     kc_codes: set[str]
     message: str
+    exercises: dict[str, Exercise] | None = None
+
+    def figure_reference(self, figure: _FigureAsset) -> str:
+        if self.exercises is not None:
+            return f"figures/{self.book_id}/{Path(figure.asset).name}"
+        return figure.asset
 
 
 def _json(data: object) -> str:
@@ -160,10 +184,12 @@ def _figures(work: Path, page_no: int, contents: bytes) -> list[_FigureAsset]:
 
 def _lesson_input(
     work: Path,
+    book: BookConfig,
     chapter: Chapter,
     lesson: Lesson,
     read_page: Callable[[int], tuple[OCRArtifact, bytes]],
     read_kcs: Callable[[str], dict[str, str]],
+    target_lesson_id: str,
 ) -> LessonInput:
     sections = {
         block_id: section.title
@@ -196,31 +222,43 @@ def _lesson_input(
             if unit.lesson_type == "lesson":
                 kcs.update(read_kcs(unit.lesson_id))
     elif lesson.lesson_type == "lesson":
-        kcs = read_kcs(lesson.lesson_id)
+        kcs = read_kcs(target_lesson_id)
+
+    if book.kind == "exercises":
+        return _worksheet_input(work, book.book_id, blocks, figures, kcs)
+
+    if book.kind == "theory":
+        blocks = _theory_blocks(blocks)
 
     rows = []
     solution_parts: dict[str, list[str]] = {}
     example_id = None
     for block_id, block in blocks.items():
         text = block.text_md
+        if example_id is not None:
+            if marker := SOLUTION.match(text.lstrip()):
+                solution_parts.setdefault(example_id, []).append(
+                    text.lstrip()[marker.end() :].strip()
+                )
+                continue
+            if book.kind == "theory" and SOLUTION_LABEL.fullmatch(block.label or ""):
+                solution_parts.setdefault(example_id, []).append(text.strip())
+                continue
         if block.kind in QUESTION_KINDS or block.kind == "heading":
             example_id = None
         if example_id is not None:
             if example_id in solution_parts:
                 solution_parts[example_id].append(text.strip() or block.alt_text or "")
                 continue
-            start = text.lstrip()
-            if marker := SOLUTION.match(start) or SOLUTION_PREFIX.match(start):
-                solution_parts[example_id] = [start[marker.end() :].strip()]
-                continue
-            example_id = None
+            if book.kind != "theory":
+                example_id = None
         if block.kind not in QUESTION_KINDS | CONTEXT_KINDS:
             continue
         if block.kind == "example":
             if marker := SOLUTION.search(text):
                 solution_parts[block_id] = [text[marker.end() :].strip()]
                 text = text[: marker.start()].rstrip()
-            else:
+            if block_id not in solution_parts or book.kind == "theory":
                 example_id = block_id
         rows.append(
             {
@@ -241,11 +279,98 @@ def _lesson_input(
     for row in rows:
         row["book_solution"] = solutions.get(row["block_id"])
     return LessonInput(
+        work,
+        book.book_id,
         blocks,
         figures,
         solutions,
         set(kcs),
         "\n".join([_tag("blocks", rows), _tag("kcs", kcs)]),
+    )
+
+
+def _theory_blocks(blocks: dict[str, Block]) -> dict[str, Block]:
+    """Keep worked examples, including an example introduced by a separate heading."""
+    normalized = {}
+    follows_example_heading = False
+    for key, block in blocks.items():
+        text = block.text_md.strip()
+        label = (block.label or "").strip().strip("*_: ").casefold()
+        if block.kind == "heading":
+            marker = EXAMPLE_HEADING.match(text)
+            follows_example_heading = (
+                marker is not None
+                or label == "ví dụ"
+                or (text.strip("*_: ").casefold() == "ví dụ")
+            )
+            if follows_example_heading:
+                stem = text[marker.end() :] if marker else text
+                if stem and stem.strip("*_: ").casefold() != "ví dụ":
+                    block = block.model_copy(
+                        update={"kind": "example", "text_md": stem}
+                    )
+                    follows_example_heading = False
+        elif block.kind == "example" or (
+            text
+            and block.kind != "figure"
+            and (follows_example_heading or label == "ví dụ")
+        ):
+            block = block.model_copy(
+                update={"kind": "example", "label": block.label or "Ví dụ:"}
+            )
+            follows_example_heading = False
+        elif block.kind in QUESTION_KINDS:
+            block = block.model_copy(update={"kind": "paragraph"})
+        normalized[key] = block
+    return normalized
+
+
+def _worksheet_input(
+    work: Path,
+    book_id: str,
+    blocks: dict[str, Block],
+    figures: dict[str, _FigureAsset],
+    kcs: dict[str, str],
+) -> LessonInput:
+    exercises = {}
+    anchors = {}
+    rows = []
+    for index, exercise in enumerate(worksheet_exercises(blocks), 1):
+        if not exercise.lines:
+            raise QuestionsError(f"Câu {exercise.label} thiếu nội dung OCR.")
+        original = blocks[exercise.block_ids[0]]
+        key = f"{original.id}:{index}"
+        text = "\n".join(exercise.lines)
+        exercises[key] = exercise
+        anchors[key] = original.model_copy(
+            update={"kind": "exercise", "label": exercise.label, "text_md": text}
+        )
+        rows.append(
+            {
+                "block_id": key,
+                "label": exercise.label,
+                "text_md": text,
+                "kind": "exercise",
+                "difficulty": exercise.difficulty,
+                "figures": [
+                    {"block_id": ref, "alt_text": blocks[ref].alt_text}
+                    for ref in exercise.block_ids
+                    if ref in figures
+                ],
+            }
+        )
+    if not exercises:
+        raise QuestionsError("Không tìm thấy câu bài tập trong OCR của bài.")
+    anchors.update((ref, blocks[ref]) for ref in figures)
+    return LessonInput(
+        work,
+        book_id,
+        anchors,
+        figures,
+        {},
+        set(kcs),
+        "\n".join([_tag("blocks", rows), _tag("kcs", kcs)]),
+        exercises,
     )
 
 
@@ -359,6 +484,7 @@ def _validate_extraction(source: LessonInput, extraction: Extraction) -> None:
     ):
         raise ValueError("Cần tách câu hỏi từ các block có đề.")
     groups: dict[str, set[str]] = {}
+    seen = set()
     for index, item in enumerate(extraction.items, 1):
         block_ids = set(item.block_ids)
         if (
@@ -367,6 +493,29 @@ def _validate_extraction(source: LessonInput, extraction: Extraction) -> None:
             or any(source.blocks[key].kind == "activity" for key in block_ids)
         ):
             raise ValueError(f"Câu {index} cần block_ids thuộc bài và chứa đề hợp lệ.")
+        if source.exercises is not None:
+            anchors = block_ids & source.exercises.keys()
+            if (
+                len(anchors) != 1
+                or anchors & seen
+                or item.group is not None
+                or item.part is not None
+            ):
+                raise ValueError(
+                    f"Câu {index} cần đúng một mã đề riêng và giữ tất cả các ý trong đề."
+                )
+            seen.update(anchors)
+            exercise = source.exercises[next(iter(anchors))]
+            if (
+                (block_ids | set(item.figure_block_ids))
+                - anchors
+                - set(exercise.block_ids)
+            ):
+                raise ValueError(f"Câu {index} tham chiếu khối của câu bài tập khác.")
+            if any(map(worksheet_filler, item.stem_md.splitlines())):
+                raise ValueError(
+                    f"Câu {index} chứa dòng điền thông tin hoặc dòng chấm."
+                )
         if source.kc_codes and set(item.kc_codes) - source.kc_codes:
             raise ValueError(f"Câu {index} chứa mã KC ngoài danh sách.")
         if set(item.figure_block_ids) - source.figures.keys():
@@ -377,7 +526,6 @@ def _validate_extraction(source: LessonInput, extraction: Extraction) -> None:
         if (
             not item.stem_md.strip()
             or SOLUTION.search(item.stem_md)
-            or SOLUTION_PREFIX.search(item.stem_md)
             or ANSWER_IN_STEM.search(item.stem_md)
             or (book_solution and item.stem_md.strip() == book_solution)
         ):
@@ -396,6 +544,8 @@ def _validate_extraction(source: LessonInput, extraction: Extraction) -> None:
             raise ValueError(f"Cần đọc đáp án của câu {index} từ phần Giải trong sách.")
     if any(len(parts) < 2 for parts in groups.values()):
         raise ValueError("Mỗi group cần ít nhất hai ý.")
+    if source.exercises is not None and (missing := source.exercises.keys() - seen):
+        raise ValueError(f"Còn thiếu câu bài tập tại: {', '.join(sorted(missing))}.")
 
 
 def _questions(
@@ -403,6 +553,8 @@ def _questions(
     source: LessonInput,
     extraction: Extraction,
     answer_key: dict[tuple[str, str], set[str]],
+    *,
+    start: int = 1,
 ) -> list[QuestionItem]:
     order = {key: index for index, key in enumerate(source.blocks)}
     groups: dict[str, str] = {}
@@ -415,14 +567,21 @@ def _questions(
             if source.blocks[key].kind in QUESTION_KINDS
         ),
     )
-    for number, item in enumerate(sorted_items, 1):
+    for number, item in enumerate(sorted_items, start):
         block_ids = sorted(set(item.block_ids), key=order.__getitem__)
-        first = next(
-            source.blocks[key]
-            for key in block_ids
-            if source.blocks[key].kind in QUESTION_KINDS
+        first_key = next(
+            key for key in block_ids if source.blocks[key].kind in QUESTION_KINDS
         )
+        first = source.blocks[first_key]
         label = item.label or first.label
+        difficulty = item.difficulty
+        figure_ids = item.figure_block_ids
+        if source.exercises is not None:
+            exercise = source.exercises[first_key]
+            label = exercise.label
+            difficulty = exercise.difficulty
+            block_ids = exercise.block_ids
+            figure_ids = [ref for ref in block_ids if ref in source.figures]
         solution = "\n\n".join(
             source.solutions[key] for key in block_ids if key in source.solutions
         )
@@ -453,6 +612,7 @@ def _questions(
                     page_no=int(first.id[1:5]),
                     block_ids=block_ids,
                     label=label,
+                    book_id=source.book_id,
                 ),
                 type=item.type,
                 stem_md=item.stem_md.strip(),
@@ -462,10 +622,11 @@ def _questions(
                 answer_source=answer_source,
                 needs_verification=False,
                 kc_codes=list(dict.fromkeys(item.kc_codes)) if source.kc_codes else [],
-                difficulty=item.difficulty,
+                difficulty=difficulty,
                 figure_assets=list(
                     dict.fromkeys(
-                        source.figures[key].asset for key in item.figure_block_ids
+                        source.figure_reference(source.figures[key])
+                        for key in figure_ids
                     )
                 ),
             )
@@ -487,13 +648,48 @@ def _validate_solution(item: QuestionItem, solution: Solution) -> None:
     )
 
 
+def _validate_second_solution(item: QuestionItem, solution: SecondSolution) -> None:
+    check_question_answer(
+        _solved_type(item, solution.answer), item.choices, solution.answer
+    )
+
+
+def _normalized_answer(answer: Answer) -> tuple[str, Decimal | str] | None:
+    if answer.value is None:
+        return None
+    value = unicodedata.normalize("NFC", answer.value).strip()
+    for left, right in (("$$", "$$"), ("$", "$"), (r"\(", r"\)"), (r"\[", r"\]")):
+        if value.startswith(left) and value.endswith(right):
+            value = value[len(left) : -len(right)].strip()
+            break
+    if answer.kind == "choice":
+        return "choice", value.upper()
+    if answer.kind == "expression" or "\\" in value:
+        value = normalize_latex(value)
+    if re.fullmatch(
+        r"[+-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:[eE][+-]?[0-9]+)?", value
+    ):
+        try:
+            return "number", Decimal(value.replace(",", "."))
+        except InvalidOperation:
+            return None
+    if answer.kind == "text":
+        value = " ".join(value.split()).rstrip(".")
+    return ("answer", value) if value else None
+
+
+def _compare_answers(first: Answer, second: Answer) -> bool | None:
+    left, right = _normalized_answer(first), _normalized_answer(second)
+    return left == right if left is not None and right is not None else None
+
+
 def _solve_parts(
-    work: Path, source: LessonInput, item: QuestionItem
+    source: LessonInput, item: QuestionItem
 ) -> list[llm.TextPart | llm.ImagePart]:
     figures = [
         figure
         for figure in source.figures.values()
-        if figure.asset in item.figure_assets
+        if source.figure_reference(figure) in item.figure_assets
     ]
     problem = item.model_dump(include={"type", "stem_md", "choices"})
     problem["figures"] = [
@@ -505,7 +701,7 @@ def _solve_parts(
     ]
     for figure in figures:
         try:
-            contents = (work / figure.asset).read_bytes()
+            contents = (source.work / figure.asset).read_bytes()
         except FileNotFoundError:
             contents = None
         if contents is None or sha256(contents).hexdigest() != figure.sha256:
@@ -519,7 +715,7 @@ def _solve_parts(
 
 @dataclass(frozen=True)
 class Task[Output: BaseModel]:
-    name: Literal["question_extract", "question_solve"]
+    name: QuestionTask
     prompt: str
     effort: Effort
     model: type[Output]
@@ -527,11 +723,14 @@ class Task[Output: BaseModel]:
 
 
 def _task[Output: BaseModel](
-    name: Literal["question_extract", "question_solve"], model: type[Output]
+    name: QuestionTask,
+    model: type[Output],
+    *,
+    worksheet: bool = False,
 ) -> Task[Output]:
     prompt = (
         files("lms.content")
-        .joinpath("prompts", f"{name}_vi.md")
+        .joinpath("prompts", f"{name}{'_worksheet' if worksheet else ''}_vi.md")
         .read_text(encoding="utf-8")
     )
     effort = get_settings().effort_for(name)
@@ -624,7 +823,9 @@ class Checkpoint:
                 raise QuestionsError(
                     f"Kết quả batch {batch.batch_id} không khớp manifest."
                 )
-            model = Extraction if batch.task == EXTRACT else Solution
+            model = {EXTRACT: Extraction, SOLVE: Solution, CHECK: SecondSolution}[
+                batch.task
+            ]
             for item in batch.items:
                 path = _cache_path(self.path.parent, batch.task, item.input_sha256)
                 if (saved := _read_result(path)) and saved.attempt >= item.attempt:
@@ -772,14 +973,46 @@ def run_questions(
     *,
     lesson_id: str | None = None,
     sync: bool = False,
+    cross_check: bool = False,
     timeout: float = DEFAULT_BATCH_TIMEOUT,
     interval: float = DEFAULT_POLL_INTERVAL,
 ) -> dict[str, QuestionsLesson]:
     """Publish complete question lists while retaining completed calls for resume."""
+    if book.pair is not None:
+        book = load_book(data_dir, book.pair, require_pdf=False)
+    worksheet = (
+        paired_exercises(data_dir, book.book_id) if book.kind == "theory" else None
+    )
     path = book_manifest_path(data_dir, book.book_id)
     work = path.parent
-    with _lock_book(work):
+    with ExitStack() as locks:
+        locks.enter_context(_lock_book(work))
         tree = _load_tree(work, book.book_id)
+        worksheet_units = {}
+        if worksheet is not None:
+            worksheet_work = book_manifest_path(data_dir, worksheet.book_id).parent
+            locks.enter_context(_lock_book(worksheet_work))
+            worksheet_tree = _load_tree(worksheet_work, worksheet.book_id)
+            worksheet_units = {
+                f"{book.book_id}.C{chapter.chapter_no}.L{lesson.lesson_no}": (
+                    chapter,
+                    lesson,
+                )
+                for chapter in worksheet_tree.chapters
+                for lesson in chapter.lessons
+                if lesson.lesson_type == "lesson"
+            }
+            if lesson_id and lesson_id.startswith(f"{worksheet.book_id}."):
+                lesson_id = f"{book.book_id}.{lesson_id.split('.', 1)[1]}"
+            theory_ids = {
+                lesson.lesson_id
+                for chapter in tree.chapters
+                for lesson in chapter.lessons
+            }
+            if lesson_id is None and (unmatched := worksheet_units.keys() - theory_ids):
+                raise QuestionsError(
+                    f"Thiếu bài lý thuyết tương ứng: {', '.join(sorted(unmatched))}."
+                )
         selected = [
             (chapter, lesson)
             for chapter in tree.chapters
@@ -796,52 +1029,61 @@ def run_questions(
         checkpoint = Checkpoint(path, manifest, timeout, interval)
         checkpoint.finish_batch()
 
-        read_page = cache(partial(_read_page, work))
         read_kcs = cache(partial(_read_kcs, work))
-        extract_task = _task(EXTRACT, Extraction)
-        solve_task = _task(SOLVE, Solution)
-        sources = {}
-        extract_jobs = {}
         errors = {}
-        for chapter, lesson in selected:
-            ref = lesson.lesson_id
-            try:
-                source = _lesson_input(work, chapter, lesson, read_page, read_kcs)
-            except QuestionsError as exc:
-                errors[ref] = str(exc)
-                continue
-            sources[ref] = source
-            if any(block.kind in QUESTION_KINDS for block in source.blocks.values()):
-                extract_jobs[ref] = Job(
-                    [llm.TextPart(source.message)],
-                    partial(_validate_extraction, source),
-                )
-        extracted, extract_errors = checkpoint.run(
-            extract_task, extract_jobs, sync=sync
-        )
-        errors.update((ref, failure.reason) for ref, failure in extract_errors.items())
-        answer_key = (
-            _read_answer_key(book.answer_key_pages or [], read_page)
-            if extracted
-            else {}
-        )
-        questions = {
-            ref: _questions(
-                ref, source, extracted.get(ref, Extraction(items=[])), answer_key
-            )
-            for ref, source in sources.items()
-            if ref not in errors
+        questions: dict[str, list[QuestionItem]] = {
+            lesson.lesson_id: [] for _, lesson in selected
         }
+        question_sources: dict[str, LessonInput] = {}
+        if worksheet is not None:
+            for _, lesson in selected:
+                if lesson.lesson_id not in worksheet_units:
+                    errors[lesson.lesson_id] = (
+                        f"Thiếu bài tương ứng trong sách {worksheet.book_id}."
+                    )
+            _extract_questions(
+                checkpoint,
+                worksheet,
+                worksheet_work,
+                {
+                    ref: worksheet_units[ref]
+                    for ref in questions
+                    if ref in worksheet_units
+                },
+                read_kcs,
+                questions,
+                question_sources,
+                errors,
+                sync=sync,
+            )
+        _extract_questions(
+            checkpoint,
+            book,
+            work,
+            {
+                unit.lesson_id: (chapter, unit)
+                for chapter, unit in selected
+                if unit.lesson_id not in errors
+            },
+            read_kcs,
+            questions,
+            question_sources,
+            errors,
+            sync=sync,
+        )
         solve_jobs = {
             item.question_id: Job(
-                _solve_parts(work, sources[ref], item),
+                _solve_parts(question_sources[item.question_id], item),
                 partial(_validate_solution, item),
             )
             for ref, items in questions.items()
+            if ref not in errors
             for item in items
             if item.answer.kind == "none"
         }
-        solved, solve_errors = checkpoint.run(solve_task, solve_jobs, sync=sync)
+        solved, solve_errors = checkpoint.run(
+            _task(SOLVE, Solution), solve_jobs, sync=sync
+        )
         for question_id, failure in solve_errors.items():
             if not failure.invalid_output:
                 ref = question_id.rsplit(".", 1)[0]
@@ -851,7 +1093,9 @@ def run_questions(
         for _, lesson in selected:
             ref = lesson.lesson_id
             output = work / STEP / f"{ref}.json"
+            check_output = work / STEP / f"{ref}.check.json"
             if error := errors.get(ref):
+                check_output.unlink(missing_ok=True)
                 output.unlink(missing_ok=True)
                 record = QuestionsLesson(steps={STEP: "failed"}, error=error)
             else:
@@ -884,6 +1128,7 @@ def run_questions(
                         item.needs_verification = True
                 contents = QUESTION_LIST.dump_json(items, indent=2) + b"\n"
                 if not output.is_file() or output.read_bytes() != contents:
+                    check_output.unlink(missing_ok=True)
                     write_atomic(output, contents)
                 record = QuestionsLesson(
                     steps={STEP: "done"},
@@ -893,4 +1138,95 @@ def run_questions(
                 )
             processed[ref] = manifest.questions[ref] = record
         write_manifest(path, manifest)
+        if cross_check:
+            _cross_check(checkpoint, questions, solve_jobs, errors, sync=sync)
         return processed
+
+
+def _extract_questions(
+    checkpoint: Checkpoint,
+    book: BookConfig,
+    work: Path,
+    units: dict[str, tuple[Chapter, Lesson]],
+    read_kcs: Callable[[str], dict[str, str]],
+    questions: dict[str, list[QuestionItem]],
+    question_sources: dict[str, LessonInput],
+    errors: dict[str, str],
+    *,
+    sync: bool,
+) -> None:
+    read_page = cache(partial(_read_page, work))
+    jobs = {}
+    sources = {}
+    for ref, (chapter, lesson) in units.items():
+        try:
+            source = _lesson_input(
+                work, book, chapter, lesson, read_page, read_kcs, ref
+            )
+        except QuestionsError as exc:
+            errors[ref] = str(exc)
+            continue
+        sources[ref] = source
+        if any(block.kind in QUESTION_KINDS for block in source.blocks.values()):
+            jobs[lesson.lesson_id] = Job(
+                [llm.TextPart(source.message)], partial(_validate_extraction, source)
+            )
+    task = _task(EXTRACT, Extraction, worksheet=book.kind == "exercises")
+    extracted, failures = checkpoint.run(task, jobs, sync=sync)
+    answer_key = (
+        _read_answer_key(book.answer_key_pages or [], read_page)
+        if extracted and book.kind != "exercises"
+        else {}
+    )
+    for ref, source in sources.items():
+        native_ref = units[ref][1].lesson_id
+        if failure := failures.get(native_ref):
+            errors[ref] = failure.reason
+        elif extraction := extracted.get(native_ref):
+            items = _questions(
+                ref, source, extraction, answer_key, start=len(questions[ref]) + 1
+            )
+            questions[ref].extend(items)
+            question_sources.update((item.question_id, source) for item in items)
+
+
+def _cross_check(
+    checkpoint: Checkpoint,
+    questions: dict[str, list[QuestionItem]],
+    solve_jobs: dict[str, Job[Solution]],
+    errors: dict[str, str],
+    *,
+    sync: bool,
+) -> None:
+    generated = {
+        ref: [item for item in items if item.answer_source == "ai_generated"]
+        for ref, items in questions.items()
+        if ref not in errors
+    }
+    jobs = {
+        item.question_id: Job(
+            solve_jobs[item.question_id].parts,
+            partial(_validate_second_solution, item),
+        )
+        for items in generated.values()
+        for item in items
+    }
+    outputs, failures = checkpoint.run(_task(CHECK, SecondSolution), jobs, sync=sync)
+    for question_id, failure in failures.items():
+        logger.warning("Kiểm chéo câu %s: %s", question_id, failure.reason)
+    for ref, items in generated.items():
+        results = []
+        for item in items:
+            output = outputs.get(item.question_id)
+            second = output.answer if output else NO_ANSWER
+            results.append(
+                QuestionCheck(
+                    question_id=item.question_id,
+                    agree=_compare_answers(item.answer, second),
+                    second_answer=second.value,
+                )
+            )
+        path = checkpoint.path.parent / STEP / f"{ref}.check.json"
+        contents = CHECK_LIST.dump_json(results, indent=2) + b"\n"
+        if not path.is_file() or path.read_bytes() != contents:
+            write_atomic(path, contents)

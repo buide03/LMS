@@ -87,7 +87,46 @@ def extract_goals(markdown: str) -> list[str]:
                 if goal:
                     goals.append(goal)
         return goals
-    return []
+    return _theory_goals(lines)
+
+
+def _theory_goals(lines: list[str]) -> list[str]:
+    """Use list items and table rows from the theory recap."""
+    in_recap = False
+    table_width = 0
+    goals = []
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            title = line[3:].split(" {#", 1)[0].strip().rstrip(":").casefold()
+            in_recap = title == "kiến thức cần nhớ"
+            table_width = 0
+        if not in_recap:
+            continue
+        if match := re.match(r"^\s*(?:[-*+•]|[0-9]+[.)])\s+(.+)$", line):
+            table_width = 0
+            goals.append(match[1].strip())
+        elif "|" in line:
+            cells = _table_cells(line)
+            if not cells or all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+                continue
+            following = _table_cells(lines[index + 1]) if index + 1 < len(lines) else []
+            if len(following) == len(cells) and all(
+                re.fullmatch(r":?-{3,}:?", cell) for cell in following
+            ):
+                table_width = len(cells)
+                continue
+            if any(cells) and (
+                len(cells) == table_width or line.lstrip().startswith("|")
+            ):
+                goals.append(" | ".join(cells))
+        else:
+            table_width = 0
+    if len(goals) <= 8:
+        return goals
+    return [
+        "\n".join(goals[index * len(goals) // 8 : (index + 1) * len(goals) // 8])
+        for index in range(8)
+    ]
 
 
 def _json(data: object) -> str:
@@ -418,6 +457,8 @@ def run_kc(
     interval: float = DEFAULT_POLL_INTERVAL,
 ) -> dict[str, ManifestLesson]:
     """Use only validated proposals from earlier lessons as prerequisite context."""
+    if book.kind == "exercises":
+        raise KcError(f"Hãy chạy kc với sách lý thuyết {book.pair}.")
     path = book_manifest_path(data_dir, book.book_id)
     work = path.parent
     with _lock_book(work):

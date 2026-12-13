@@ -1,0 +1,3 @@
+- Với tài liệu bài tập, giữ nguyên số chương in trên trang và cả hai số trong “Bài c.l.”. Chép các nhóm CƠ BẢN, VẬN DỤNG, THỬ THÁCH, LẬP LUẬN thành heading cấp 3 riêng.
+- Tạo một block `exercise` cho mỗi câu đánh số “01.”, “02.”, …, giữ số ở `label` và giữ các ý a), b), c) của câu trong cùng block. Giữ tên bài toán in đậm bằng Markdown và tạo block `exercise` riêng nếu đó là một bài toán độc lập. Đặt hình ngay sau câu tương ứng theo thứ tự đọc.
+- Chép các dòng điền họ tên, lớp và các dòng chấm vào block `paragraph` riêng. Giữ cả tiêu đề nhóm và đề bài khi chúng cùng nằm trên một hàng.
