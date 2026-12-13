@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from lms.content import cli, ocr
+from lms.content.books import load_book
 from lms.content.manifest import Manifest, ManifestPage, read_manifest, write_manifest
 from lms.content.pages import book_manifest_path
 from lms.content.schemas import Block, PageBlocks
@@ -107,6 +108,27 @@ def fake_parse(task, **kwargs):
     assert kwargs["output_model"] is PageBlocks
     number = int(kwargs["ref"].split(":")[1][1:])
     return PageBlocks.model_validate(page_payload(number))
+
+
+@pytest.mark.parametrize(
+    ("kind", "instruction"),
+    [("theory", "Kiến thức cần nhớ"), ("exercises", "CƠ BẢN, VẬN DỤNG")],
+)
+def test_paired_ocr_uses_image_and_document_instructions(
+    checkpoint, data_root, api, kind, instruction
+):
+    book = load_book(data_root, checkpoint.parent.name).model_copy(
+        update={
+            "kind": kind,
+            "pair": "synthetic-theory" if kind == "exercises" else None,
+        }
+    )
+    api.parse.side_effect = fake_parse
+    ocr.run_ocr(book, data_root, selection="1", sync=True)
+    request = api.parse.call_args.kwargs
+    assert instruction in request["system"]
+    assert "Bài c.l." in request["system"]
+    assert isinstance(request["messages"][0].parts[1], llm.ImagePart)
 
 
 def test_batch_matches_shuffled_results_and_retries_only_failure(checkpoint, api):

@@ -402,7 +402,7 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
     if lesson is None:
         return
     lesson_id = lesson.lesson_id
-    left, right = st.columns(2)
+    left, right, checks_column = st.columns(3)
     verification = left.selectbox(
         "Yêu cầu kiểm tra",
         [None, True, False],
@@ -424,13 +424,33 @@ def _questions(store: ReviewStore, decisions: Decisions, tree: BookTree | None) 
         else item
         for ref, item in original.items()
     )
-    questions = filter_questions(effective, source, verification)
+    checks = store.sources.question_checks
+    disagreements = checks_column.checkbox("Chỉ hiện đáp án không khớp")
+    questions = filter_questions(
+        effective, source, verification, checks=checks, disagreements_only=disagreements
+    )
     if not questions:
         st.info("Không có câu hỏi phù hợp.")
         return
+    st.dataframe(
+        [
+            {
+                "Câu hỏi": ref,
+                "Kiểm chéo": {True: "Khớp", False: "Không khớp", None: "Chưa kết luận"}[
+                    checks[ref].agree
+                ]
+                if ref in checks
+                else "Chưa chạy",
+            }
+            for ref in questions
+        ],
+        hide_index=True,
+    )
     ref = st.selectbox("Câu hỏi", list(questions), key=f"question-select:{lesson_id}")
     item = questions[ref]
     st.caption(ANSWER_SOURCES[item.answer_source])
+    if (check := checks.get(ref)) is not None and check.second_answer is not None:
+        st.text(f"Đáp án lần hai · {check.second_answer}")
     st.markdown(item.stem_md)
     for choice in item.choices:
         st.markdown(f"**{choice.key}.** {choice.text_md}")

@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -10,7 +10,14 @@ from pydantic import TypeAdapter, ValidationError
 
 from lms.content.ocr import OCRArtifact
 from lms.content.qa import Finding, read_qa_report, summarize
-from lms.content.schemas import AnswerSource, BookTree, KcProposal, Lesson, QuestionItem
+from lms.content.schemas import (
+    AnswerSource,
+    BookTree,
+    KcProposal,
+    Lesson,
+    QuestionCheck,
+    QuestionItem,
+)
 
 ItemType = Literal["page", "lesson_tree", "kc_set", "question"]
 Payload = OCRArtifact | BookTree | KcProposal | QuestionItem
@@ -57,6 +64,7 @@ class ReviewSources:
         self.pages: dict[int, OCRArtifact] = {}
         self.kcs: dict[str, KcProposal] = {}
         self.questions: dict[str, list[QuestionItem]] = {}
+        self.question_checks: dict[str, QuestionCheck] = {}
         self.generated: dict[tuple[ItemType, str], Payload] = {}
 
         for path in sorted((work / "ocr").glob("p*.json")):
@@ -122,6 +130,20 @@ class ReviewSources:
                         f"Mã câu hỏi không hợp lệ: {question.question_id}."
                     )
                 self.generated[key] = question
+            checks = _read(
+                work / "questions" / f"{ref}.check.json",
+                TypeAdapter(list[QuestionCheck]),
+            )
+            question_ids = {question.question_id for question in self.questions[ref]}
+            for check in checks or []:
+                if (
+                    check.question_id not in question_ids
+                    or check.question_id in self.question_checks
+                ):
+                    raise ReviewInputError(
+                        f"Mã câu kiểm chéo không hợp lệ: {check.question_id}."
+                    )
+                self.question_checks[check.question_id] = check
 
     def ordered_pages(self) -> list[int]:
         return sorted(self.pages, key=lambda page: (-self.qa_scores.get(page, 0), page))
@@ -131,11 +153,24 @@ class ReviewSources:
 
 
 def filter_questions(
-    questions: Iterable[QuestionItem], source: AnswerSource | None, verify: bool | None
+    questions: Iterable[QuestionItem],
+    source: AnswerSource | None,
+    verify: bool | None,
+    *,
+    checks: Mapping[str, QuestionCheck] | None = None,
+    disagreements_only: bool = False,
 ) -> dict[str, QuestionItem]:
     return {
         item.question_id: item
         for item in questions
         if (source is None or item.answer_source == source)
         and (verify is None or item.needs_verification == verify)
+        and (
+            not disagreements_only
+            or (
+                checks is not None
+                and (check := checks.get(item.question_id)) is not None
+                and check.agree is False
+            )
+        )
     }

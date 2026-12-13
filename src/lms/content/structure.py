@@ -22,8 +22,13 @@ BoundaryKind = Literal[
     "chapter", "lesson", "practice", "chapter_review", "experiential"
 ]
 CHAPTER = re.compile(
-    r"^Chương\s+([IVXLCDM]+|[0-9]+)\b\s*[.:–—-]?\s*(.*)$", re.IGNORECASE
+    r"^Chương\s+([IVXLCDM]+|[0-9]+)\b\s*[./:–—-]?\s*(.*)$", re.IGNORECASE
 )
+PAIRED_LESSON = re.compile(
+    r"^Bài\s+([0-9]+)\.([0-9]+)(?:\.\s*|\s+|$)(.*)$", re.IGNORECASE
+)
+PAGE_SUFFIX = re.compile(r"\s*\(trang\s+[0-9]+\)\s*$", re.IGNORECASE)
+THEORY_SECTIONS = {"kiến thức cần nhớ": "Kiến thức cần nhớ", "ví dụ": "Ví dụ"}
 LESSON = re.compile(r"^(?:Bài\s+|§\s*)([0-9]+)\b\s*[.:–—-]?\s*(.*)$", re.IGNORECASE)
 PRACTICE = re.compile(r"^Luyện\s+tập\s+chung\b", re.IGNORECASE)
 REVIEW = re.compile(r"^Bài\s+tập\s+cuối\s+chương\b", re.IGNORECASE)
@@ -134,6 +139,14 @@ def _boundary(text: str) -> Boundary | None:
     if match := CHAPTER.fullmatch(text):
         number, title = match.groups()
         return Boundary("chapter", title or text, _number(number))
+    if match := PAIRED_LESSON.fullmatch(text):
+        chapter, number, title = match.groups()
+        return Boundary(
+            "lesson",
+            PAGE_SUFFIX.sub("", title) or f"Bài {chapter}.{number}",
+            int(number),
+            int(chapter),
+        )
     if match := LESSON.fullmatch(text):
         number, title = match.groups()
         return Boundary("lesson", title or text, int(number))
@@ -268,7 +281,9 @@ def _read_toc(
                 chapter = boundary.number
                 experiential = False
                 unpaged_chapter = None
-            scope = None if boundary.kind == "experiential" else chapter
+            scope = (
+                None if boundary.kind == "experiential" else boundary.chapter or chapter
+            )
             counts[boundary.kind, scope] += 1
             boundary = replace(
                 boundary,
@@ -302,7 +317,12 @@ def _strand(text: str) -> Strand | None:
     return None
 
 
-def _headings(pages: list[OCRArtifact], toc: list[TocEntry]) -> list[Heading]:
+def _headings(
+    pages: list[OCRArtifact],
+    toc: list[TocEntry],
+    book: BookConfig,
+    warnings: list[dict],
+) -> list[Heading]:
     headings = []
     chapter = None
     strand: Strand | None = None
@@ -326,9 +346,26 @@ def _headings(pages: list[OCRArtifact], toc: list[TocEntry]) -> list[Heading]:
                 continue
             if boundary.kind == "chapter":
                 chapter = boundary.number
+            if (
+                book.kind == "exercises"
+                and boundary.chapter is not None
+                and chapter is not None
+                and boundary.chapter != chapter
+            ):
+                warnings.append(
+                    {
+                        "code": "chapter_heading_mismatch",
+                        "block_id": block.id,
+                        "page_no": page.page_no,
+                        "heading_chapter": chapter,
+                        "lesson_chapter": boundary.chapter,
+                    }
+                )
             headings.append(
                 Heading(
-                    replace(boundary, chapter=chapter, strand=strand),
+                    replace(
+                        boundary, chapter=boundary.chapter or chapter, strand=strand
+                    ),
                     block.id,
                     page.page_no,
                 )
@@ -557,7 +594,23 @@ def _is_practice_label(block: Block) -> bool:
     )
 
 
-def _section_title(block: Block, *, review: bool) -> str | None:
+def _theory_section(block: Block) -> str | None:
+    if block.kind in {"heading", "example", "lesson_goals"}:
+        for text in (block.text_md.split("\n", 1)[0], block.label or ""):
+            if title := THEORY_SECTIONS.get(
+                _clean(text).rstrip(":.").strip().casefold()
+            ):
+                return title
+        if block.kind in {"example", "heading"} and re.match(
+            r"^Ví dụ\s*:", _clean(block.text_md), re.IGNORECASE
+        ):
+            return "Ví dụ"
+    return None
+
+
+def _section_title(block: Block, *, review: bool, theory: bool = False) -> str | None:
+    if theory and (title := _theory_section(block)):
+        return title
     if block.kind != "heading" or _is_practice_label(block):
         return None
     text, label = _clean(block.text_md), _clean(block.label or "")
@@ -714,9 +767,11 @@ class LessonDraft:
                 self.markdown.append(_labelled_text(block))
         self.previous = located
 
-    def render(self, work: Path) -> str:
+    def render(self, work: Path, *, theory: bool = False) -> str:
         titles = [
-            _section_title(block, review=self.lesson.lesson_type == "chapter_review")
+            _section_title(
+                block, review=self.lesson.lesson_type == "chapter_review", theory=theory
+            )
             for _, _, block in self.blocks
         ]
         body, boxes = _split_fact_boxes(self.blocks, titles)
@@ -726,11 +781,23 @@ class LessonDraft:
             and (first != body[0] or self.lesson.lesson_type == "practice")
         ):
             self._open_section(self.lesson.title, [])
+        current_title = None
         for index in body:
             located = self.blocks[index]
             block = located[2]
             if title := titles[index]:
-                self._open_section(title, [block.id])
+                if theory and _theory_section(block):
+                    if current_title != title:
+                        self._open_section(title, [])
+                    self._append(
+                        work,
+                        located,
+                        render=_clean(block.text_md).rstrip(":.").strip().casefold()
+                        != title.casefold(),
+                    )
+                else:
+                    self._open_section(title, [block.id])
+                current_title = title
             elif (
                 self.major
                 and block.kind == "heading"
@@ -818,6 +885,7 @@ def _assemble(
     sequence = Counter()
     drafts = []
     chapter = None
+    exercise_title = None
     draft = None
     boundary_blocks = {heading.block_id for heading in headings}
 
@@ -833,6 +901,9 @@ def _assemble(
             for boundary in events.get(block.id, []):
                 kind = boundary.kind
                 if kind == "chapter":
+                    if book.kind == "exercises":
+                        exercise_title = boundary.title
+                        continue
                     number = boundary.number or 1
                     if chapter is None or chapter.chapter_no != number:
                         chapter = open_chapter(
@@ -850,7 +921,9 @@ def _assemble(
                     number = boundary.chapter or (chapter.chapter_no if chapter else 1)
                     chapter = open_chapter(
                         number,
-                        chapter_titles.get(number, f"Chương {number}"),
+                        chapter_titles.get(
+                            number, exercise_title or f"Chương {number}"
+                        ),
                         boundary.strand or "algebra",
                     )
                 scope = None if kind == "experiential" else chapter.chapter_no
@@ -974,7 +1047,7 @@ def run_structure(book: BookConfig, data_dir: Path) -> BookTree:
         warnings: list[dict] = []
         labels = _page_labels(pages, book.page_offset, warnings)
         toc = _read_toc(pages, book, labels, warnings)
-        headings = _headings(content, toc)
+        headings = _headings(content, toc, book, warnings)
         events, decisions = _reconcile(work, book, content, toc, headings, warnings)
         tree, drafts = _assemble(work, book, content, toc, events, headings, warnings)
         if not drafts:
@@ -983,7 +1056,10 @@ def run_structure(book: BookConfig, data_dir: Path) -> BookTree:
             )
         glossary = _glossary(pages, book, warnings)
         for draft in drafts:
-            write_atomic(draft.folder / "lesson.md", draft.render(work).encode())
+            write_atomic(
+                draft.folder / "lesson.md",
+                draft.render(work, theory=book.kind == "theory").encode(),
+            )
         output = work / "structure"
         _json_write(output / "glossary.json", glossary)
         _json_write(

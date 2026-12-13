@@ -91,9 +91,12 @@ class QuestionsBatchItem(BaseModel):
     attempt: Literal[1, 2]
 
 
+QuestionTask = Literal["question_extract", "question_solve", "question_solve_check"]
+
+
 class QuestionsBatch(BaseModel):
     batch_id: str
-    task: Literal["question_extract", "question_solve"]
+    task: QuestionTask
     items: list[QuestionsBatchItem]
     results_saved: bool = False
 

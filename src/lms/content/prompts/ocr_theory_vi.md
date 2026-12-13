@@ -1,0 +1,3 @@
+- Với tài liệu lý thuyết, giữ cả hai số trong tiêu đề “Bài c.l.” và giữ hậu tố “(trang N)” nếu có. Chép “Kiến thức cần nhớ” thành heading cấp 3. Chép đủ các gạch đầu dòng và từng dòng bảng bên dưới.
+- Dùng block `example` cho đề và lời giải của mỗi “Ví dụ:”, giữ nguyên nhãn và dấu xuống dòng giữa đề và “Giải” hoặc “Lời giải” khi có. Nếu ví dụ tiếp sang trang sau, đánh dấu phần nối tiếp theo quy tắc trên.
+- Nếu phần lời giải được phân biệt bằng trình bày nhưng không in nhãn, tách phần đó thành block `paragraph` có `label` là “Lời giải” và giữ nguyên phần văn bản in trong `text_md`.

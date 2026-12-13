@@ -1,35 +1,39 @@
 # TRACKER — Tiến độ dự án
 
-_Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
+_Cập nhật lần cuối: 2026-12-09 · người cập nhật: Claude_
 
 ## 1. Tổng quan milestone
 
 | Milestone | Mục tiêu | Issues | Trạng thái | % |
 |---|---|---|---|---|
-| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done (PR #14, #15, #16) | 100% |
-| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | In progress (#4, #5, #17 xong; #6, #8 đang làm) | 30% |
-| M2 – Moodle & plugin | Plugin, importer, web services, widget | #14–#18 | Chưa tạo issue | 0% |
-| M3 – RAG & Memory | Hybrid retrieval, memory học sinh | #19–#21 | Chưa tạo issue | 0% |
-| M4 – Tutor | Harness, guardrails, mode bài tập, eval | #22–#25 | Chưa tạo issue | 0% |
-| M5 – Thống kê & thông báo | Workflow 14 bước, Email/Telegram/Zalo | #26–#31 | Chưa tạo issue | 0% |
-| M6 – Video | Chờ quyết định cách sản xuất | #32 | Hoãn | – |
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done | 100% |
+| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | ✅ Done (Chương I `toan9-t1` chạy thật end-to-end) | 100% |
+| M2 – Moodle & plugin | Plugin, widget, importer, tiếng Việt + `make demo` | #21, #22, #36, #46 | #21, #22, #36 xong (+ fix #42); #46 đang làm | 80% |
+| M3 – RAG & Memory | Ingest, retrieve, chất lượng RAG, memory học sinh | #23, #24, #39, #44 | #23, #24 xong; #39, #44 chưa làm | 50% |
+| M4 – Tutor | Tutor core, guardrails đầy đủ, eval Tutor | #37, #43 | #37 xong (demo chạy); #43 đang làm | 60% |
+| M5 – Thống kê & thông báo | Workflow 14 bước, Email/Telegram | #45 | Chưa làm | 0% |
+| M6 – Video | Chờ quyết định cách sản xuất | – | Hoãn | – |
+
+**Demo end-to-end (2026-12-09):** học sinh đăng nhập Moodle (Docker, `http://localhost`) → đọc Chương I → hỏi Tutor (RAG bge-m3 + `gpt-6-luna`) → làm quiz, Tutor từ chối lộ đáp án (kiểm tra phía Moodle) và gợi ý từng bước.
 
 ## 2. Đang làm / chờ review
 | Issue | Người làm | PR | Trạng thái | Ghi chú |
 |---|---|---|---|---|
-| #6 figure_extract | Codex (worktree `LMS-wt6`) | – | In progress | Spec làm rõ trong comment issue |
-| #8 structure_detect | Codex (worktree `LMS-wt8`) | – | In progress | Spec làm rõ trong comment issue; TOC trang 5 đã OCR |
-| #5 page_ocr | Codex | #20 | ✅ Merged 2026-12-08 | Chạy thật 20 trang `gpt-6-luna`: 20/20, ~$0,0013/trang sync, CER sơ bộ ~4,6% (chủ yếu khác quy ước) |
-| #17 đa provider LLM | Codex | #19 | ✅ Merged 2026-12-08 | Thêm `batch_cleanup()`; OpenAI ảnh `detail=high` |
-| #4 pdf_to_images | Codex | #18 | ✅ Merged 2026-12-08 | Chạy thật 122 trang/58 s |
-| #1 Monorepo skeleton | Codex | #14 | ✅ Merged 2026-12-08 | Follow-up: agent depends_on/healthcheck (#3), Moodle cron (M2) |
+| #46 Moodle tiếng Việt + `make demo` | Codex (`LMS-wt46`) | – | In progress | Đưa cấu hình demo đã kiểm thật vào compose chính |
+| #43 Tutor guardrails G1/G2/G4/G5 | Codex (`LMS-wt43`) | – | In progress | Rate limit, PII redact, input/output guard, logging |
+| #44 Memory + kc_mastery | – | – | Chờ #43 | |
+| #45 Agent thống kê (M5) | – | – | Chờ #43, #44 | |
+| #39 Chất lượng RAG | – | – | Chờ Antigravity (403) hoặc Codex | Khử trùng chunk, anchor lời giải |
+
+Đã merge hôm 2026-12-08/09: #14–#16, #18–#20, #25–#35, #38, #40–#42 (xem lịch sử GitHub).
 
 ## 3. Bị chặn / chờ người dùng
 | Việc | Chờ ai | Từ ngày |
 |---|---|---|
-| Key OpenAI trong `.env` (`OPENAI_API_KEY`, `OPENAI_MODEL`, `LLM_DEFAULT_PROVIDER=openai`, giá OpenAI trong `LLM_PRICING`) — cần cho chạy thật #5 | Người dùng | 2026-12-08 |
+| Giáo viên xác nhận lại Chương I (đang là "AI duyệt – cần GV xác nhận") trước khi dùng cho học sinh thật | Giáo viên | 2026-12-09 |
+| Antigravity trên 9router trả HTTP 403 (có thể tài khoản bị hạn chế); hiện chỉ dùng Codex | Người dùng | 2026-12-08 |
 | Bổ sung ~9 trang gold (ngoài Chương I) cho đủ 30 trang eval OCR (#13) | Claude chép → GV duyệt | 2026-12-08 |
-| (Tuỳ chọn) `gh auth refresh -s project` để mình tạo GitHub Project board | Người dùng | 2026-12-08 |
+| Chọn cách đưa demo lên mạng (VPS hay tunnel) nếu cần cho người khác xem | Người dùng | 2026-12-09 |
 
 ## 4. Nhật ký quyết định
 | Ngày | Quyết định | Lý do |
@@ -72,6 +76,7 @@ _Cập nhật lần cuối: 2026-12-08 · người cập nhật: Claude_
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
+- **2026-12-09 (9)** — Merge #12/#38, #37/#40, #36/#41, #42. Chạy demo end-to-end trên Docker: Moodle 4.5 + plugin + import Chương I (5 Book/21 chương/5 quiz/97 câu) + RAG (157 chunk) + Tutor. Chạy thật tìm ra 3 lỗi test không bắt được (section cache, Moodle chỉ trả lời `wwwroot`, quiz thiếu trong lesson_map) — đã sửa. Tạo #43–#46; giao #43, #46 cho Codex.
 - **2026-12-09 (8)** — Theo yêu cầu người dùng, Claude duyệt Chương I qua API review store (người duyệt ghi `Claude (AI) - cần GV xác nhận`): 21 trang (sửa 4 lỗi OCR do QA tìm), 5 cây bài, 3 bộ KC, 97 câu hỏi (tự giải lại toàn bộ 81 câu AI; sửa 1 đáp án sai C1.L1.Q004 và 1 lỗi ký tự `rac` C1.L3.Q002). Cả 5 đơn vị sẵn sàng export. Backup DB trước khi duyệt ở `data/review/review.backup-*.sqlite`.
 - **2026-12-09 (7)** — Claude tự review + merge theo yêu cầu người dùng: #24/#33 (RAG retrieve, 0 lời giải lọt), #22/#34 (chat widget, PHPUnit 58 test), #11/#35 (review tool, đã chạy thật và chụp màn hình, guardrail «Đã kiểm đáp án» chặn trên UI). Mở review tool trên Chương I thật cho giáo viên. Giao #12 export cho Codex.
 - **2026-12-08 (6)** — Merge #6/#25, #13/#26, #23/#27, #8/#28, #7/#29, #21/#30, #9/#31, #10/#32. Chương I chạy thật end-to-end: 22 trang OCR, 12 hình, cây 5 đơn vị bài, 13 KC, 97 câu hỏi (81 AI giải, cần GV kiểm), tổng chi phí LLM < $0,08. Giao #11 (review tool) và #22 (chat widget) cho Codex. Antigravity đang lỗi 403 trên 9router.
