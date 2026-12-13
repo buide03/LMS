@@ -11,12 +11,14 @@ import pytest
 
 from lms.agent.rag.chunking import chunk_lesson_pack
 from lms.agent.rag.ingest import _resolve_solutions_for_dir, load_lesson_pack
-from lms.content.export.assets import ExportError
+from lms.content.export.assets import ExportError, LessonAssets
 from lms.content.export.lesson_pack import run_export
-from lms.content.export.moodle_xml import to_mathjax
+from lms.content.export.moodle_xml import moodle_xml, to_mathjax
+from lms.content.grading import short_answer_variants
 from lms.content.review.editing import SectionEdit, edit_structure
 from lms.content.review.loader import ReviewSources, page_id
 from lms.content.review.store import ReviewStore
+from lms.content.schemas import Answer
 from tests.fixtures.review_demo import (
     BOOK_ID,
     KC_CODE,
@@ -332,7 +334,8 @@ def test_moodle_xml_matches_four_question_types(
     <single>true</single><shuffleanswers>false</shuffleanswers><answernumbering>ABCD</answernumbering>
     <answer format="html" fraction="100"><text>\(1{{,}}5x\)</text></answer>
     <answer format="html" fraction="0"><text>\(2x\)</text></answer>
-    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q001</text></tag></tags>
+    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q001</text></tag>
+      <tag><text>lms_difficulty:easy</text></tag></tags>
   </question>
   <question type="numerical">
     <name><text>{lesson}.Q002</text></name>
@@ -343,7 +346,8 @@ def test_moodle_xml_matches_four_question_types(
     <generalfeedback format="html"><text>Lời giải riêng: \(1{{,}}5x\).</text></generalfeedback>
     <idnumber>{lesson}.Q002</idnumber>
     <answer format="moodle_auto_format" fraction="100"><text>0.5</text><tolerance>0</tolerance></answer>
-    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q002</text></tag></tags>
+    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q002</text></tag>
+      <tag><text>lms_difficulty:easy</text></tag></tags>
   </question>
   <question type="shortanswer">
     <name><text>{lesson}.Q003</text></name>
@@ -352,15 +356,18 @@ def test_moodle_xml_matches_four_question_types(
     <idnumber>{lesson}.Q003</idnumber>
     <usecase>0</usecase>
     <answer format="plain_text" fraction="100"><text>\dfrac{{6}}{{3}}</text></answer>
-    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q003</text></tag></tags>
+    <answer format="plain_text" fraction="100"><text>\frac{{6}}{{3}}</text></answer>
+    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q003</text></tag>
+      <tag><text>lms_difficulty:easy</text></tag></tags>
   </question>
   <question type="essay">
     <name><text>{lesson}.Q004</text></name>
     <questiontext format="html"><text>Trình bày lời giải.</text></questiontext>
-    <generalfeedback format="html"><text>Mẫu trình bày.</text></generalfeedback>
     <idnumber>{lesson}.Q004</idnumber>
     <responseformat>editor</responseformat><attachments>1</attachments>
-    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q004</text></tag></tags>
+    <graderinfo format="html"><text>Mẫu trình bày.</text></graderinfo>
+    <tags><tag><text>kc:{kc}</text></tag><tag><text>lms_qid:{lesson}.Q004</text></tag>
+      <tag><text>lms_difficulty:easy</text></tag></tags>
   </question>
 </quiz>
 """
@@ -373,6 +380,68 @@ def test_moodle_xml_matches_four_question_types(
     assert ET.canonicalize(from_file=actual, strip_text=True) == ET.canonicalize(
         from_file=fixture, strip_text=True
     )
+
+
+def test_shortanswer_exports_exact_alternatives_in_difficulty_order(store):
+    _, _, short, essay, _ = store.sources.questions[LESSON_ID]
+    divisors = short.model_copy(
+        update={
+            "stem_md": "Liệt kê các ước của 36.",
+            "answer": Answer(
+                kind="text", value="1; 2; 3; 4; 6; 9; 12; 18; 36", tolerance=None
+            ),
+            "difficulty": "easy",
+        }
+    )
+    pair = short.model_copy(
+        update={
+            "question_id": f"{LESSON_ID}.Q006",
+            "stem_md": "Viết cặp nghiệm.",
+            "answer": Answer(kind="expression", value="$(1,5; 2)$", tolerance=None),
+            "difficulty": "medium",
+        }
+    )
+    essay = essay.model_copy(update={"difficulty": "hard"})
+    root = ET.fromstring(
+        moodle_xml(
+            BOOK_ID,
+            LESSON_ID,
+            [essay, pair, divisors],
+            LessonAssets(
+                store.sources.work, store.sources.work / "lessons" / LESSON_ID
+            ),
+        )
+    )
+    first, second, last = root.findall("./question")[1:]
+    assert [question.findtext("idnumber") for question in (first, second, last)] == [
+        question.question_id for question in (divisors, pair, essay)
+    ]
+    assert "thứ tự tăng dần" in first.findtext("questiontext/text")
+    values = {
+        answer.findtext("text") for answer in first.findall("answer[@fraction='100']")
+    }
+    assert values == {
+        separator.join(["1", "2", "3", "4", "6", "9", "12", "18", "36"])
+        for separator in (";", "; ", ",", ", ")
+    }
+    assert {answer.findtext("text") for answer in second.findall("answer")} == {
+        "(1,5; 2)",
+        "(1,5;2)",
+        "(1,5, 2)",
+    }
+    assert last.findtext("graderinfo/text") == "Mẫu trình bày."
+    assert last.find("generalfeedback") is None
+
+
+def test_shortanswer_preserves_decimal_comma_and_escapes_moodle_wildcard():
+    assert short_answer_variants("Rút gọn biểu thức.", "(1,5)") == ["(1,5)"]
+    assert short_answer_variants("Viết cặp nghiệm.", "(1,5)") == [
+        "(1,5)",
+        "(1;5)",
+        "(1; 5)",
+        "(1, 5)",
+    ]
+    assert short_answer_variants("Viết tích.", "2*x") == [r"2\*x"]
 
 
 @pytest.mark.parametrize(

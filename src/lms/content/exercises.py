@@ -1,6 +1,7 @@
 """Preserve numbered worksheet problems and their printed difficulty groups."""
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from lms.content.schemas import Block, Difficulty
@@ -12,10 +13,12 @@ GROUPS: dict[str, Difficulty] = {
     "lập luận": "hard",
 }
 GROUP = re.compile(
-    r"^(cơ bản|vận dụng|thử thách|lập luận)(?=$|[\s:–—-])", re.IGNORECASE
+    r"^(cơ\s+bản|vận\s+dụng|thử\s+thách(?:\s*[/／]\s*lập\s+luận)?|lập\s+luận)"
+    r"(?=$|[\s:.–—-])",
+    re.IGNORECASE,
 )
 NUMBER = re.compile(r"^(?:\*\*|__)?([0-9]{2,3})\.(?:\*\*|__)?(?![0-9])\s*")
-NAMED = re.compile(r"^\*\*([^*\n]+?[.!?])\*\*(?:\s|$)")
+NAMED = re.compile(r"^(\*\*|__)(.+?)\1(?:\s|$)")
 FORM_LINE = re.compile(r"^(?:họ\s+(?:và\s+)?tên|lớp)\s*:", re.IGNORECASE)
 DOTTED_LINE = re.compile(r"(?:[.·\s]{3,}|[.…·\s]*…[.…·\s]*)")
 
@@ -45,6 +48,16 @@ def _plain(line: str) -> str:
     return re.sub(r"\*\*|__", "", line).strip()
 
 
+def _group_heading(line: str) -> tuple[Difficulty, str] | None:
+    plain = _plain(unicodedata.normalize("NFC", line).replace("\u200b", " "))
+    if match := GROUP.match(plain):
+        tail = re.sub(r"^[\s:.–—-]+", "", plain[match.end() :])
+        if not tail or NUMBER.match(tail):
+            label = re.split(r"[/／]", match[1], maxsplit=1)[0]
+            return GROUPS[" ".join(label.casefold().split())], tail
+    return None
+
+
 def worksheet_exercises(blocks: dict[str, Block]) -> list[Exercise]:
     """Scan the lesson in reading order, retaining one item per printed problem."""
     exercises = []
@@ -57,8 +70,8 @@ def worksheet_exercises(blocks: dict[str, Block]) -> list[Exercise]:
             continue
         label = _plain(block.label or "")
         lines = block.text_md.splitlines()
-        if label.casefold().rstrip(":") in GROUPS:
-            difficulty = GROUPS[label.casefold().rstrip(":")]
+        if (group := _group_heading(label)) and not group[1]:
+            difficulty = group[0]
             current = None
         elif (
             block.kind == "exercise"
@@ -67,31 +80,28 @@ def worksheet_exercises(blocks: dict[str, Block]) -> list[Exercise]:
             and not NUMBER.match(_plain(lines[0]))
         ):
             lines[0] = f"{label} {lines[0]}"
-        for raw in lines:
+        for index, raw in enumerate(lines):
             line = re.sub(r"^#{1,6}\s+", "", raw.strip())
             plain = _plain(line)
             if not plain or worksheet_filler(plain):
                 continue
-            if group := GROUP.match(plain):
-                tail = plain[group.end() :].strip(" :–—-")
-                if not tail or NUMBER.match(tail):
-                    difficulty = GROUPS[group[1].casefold()]
-                    current = None
-                    if not tail:
-                        continue
-                    line = tail
+            if group := _group_heading(plain):
+                difficulty, line = group
+                current = None
+                if not line:
+                    continue
             if number := NUMBER.match(line):
                 current = Exercise(f"{number[1]}.", difficulty)
                 exercises.append(current)
                 line = line[number.end() :]
-            elif (name := NAMED.match(line)) and (
-                block.kind == "exercise" or difficulty == "hard"
+            elif (
+                (name := NAMED.match(line))
+                and (block.kind == "exercise" or difficulty == "hard")
+                and (index == 0 or name[2].endswith((".", "!", "?")))
+                and (current is None or current.lines)
             ):
-                if current is None or current.lines:
-                    current = Exercise(name[1], "hard")
-                    exercises.append(current)
-                else:
-                    current.difficulty = "hard"
+                current = Exercise(name[2], difficulty)
+                exercises.append(current)
             if current is not None and not worksheet_filler(line):
                 current.add(block.id, line)
     return exercises

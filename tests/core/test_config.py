@@ -63,6 +63,7 @@ def test_defaults_and_database_connection_fields(
         "question_extract": "medium",
         "question_solve": "high",
         "question_solve_check": "high",
+        "answer_equivalence": "low",
         "kc": "high",
         "kc_extract": "high",
         "tutor_chat": "low",

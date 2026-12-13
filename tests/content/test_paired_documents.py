@@ -198,9 +198,12 @@ def tree_for(root, book_id):
 
 
 def tagged(messages, tag):
-    match = re.search(rf"<{tag}>(.*?)</{tag}>", messages[0].parts[0].text, re.DOTALL)
-    assert match is not None
-    return json.loads(unescape(match[1]))
+    for part in messages[0].parts:
+        if isinstance(part, llm.TextPart) and (
+            match := re.search(rf"<{tag}>(.*?)</{tag}>", part.text, re.DOTALL)
+        ):
+            return json.loads(unescape(match[1]))
+    raise AssertionError(f"Missing <{tag}> in the user message")
 
 
 def valid_kc(goal_items):
@@ -266,20 +269,38 @@ def fake_parse(task, *, messages, output_model, ref, **kwargs):
             }
     elif task == "question_solve":
         number = int(ref[-3:])
-        value = (
-            answer("expression", r"$\dfrac{1}{2}$")
-            if number == 1
-            else answer("numeric", "5,0")
-        )
+        value = {
+            1: answer("expression", r"$\dfrac{1}{2}$"),
+            2: answer("expression", "$(2; 1)$"),
+        }.get(number, answer("numeric", "5,0"))
         result = {"answer": value, "solution_md": "Lời giải thử lần một."}
-    else:
-        assert task == "question_solve_check"
+    elif task == "question_solve_check":
         value = {
             1: answer("expression", r"\(\frac{1}{2}\)"),
-            2: answer("numeric", "6"),
+            2: answer("expression", "$(2; 3)$"),
             3: answer("none", None),
+            4: answer("expression", r"\frac{10}{2}"),
+            6: answer("numeric", "5,0"),
         }.get(int(ref[-3:]), answer("numeric", "5.00"))
         result = {"answer": value}
+    else:
+        assert task == "answer_equivalence"
+        assert kwargs["effort"] == "low"
+        assert tagged(messages, "question")["stem_md"]
+        first = tagged(messages, "first_answer")
+        second = tagged(messages, "second_answer")
+        match ref[-3:]:
+            case "002":
+                assert first["value"] == "$(2; 1)$" and second["value"] == "$(2; 3)$"
+                assert any(
+                    isinstance(part, llm.ImagePart) for part in messages[0].parts
+                )
+                result = {"equivalent": False, "reason": "Tung độ khác nhau."}
+            case "004":
+                assert first["value"] == "5,0" and second["value"] == r"\frac{10}{2}"
+                result = {"equivalent": True, "reason": "Cả hai bằng năm."}
+            case _:
+                raise AssertionError(f"Unexpected equivalence call for {ref}")
     return output_model.model_validate(result)
 
 
@@ -481,8 +502,16 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
         False,
         None,
         True,
+        None,
         True,
-        True,
+    ]
+    assert [item["method"] for item in read_json(check_file)] == [
+        "normalized",
+        "llm",
+        None,
+        "llm",
+        None,
+        "exact",
     ]
     parse.reset_mock()
     rerun = CliRunner().invoke(
@@ -526,6 +555,10 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
     ] == pack.practice_question_ids
     xml = ElementTree.parse(output / "moodle" / f"{LESSON}.xml")
     assert len(xml.findall(".//idnumber")) == len(questions)
+    assert (
+        xml.find(".//question[@type='essay']/graderinfo/text").text
+        == "Lời giải thử lần một."
+    )
     assert xml.find(".//questiontext/file").get("name") == f"{WORKSHEET}-p0003-b02.png"
     assert (
         output / "assets" / f"{WORKSHEET}-p0003-b02.png"
@@ -547,6 +580,74 @@ def test_missing_exercise_in_extraction_fails_lesson_after_retry(paired, monkeyp
     assert "thiếu câu bài tập" in record.error
     assert not (theory / "questions" / f"{LESSON}.json").exists()
     assert [call.args[0] for call in parse.call_args_list] == ["question_extract"] * 2
+
+
+def test_worksheet_inherits_combined_group_heading_across_pages(paired, monkeypatch):
+    root, theory, worksheet, _ = paired
+    ocr_page(
+        worksheet,
+        2,
+        [
+            ("heading", "CHƯƠNG 11 / Đại số"),
+            ("heading", "Phân số", "Bài 6.2"),
+            ("heading", "**CƠ BẢN:**"),
+            ("exercise", "**Số đứng trước** Tìm số đứng trước $3$."),
+            ("heading", "VẬN\u00a0 DỤNG"),
+            ("exercise", "08. Rút gọn phân số $4/6$."),
+            ("heading", "### **THỬ\u00a0THÁCH\u2009/\u202fLẬP\u00a0LUẬN:**"),
+        ],
+    )
+    ocr_page(
+        worksheet,
+        3,
+        [
+            ("exercise", "09. Tìm hai góc còn lại."),
+            ("exercise", "10. Tính diện tích hình vuông."),
+            ("exercise", "**Hình vuông** Tìm chu vi.", "11."),
+            ("exercise", "**12.** **Bể nước.** Tìm thể tích."),
+            ("paragraph", "**Mã tủ thông minh** Tìm mật mã."),
+        ],
+    )
+    _, book = prepare_qa(root, monkeypatch)
+    result = run_questions(book, root, lesson_id=LESSON, sync=True)
+    assert result[LESSON].steps["questions"] == "done"
+    questions = read_json(theory / "questions" / f"{LESSON}.json")
+    assert [
+        (item["source"]["label"], item["difficulty"])
+        for item in questions
+        if item["source"]["book_id"] == WORKSHEET
+    ] == [
+        ("Số đứng trước", "easy"),
+        ("08.", "medium"),
+        ("09.", "hard"),
+        ("10.", "hard"),
+        ("11.", "hard"),
+        ("12.", "hard"),
+        ("Mã tủ thông minh", "hard"),
+    ]
+
+
+def test_cross_check_retries_only_failed_equivalence(paired, monkeypatch):
+    root, theory, *_ = paired
+    parse, book = prepare_qa(root, monkeypatch)
+
+    def unavailable(task, **kwargs):
+        if task == "answer_equivalence" and kwargs["ref"].endswith("Q002"):
+            raise llm.LLMTruncated("Không có kết luận")
+        return fake_parse(task, **kwargs)
+
+    parse.side_effect = unavailable
+    run_questions(book, root, lesson_id=LESSON, sync=True, cross_check=True)
+    check_file = theory / "questions" / f"{LESSON}.check.json"
+    failed = read_json(check_file)[1]
+    assert failed["agree"] is None and failed["method"] == "llm"
+    parse.reset_mock(side_effect=True)
+    parse.side_effect = fake_parse
+    run_questions(book, root, lesson_id=LESSON, sync=True, cross_check=True)
+    assert read_json(check_file)[1]["agree"] is False
+    parse.assert_called_once()
+    assert parse.call_args.args == ("answer_equivalence",)
+    assert parse.call_args.kwargs["ref"].endswith("Q002")
 
 
 def test_resumes_pending_independent_batch_without_repeating_first_solve(
@@ -591,6 +692,6 @@ def test_resumes_pending_independent_batch_without_repeating_first_solve(
     batch_results.return_value = requested
     run_questions(book, root, lesson_id=LESSON, cross_check=True)
     assert read_json(theory / "questions" / f"{LESSON}.check.json")[2]["agree"] is None
-    parse.assert_not_called()
+    assert [call.args for call in parse.call_args_list] == [("answer_equivalence",)] * 2
     batch_submit.assert_called_once()
     cleanup.assert_called_once_with("batch_check")
