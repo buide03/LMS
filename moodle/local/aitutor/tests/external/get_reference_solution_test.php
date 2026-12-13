@@ -66,7 +66,7 @@ final class get_reference_solution_test extends \advanced_testcase {
         $course = $generator->create_course();
         $student = $generator->create_and_enrol($course, 'student');
         $quizgenerator = $generator->get_plugin_generator('mod_quiz');
-        $quiz = $quizgenerator->create_instance(['course' => $course->id]);
+        $quiz = $quizgenerator->create_instance(['course' => $course->id, 'sumgrades' => 1, 'grade' => 10]);
         $qgen = $generator->get_plugin_generator('core_question');
         $category = $qgen->create_question_category();
         $question = $qgen->create_question('essay', null, [
