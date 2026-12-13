@@ -427,6 +427,41 @@ def test_run_qa_marks_corrupt_ocr_page_failed_and_keeps_valid_results(
     assert [item["page_no"] for item in report] == [1]
 
 
+def test_qa_reports_bad_chars_in_question_and_kc_json(data_root, catalog_entry):
+    book_id = catalog_entry["book_id"]
+    path = book_manifest_path(data_root, book_id)
+    write_manifest(path, Manifest(book_id=book_id, page_count=1))
+    artifacts = {
+        "questions/lesson.json": [{"solution_md": "Tính $\frac{1}{2}\times 4$."}],
+        "questions/lesson.check.json": [{"second_answer": "$x\neq y\right)$"}],
+        "kc/lesson.json": {"kcs": [{"common_mistakes": ["Bỏ dấu $\beta$."]}]},
+        "kc/clean.json": {"description": r"$\frac{1}{2}$" + "\r\n\tGhi chú."},
+    }
+    for name, value in artifacts.items():
+        target = path.parent / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(json.dumps(value), encoding="utf-8")
+    (path.parent / "kc" / "invalid.json").write_text("{", encoding="utf-8")
+
+    result = CliRunner().invoke(cli.app, ["qa", "--book", book_id])
+    assert result.exit_code == 0, result.output
+    report = qa.read_qa_report(path.parent)
+    by_file = {item.artifact: item for item in report}
+    for name, location, codes in (
+        ("questions/lesson.json", "$[0].solution_md", ("U+0009", "U+000C")),
+        ("questions/lesson.check.json", "$[0].second_answer", ("U+000A", "U+000D")),
+        ("kc/lesson.json", "$.kcs[0].common_mistakes[0]", ("U+0008",)),
+    ):
+        finding = by_file[name]
+        assert finding.check == "bad_chars" and finding.severity == "error"
+        assert finding.message.startswith(location)
+        assert all(code in finding.message for code in codes)
+        assert f"{name} · bad_chars" in result.stdout
+    assert "kc/clean.json" not in by_file
+    assert by_file["kc/invalid.json"].check == "invalid_json"
+    assert qa.summarize(report) == []
+
+
 def test_qa_error_branches_and_tie_breaking(
     data_root: Path, catalog_entry: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

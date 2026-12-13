@@ -16,6 +16,7 @@ from time import monotonic, sleep
 from pydantic import ValidationError
 
 from lms.content.books import BookConfig
+from lms.content.latex import repair_latex_escapes
 from lms.content.manifest import (
     KcBatch,
     Manifest,
@@ -237,10 +238,10 @@ def _cache_path(work: Path, source: LessonInput) -> Path:
 
 def _cached(work: Path, source: LessonInput) -> KcProposal | None:
     try:
-        proposal = KcProposal.model_validate_json(
-            _cache_path(work, source).read_bytes()
+        proposal = KcProposal.model_validate(
+            repair_latex_escapes(json.loads(_cache_path(work, source).read_bytes()))
         )
-    except (FileNotFoundError, ValidationError):
+    except (FileNotFoundError, ValueError):
         return None
     return None if validate_proposal(proposal, source) else proposal
 
@@ -259,7 +260,9 @@ def _record(
     propose: Callable[[], KcProposal],
 ) -> ManifestLesson:
     try:
-        proposal = propose()
+        proposal = KcProposal.model_validate(
+            repair_latex_escapes(propose().model_dump(mode="json"))
+        )
     except (llm.LLMParseError, ValidationError):
         errors = ["Kết quả sai kiểu dữ liệu hoặc thiếu trường trong KcProposal."]
     except llm.LLMError as exc:

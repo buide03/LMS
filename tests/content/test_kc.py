@@ -207,6 +207,28 @@ def test_schema_objects_are_closed_and_require_all_fields():
         assert f'"{keyword}"' not in json.dumps(schema)
 
 
+def test_kc_repairs_latex_in_new_and_cached_proposals(workspace, api):
+    _, work = workspace
+    value = payload(1)
+    value["kcs"][0]["description"] = "Tính $\frac{1}{2}\times 4$."
+    value["kcs"][0]["common_mistakes"] = ["Quên dấu $\neq$."]
+    api.parse.return_value = KcProposal.model_validate(value)
+    assert run_cli("--lesson", ref(1), "--sync").exit_code == 0
+
+    expected = output(work, 1).read_bytes()
+    repaired = KcProposal.model_validate_json(expected).kcs[0]
+    assert repaired.description == r"Tính $\frac{1}{2}\times 4$."
+    assert repaired.common_mistakes == [r"Quên dấu $\neq$."]
+
+    (cached,) = (work / "kc" / "cache").glob(f"*/{ref(1)}.json")
+    cached.write_text(json.dumps(value), encoding="utf-8")
+    output(work, 1).unlink()
+    api.reset_mock()
+    assert run_cli("--lesson", ref(1), "--sync").exit_code == 0
+    assert output(work, 1).read_bytes() == expected
+    api.parse.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("mutate", "expected"),
     [

@@ -10,7 +10,8 @@ from lms.content.schemas import Answer
 
 MANUAL_STEM = re.compile(
     r"\b(?:chứng minh|giải thích|vì sao|tại sao|lập luận|biện luận|"
-    r"trình bày (?:lời giải|cách|lí do|lý do)|nêu (?:ví dụ|nhận xét|ý kiến)|"
+    r"trình bày (?:lời giải|cách|lí do|lý do)|nêu (?:ví dụ|nhận xét|ý kiến|lí do|lý do)|"
+    r"kiểm tra (?:lại|bằng)|"
     r"dựng (?:(?:một|các) )?(?:hình|đường|tam giác|đồ thị)|vẽ(?! (?:sau|bên)\b)|"
     r"(?:bất kỳ|bất kì|tùy ý|tuỳ ý|theo ý em)|"
     r"chọn (?:các|nhiều|(?:tất cả|hai|ba|bốn|[2-9])(?: các)?) (?:phương án|đáp án|lựa chọn))\b"
@@ -168,22 +169,26 @@ def _pair(stem: str, value: str) -> tuple[str, str] | None:
     return None
 
 
-def matchable_short_answer(stem: str, answer: Answer) -> Answer | None:
+def matchable_short_answer(
+    stem: str, answer: Answer, *, scalar_only: bool = False
+) -> Answer | None:
     """Keep one comparable answer and canonicalize lists as plain text."""
     if answer.value is None:
         return None
     value = short_answer_text(answer.value)
     if list_style(stem):
-        if (value := normalized_list(stem, value)) is not None:
+        if not scalar_only and (value := normalized_list(stem, value)) is not None:
             return Answer(kind="text", value=value, tolerance=None)
         return None
     if _pair(stem, value):
-        return answer
+        return None if scalar_only else answer
     if has_subparts(stem) or re.search(r"\d\s+\d", value):
         return None
     if value.casefold().rstrip(".") in SHORT_VERDICTS:
         return Answer(kind="text", value=value.rstrip("."), tolerance=None)
     compact = normalize_latex(value)
+    if scalar_only and compact.count("=") > 1:
+        return None
     decimal = (
         compact[1:-1] if compact.startswith("(") and compact.endswith(")") else compact
     )

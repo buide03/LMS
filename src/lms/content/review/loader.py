@@ -84,7 +84,8 @@ class ReviewSources:
         self.findings: dict[int, list[Finding]] = defaultdict(list)
         report = read_qa_report(work)
         for finding in report:
-            self.findings[finding.page_no].append(finding)
+            if finding.page_no is not None:
+                self.findings[finding.page_no].append(finding)
         self.qa_scores = {
             summary.page_no: summary.score for summary in summarize(report)
         }

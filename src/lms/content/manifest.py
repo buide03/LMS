@@ -75,6 +75,7 @@ class QuestionsLesson(ManifestLesson):
     warnings: list[QuestionWarning] = Field(default_factory=list)
     type_counts: dict[str, int] = Field(default_factory=dict)
     answer_source_counts: dict[str, int] = Field(default_factory=dict)
+    grading_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class KcBatch(BaseModel):

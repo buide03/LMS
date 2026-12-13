@@ -152,7 +152,7 @@ def paired(tmp_path, monkeypatch):
             ("heading", "THỬ THÁCH"),
             ("exercise", "Rút gọn $x^2$.", "04."),
             ("heading", "LẬP LUẬN"),
-            ("exercise", "05. Chứng minh hai phân số bằng nhau."),
+            ("exercise", "05. Chứng minh $1/2=2/4$."),
             ("exercise", "**Mã tủ thông minh.** Tìm mật mã thử."),
         ],
     )
@@ -272,17 +272,29 @@ def fake_parse(task, *, messages, output_model, ref, **kwargs):
         value = {
             1: answer("expression", r"$\dfrac{1}{2}$"),
             2: answer("expression", "$(2; 1)$"),
+            5: answer("text", "$1/2=2/4$"),
         }.get(number, answer("numeric", "5,0"))
-        result = {"answer": value, "solution_md": "Lời giải thử lần một."}
+        result = {
+            "answer": value,
+            "solution_md": "Nhân cả tử và mẫu của $1/2$ với $2$."
+            if number == 5
+            else "Lời giải thử lần một.",
+        }
     elif task == "question_solve_check":
         value = {
             1: answer("expression", r"\(\frac{1}{2}\)"),
             2: answer("expression", "$(2; 3)$"),
             3: answer("none", None),
             4: answer("expression", r"\frac{10}{2}"),
+            5: answer("text", "Hai phân số bằng nhau."),
             6: answer("numeric", "5,0"),
         }.get(int(ref[-3:]), answer("numeric", "5.00"))
-        result = {"answer": value}
+        result = {
+            "answer": value,
+            "solution_md": "Chia cả tử và mẫu của $2/4$ cho $2$ ta được $1/2$."
+            if ref.endswith("Q005")
+            else None,
+        }
     else:
         assert task == "answer_equivalence"
         assert kwargs["effort"] == "low"
@@ -299,6 +311,15 @@ def fake_parse(task, *, messages, output_model, ref, **kwargs):
             case "004":
                 assert first["value"] == "5,0" and second["value"] == r"\frac{10}{2}"
                 result = {"equivalent": True, "reason": "Cả hai bằng năm."}
+            case "005":
+                assert first["value"] == "$1/2=2/4$"
+                assert second["value"] == "Hai phân số bằng nhau."
+                assert "Nhân" in tagged(messages, "first_reasoning")
+                assert "Chia" in tagged(messages, "second_reasoning")
+                result = {
+                    "equivalent": True,
+                    "reason": "Cùng chứng minh hai phân số bằng nhau.",
+                }
             case _:
                 raise AssertionError(f"Unexpected equivalence call for {ref}")
     return output_model.model_validate(result)
@@ -502,7 +523,7 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
         False,
         None,
         True,
-        None,
+        True,
         True,
     ]
     assert [item["method"] for item in read_json(check_file)] == [
@@ -510,7 +531,7 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
         "llm",
         None,
         "llm",
-        None,
+        "llm",
         "exact",
     ]
     parse.reset_mock()
@@ -550,7 +571,7 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
     assert [item.question_id for item in pack.worked_examples] == [
         item["question_id"] for item in examples
     ]
-    untrusted = [f"{LESSON}.Q{number:03}" for number in (2, 3, 5)]
+    untrusted = [f"{LESSON}.Q{number:03}" for number in (2, 3)]
     assert [item["question_id"] for item in read_json(output / "solutions.json")] == [
         qid for qid in pack.practice_question_ids if qid not in untrusted
     ]
@@ -571,6 +592,11 @@ def test_paired_questions_cross_check_review_and_export(paired, monkeypatch):
         xml.findtext(f"question[idnumber='{LESSON}.Q004']/generalfeedback/text")
         == "Lời giải thử lần một."
     )
+    assert (
+        xml.findtext(f"question[idnumber='{LESSON}.Q005']/graderinfo/text")
+        == r"Nhân cả tử và mẫu của \(1/2\) với \(2\)."
+    )
+    assert not xml.findtext(f"question[idnumber='{LESSON}.Q005']/generalfeedback/text")
     assert xml.find(".//questiontext/file").get("name") == f"{WORKSHEET}-p0003-b02.png"
     assert (
         output / "assets" / f"{WORKSHEET}-p0003-b02.png"
@@ -592,6 +618,152 @@ def test_missing_exercise_in_extraction_fails_lesson_after_retry(paired, monkeyp
     assert "thiếu câu bài tập" in record.error
     assert not (theory / "questions" / f"{LESSON}.json").exists()
     assert [call.args[0] for call in parse.call_args_list] == ["question_extract"] * 2
+
+
+@pytest.mark.parametrize(
+    "short_answer, short_type",
+    [(r"$x=\frac{y-1}{2}$", "short"), ("$(2; 3)$", "essay"), ("$x=2 y=3$", "essay")],
+)
+def test_worksheet_splits_independent_results_and_resumes(
+    paired, monkeypatch, short_answer, short_type
+):
+    root, theory, worksheet, _ = paired
+    problems = [
+        (
+            "Tìm ƯCLN và BCNN của 12 và 18.",
+            [
+                ("numeric", "Tìm ƯCLN của 12 và 18.", "numeric", "6"),
+                ("numeric", "Tìm BCNN của 12 và 18.", "numeric", "36"),
+            ],
+        ),
+        (
+            "Tính $7^2$; $(-3)^3$; $-4^2$.",
+            [
+                ("numeric", f"Tính ${power}$.", "numeric", value)
+                for power, value in [("7^2", "49"), ("(-3)^3", "-27"), ("-4^2", "-16")]
+            ],
+        ),
+        (
+            "Đổi chủ thể $x$ trong $y=2x+1$. Giải thích vì sao kết quả đúng bằng thay ngược.",
+            [
+                (
+                    "short",
+                    "Đổi chủ thể $x$ trong $y=2x+1$.",
+                    "expression",
+                    short_answer,
+                ),
+                (
+                    "short",
+                    "Giải thích bằng thay ngược biểu thức của $x$ trong $y=2x+1$.",
+                    "text",
+                    "Thay biểu thức của $x$ vào vế phải thu được $y$.",
+                ),
+            ],
+        ),
+        ("Liệt kê các ước của 6.", []),
+    ]
+    ocr_page(
+        worksheet,
+        2,
+        [
+            ("heading", "CHƯƠNG 6. Đại số"),
+            ("heading", "Phân số", "Bài 6.2"),
+            ("heading", "VẬN DỤNG"),
+            *(
+                ("exercise", f"{index:02}. {stem}")
+                for index, (stem, _) in enumerate(problems, 1)
+            ),
+        ],
+    )
+    ocr_page(worksheet, 3, [])
+    parse, book = prepare_qa(root, monkeypatch)
+    solved = {"Liệt kê các ước của 6.": ("text", "1; 2; 3; 6")}
+    solved.update(
+        {stem: (kind, value) for _, parts in problems for _, stem, kind, value in parts}
+    )
+
+    def parse_split(task, *, messages, output_model, ref, **kwargs):
+        if task == "question_extract" and ref == WORKSHEET_LESSON:
+            rows = tagged(messages, "blocks")
+            items = [
+                dict(
+                    extraction_item(row),
+                    subquestions=[
+                        {"type": question_type, "stem_md": stem}
+                        for question_type, stem, _, _ in parts
+                    ],
+                )
+                for row, (_, parts) in zip(rows, problems, strict=True)
+            ]
+            assert "subquestions" in kwargs["system"]
+            if len(messages[0].parts) == 1:
+                items[0]["subquestions"].pop()
+            return output_model.model_validate({"items": items})
+        if task == "question_solve":
+            question = tagged(messages, "question")
+            kind, value = solved[question["stem_md"]]
+            if ref.endswith("Q003b"):
+                assert question["type"] == "essay"
+            return output_model.model_validate(
+                {"answer": answer(kind, value), "solution_md": "Giải từng bước."}
+            )
+        return fake_parse(
+            task, messages=messages, output_model=output_model, ref=ref, **kwargs
+        )
+
+    parse.side_effect = parse_split
+    run_questions(book, root, lesson_id=LESSON, sync=True)
+    output = theory / "questions" / f"{LESSON}.json"
+    original = output.read_bytes()
+    rows = read_json(output)
+    assert [row["question_id"] for row in rows] == [
+        f"{LESSON}.Q{suffix}"
+        for suffix in (
+            "001a",
+            "001b",
+            "002a",
+            "002b",
+            "002c",
+            "003a",
+            "003b",
+            "004",
+            "005",
+            "006",
+        )
+    ]
+    assert [row["source"]["label"] for row in rows[:8]] == [
+        "01a",
+        "01b",
+        "02a",
+        "02b",
+        "02c",
+        "03a",
+        "03b",
+        "04.",
+    ]
+    assert [row["type"] for row in rows[:8]] == ["numeric"] * 5 + [
+        short_type,
+        "essay",
+        "short",
+    ]
+    assert rows[5]["grading"] == ("manual" if short_type == "essay" else "auto")
+    assert rows[6]["grading"] == "manual"
+    assert all(row["grading"] == "auto" for row in [*rows[:5], rows[7]])
+    for start, end, number in ((0, 2, 1), (2, 5, 2), (5, 7, 3)):
+        group = rows[start:end]
+        assert {row["group_id"] for row in group} == {f"{LESSON}.G{number:03}"}
+        assert all(
+            row["source"]["block_ids"] == [f"p0002-b{number + 3:02}"] for row in group
+        )
+        assert all(row["source"]["book_id"] == WORKSHEET for row in group)
+        assert all(
+            row["difficulty"] == "medium" and row["kc_codes"] == [KC] for row in group
+        )
+    assert rows[7]["group_id"] is None
+    parse.reset_mock()
+    run_questions(book, root, lesson_id=LESSON, sync=True)
+    assert output.read_bytes() == original
+    parse.assert_not_called()
 
 
 def test_worksheet_inherits_combined_group_heading_across_pages(paired, monkeypatch):
@@ -704,6 +876,6 @@ def test_resumes_pending_independent_batch_without_repeating_first_solve(
     batch_results.return_value = requested
     run_questions(book, root, lesson_id=LESSON, cross_check=True)
     assert read_json(theory / "questions" / f"{LESSON}.check.json")[2]["agree"] is None
-    assert [call.args for call in parse.call_args_list] == [("answer_equivalence",)] * 2
+    assert [call.args for call in parse.call_args_list] == [("answer_equivalence",)] * 3
     batch_submit.assert_called_once()
     cleanup.assert_called_once_with("batch_check")

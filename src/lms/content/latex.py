@@ -1,6 +1,118 @@
 """Normalize LaTeX conventions shared by OCR evaluation and answer checks."""
 
+import re
 import unicodedata
+from collections.abc import Iterator
+
+_CONTROL_ESCAPES = dict(zip("\a\b\f\n\r\t\v", "abfnrtv", strict=True))
+_LATEX_COMMANDS = frozenset(
+    [
+        "alpha",
+        "approx",
+        "angle",
+        "ast",
+        "bar",
+        "begin",
+        "beta",
+        "binom",
+        "boxed",
+        "big",
+        "bigg",
+        "bigcup",
+        "bigcap",
+        "frac",
+        "forall",
+        "fbox",
+        "ne",
+        "neq",
+        "neg",
+        "not",
+        "ni",
+        "notin",
+        "nmid",
+        "nleq",
+        "ngeq",
+        "newline",
+        "right",
+        "rangle",
+        "rbrace",
+        "rbrack",
+        "rceil",
+        "rfloor",
+        "rho",
+        "rm",
+        "roman",
+        "rvert",
+        "rVert",
+        "times",
+        "text",
+        "textbf",
+        "textit",
+        "textnormal",
+        "textrm",
+        "textsf",
+        "texttt",
+        "theta",
+        "tan",
+        "tfrac",
+        "tau",
+        "tilde",
+        "to",
+        "triangle",
+        "top",
+        "vec",
+        "varepsilon",
+        "varphi",
+        "varnothing",
+        "varrho",
+        "varsigma",
+        "vartheta",
+        "varpi",
+        "vdash",
+        "vert",
+        "vdots",
+        "vphantom",
+    ]
+)
+_CONTROL_COMMAND = re.compile(r"[\a\b\f\n\r\t\v][A-Za-z]+")
+
+type JsonValue = (
+    str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+)
+
+
+def corrupted_latex_commands(text: str) -> Iterator[tuple[re.Match[str], str]]:
+    """Find known LaTeX commands whose first letter became a control character."""
+    for match in _CONTROL_COMMAND.finditer(text):
+        raw = match.group()
+        command = _CONTROL_ESCAPES[raw[0]] + raw[1:]
+        if command not in _LATEX_COMMANDS:
+            continue
+        # A newline followed by a printed e) or e. is a subpart marker.
+        if command == "ne" and text[match.end() : match.end() + 1] in {".", ")"}:
+            continue
+        yield match, command
+
+
+def _repair_text(text: str) -> str:
+    parts = []
+    start = 0
+    for match, command in corrupted_latex_commands(text):
+        parts.extend((text[start : match.start()], "\\" + command))
+        start = match.end()
+    return "".join([*parts, text[start:]]) if parts else text
+
+
+def repair_latex_escapes(value: JsonValue) -> JsonValue:
+    """Repair string values in a structured LLM response before publishing it."""
+    if isinstance(value, str):
+        return _repair_text(value)
+    if isinstance(value, list):
+        return [repair_latex_escapes(item) for item in value]
+    if isinstance(value, dict):
+        return {key: repair_latex_escapes(item) for key, item in value.items()}
+    return value
+
 
 _DROP_LATEX_TOKENS = frozenset(
     {
