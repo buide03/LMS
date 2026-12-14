@@ -28,7 +28,7 @@ def effective_tree(tree: BookTree, decisions: Decisions) -> BookTree:
     replacements = {}
     for lesson in lessons(tree):
         ref = lesson.lesson_id
-        if (item := decisions.get(("lesson_tree", ref))) is not None:
+        if (item := decisions.get(("lesson_tree", ref))) and item.status != "stale":
             saved = cast(BookTree, item.payload)
             replacements[ref] = next(
                 lesson for lesson in lessons(saved) if lesson.lesson_id == ref

@@ -17,6 +17,7 @@ from lms.content.export.moodle_xml import moodle_xml, to_mathjax
 from lms.content.grading import short_answer_variants
 from lms.content.review.editing import SectionEdit, edit_question, edit_structure
 from lms.content.review.loader import ReviewSources, page_id
+from lms.content.review.readiness import evaluate_readiness
 from lms.content.review.store import ReviewStore
 from lms.content.schemas import Answer
 from tests.fixtures.review_demo import (
@@ -141,6 +142,50 @@ def test_cli_exports_only_ready_lessons(tmp_path: Path, store: ReviewStore) -> N
     assert pack_file(tmp_path).is_file()
     assert not pack_file(tmp_path, PRACTICE_ID).exists()
     assert not (export_dir(tmp_path) / "moodle" / f"{PRACTICE_ID}.xml").exists()
+
+
+def test_changed_question_requires_review_before_export(
+    tmp_path: Path, store: ReviewStore
+) -> None:
+    approve(store)
+    run_export(tmp_path, BOOK_ID)
+    xml = export_dir(tmp_path) / "moodle" / f"{LESSON_ID}.xml"
+    path = store.sources.work / "questions" / f"{LESSON_ID}.json"
+    items = json.loads(path.read_bytes())
+    ref = items[1]["question_id"]
+    old = store.get("question", ref)
+    assert old.status == "approved" and old.answer_checked
+    assert f"<idnumber>{ref}</idnumber>" in xml.read_text(encoding="utf-8")
+
+    items[1].update(stem_md="Tính 2 + 2.", solution_md="Kết quả là 4.")
+    items[1]["answer"]["value"] = "4"
+    items[-1]["question_id"] += "a"
+    path.write_text(json.dumps(items), encoding="utf-8")
+    reopened = ReviewStore(store.path, ReviewSources(store.sources.work))
+    with reopened.locked_snapshot() as snapshot:
+        stale = snapshot["question", ref]
+        assert stale.status == "stale" and not stale.answer_checked
+        assert (
+            reopened.effective("question", ref, snapshot=snapshot).stem_md
+            == "Tính 2 + 2."
+        )
+        readiness = evaluate_readiness(reopened.sources, snapshot)[LESSON_ID]
+        assert readiness.ready and readiness.approved_questions == 3
+    assert reopened.history("question", ref) == [old]
+
+    run_export(tmp_path, BOOK_ID)
+    assert ref not in load_lesson_pack(pack_file(tmp_path)).practice_question_ids
+    assert f"<idnumber>{ref}</idnumber>" not in xml.read_text(encoding="utf-8")
+    assert ref not in {
+        item.question_id
+        for item in _resolve_solutions_for_dir(export_dir(tmp_path), None)
+    }
+
+    reopened.approve("question", ref, reviewer="Duyệt lại", answer_checked=True)
+    run_export(tmp_path, BOOK_ID)
+    question = ET.parse(xml).find(f".//question[idnumber='{ref}']")
+    assert "Tính 2 + 2." in question.findtext("questiontext/text")
+    assert question.findtext("answer/text") == "4"
 
 
 def test_pack_keeps_exercise_solutions_for_rag_only(
