@@ -285,6 +285,8 @@ final class course_importer_test extends \advanced_testcase {
         ]));
 
         $this->assertSame($map, course_importer::run((int) $course->id, $directory));
+        $this->assertEquals(4, $DB->count_records('question_versions'));
+        $this->assertEquals(4, $DB->count_records('local_aitutor_question_src'));
         $path = $directory . '/lesson_packs/demo9.C1.L1.json';
         $pack = json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
         $pack['sections'][0]['content_md'] .= "\n\nĐịnh nghĩa đã cập nhật.";
@@ -400,6 +402,7 @@ final class course_importer_test extends \advanced_testcase {
 
         $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
         $this->assertEquals(2, $DB->count_records('question_versions', $entry));
+        $this->assertEquals(5, $DB->count_records('question_versions'));
         $this->assertEquals(4, $DB->count_records('question_bank_entries'));
     }
 
@@ -421,6 +424,28 @@ final class course_importer_test extends \advanced_testcase {
     }
 
     /**
+     * Record a source hash on the first import of a version created before the upgrade.
+     */
+    public function test_question_without_source_hash_is_versioned_once(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $course = $this->getDataGenerator()->create_course();
+        $directory = $this->copy_fixture();
+        $map = course_importer::run((int) $course->id, $directory);
+        $qid = 'demo9.C1.L2.Q001';
+        $DB->delete_records('local_aitutor_question_src', ['questionid' => $map[$qid]]);
+
+        $updated = course_importer::run((int) $course->id, $directory);
+        $this->assertNotSame($map[$qid], $updated[$qid]);
+        $map[$qid] = $updated[$qid];
+        $this->assertSame($map, $updated);
+        $this->assertSame($updated, course_importer::run((int) $course->id, $directory));
+        $this->assertEquals(5, $DB->count_records('question_versions'));
+    }
+
+    /**
      * A different question type replaces the slot with an entry of its own.
      */
     public function test_question_type_change_replaces_quiz_slot(): void {
@@ -434,6 +459,10 @@ final class course_importer_test extends \advanced_testcase {
         $qid = "{$lessonid}.Q001";
         $map = course_importer::run((int) $course->id, $directory);
         $oldentry = get_question_bank_entry($map[$qid]);
+        $quiz = get_coursemodule_from_id('quiz', $map[$lessonid]['quiz_cmid'], $course->id, false, MUST_EXIST);
+        $slotsql = 'SELECT id FROM {quiz_slots} WHERE quizid = :quizid ORDER BY slot';
+        $slotparams = ['quizid' => $quiz->instance];
+        $slotids = $DB->get_fieldset_sql($slotsql, $slotparams);
 
         $path = "{$directory}/moodle/{$lessonid}.xml";
         $document = new \DOMDocument();
@@ -449,7 +478,7 @@ final class course_importer_test extends \advanced_testcase {
         $this->assertSame($qid, $newentry->idnumber);
         $this->assertNull(get_question_bank_entry($map[$qid])->idnumber);
         $this->assertSame('shortanswer', question_bank::load_question_data($map[$qid])->qtype);
-        $quiz = get_coursemodule_from_id('quiz', $map[$lessonid]['quiz_cmid'], $course->id, false, MUST_EXIST);
+        $this->assertSame($slotids, $DB->get_fieldset_sql($slotsql, $slotparams));
         $settings = quiz_settings::create($quiz->instance);
         $settings->preload_questions();
         $settings->load_questions();
@@ -514,6 +543,7 @@ final class course_importer_test extends \advanced_testcase {
             $this->assertSame($modulesbefore, $DB->count_records('course_modules', ['course' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_lesson_map', ['courseid' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_kc', ['courseid' => $course->id]));
+            $this->assertFalse($DB->record_exists('local_aitutor_question_src'));
             $this->assertFileDoesNotExist($directory . '/moodle_map.json');
         }
     }

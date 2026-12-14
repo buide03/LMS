@@ -46,5 +46,18 @@ function xmldb_local_aitutor_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026121302, 'local', 'aitutor');
     }
 
+    if ($oldversion < 2026121400) {
+        $table = new xmldb_table('local_aitutor_question_src');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('questionid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('sourcehash', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('questionid', XMLDB_KEY_FOREIGN_UNIQUE, ['questionid'], 'question', ['id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026121400, 'local', 'aitutor');
+    }
+
     return true;
 }

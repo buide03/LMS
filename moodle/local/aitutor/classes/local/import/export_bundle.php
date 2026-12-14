@@ -249,6 +249,7 @@ class export_bundle {
      */
     private static function read_questions(string $path): array {
         $document = new DOMDocument();
+        $document->preserveWhiteSpace = false;
         $xml = self::read_file($path);
         if (
             trim($xml) === '' || !$document->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)
@@ -319,8 +320,22 @@ class export_bundle {
                     $node->removeChild($feedback);
                 }
             }
+            $fragment = $document->saveXML($node);
+            // Difficulty changes quiz order without changing the question content.
+            $content = new DOMDocument();
+            $content->appendChild($content->importNode($node, true));
+            foreach (iterator_to_array($content->getElementsByTagName('tag')) as $tag) {
+                if (str_starts_with(trim($tag->textContent), 'lms_difficulty:')) {
+                    $tag->parentNode->removeChild($tag);
+                }
+            }
+            $canonical = $content->C14N();
+            if ($canonical === false) {
+                throw new InvalidArgumentException("Không chuẩn hoá được câu hỏi {$qid} trong {$path}.");
+            }
             $questions[$qid] = [
-                'xml' => $document->saveXML($node),
+                'xml' => $fragment,
+                'sourcehash' => hash('sha256', $canonical),
                 'kcs' => array_unique($codes),
                 'difficulty' => $difficulty ?? count($difficultyorder),
             ];
