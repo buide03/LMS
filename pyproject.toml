@@ -25,6 +25,7 @@ dependencies = [
 lms-content = "lms.content.cli:main"
 lms-analytics = "lms.agent.analytics.cli:main"
 lms-rag = "lms.agent.rag.cli:main"
+lms-agent = "lms.agent.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "ruff"]

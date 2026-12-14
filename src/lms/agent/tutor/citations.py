@@ -38,13 +38,20 @@ async def reading_sources(tools: TutorTools) -> list[dict] | None:
                 "kc_codes": None,
                 "top_k": 5,
             },
-        )
+        ),
+        prefetch_reading=True,
     )
     if result.is_error:
         return []
     assert isinstance(result.content, str)
-    return [
-        {"lesson_ref": chunk["lesson_ref"], "content_md": chunk["content_md"]}
+    used = [
+        chunk
         for chunk in json.loads(result.content)["data"]["results"]
         if chunk["lesson_ref"]["url"] and chunk["score"] > MIN_CITATION_RERANK_SCORE
+    ]
+    if tools.audit.trace:
+        tools.audit.trace.add_kcs(code for chunk in used for code in chunk["kc_codes"])
+    return [
+        {"lesson_ref": chunk["lesson_ref"], "content_md": chunk["content_md"]}
+        for chunk in used
     ]

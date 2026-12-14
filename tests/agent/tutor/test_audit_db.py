@@ -53,6 +53,9 @@ def test_tutor_audit_migration_up_down(monkeypatch):
                         for idx in schema.get_indexes(table, schema=scratch)
                     ] == [["session_id"]]
 
+                revisions.get_revision("20261208_01").module.upgrade()
+                tracing_revision = revisions.get_revision("20261214_05").module
+                tracing_revision.upgrade()
                 monkeypatch.setattr(audit, "get_session", lambda: Session(conn))
                 claims = Claims(
                     sub="42", courseid=12, cmid=40, role="student", exp=1, jti="test"
@@ -74,6 +77,8 @@ def test_tutor_audit_migration_up_down(monkeypatch):
                     )
                     assert guard.details["userid"] == 42 and guard.rule == "wellbeing"
 
+                tracing_revision.downgrade()
+                revisions.get_revision("20261208_01").module.downgrade()
                 head.module.downgrade()
                 schema.clear_cache()
                 assert schema.get_table_names(schema=scratch) == []

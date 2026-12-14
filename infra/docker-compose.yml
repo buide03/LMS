@@ -79,6 +79,8 @@ services:
       TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-/var/lib/lms/export/${DEMO_BOOK:-ontap-lt}/lesson_packs}
       TUTOR_DAILY_TOKEN_BUDGET: ${TUTOR_DAILY_TOKEN_BUDGET:-200000}
       RAG_WARMUP: ${RAG_WARMUP:-true}
+      TRACE_ENABLED: ${TRACE_ENABLED:-true}
+      TRACE_SAMPLE_RATE: ${TRACE_SAMPLE_RATE:-1.0}
       HF_HOME: /var/cache/huggingface
     extra_hosts:
       - "localhost:host-gateway"

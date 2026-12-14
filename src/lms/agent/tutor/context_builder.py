@@ -29,6 +29,7 @@ from lms.agent.tutor.moodle_client import (
 )
 from lms.content.schemas import LessonPack
 from lms.core.llm import TextPart
+from lms.core.tracing import current_trace, span
 
 
 class RequestedRef(BaseModel):
@@ -195,45 +196,53 @@ async def load_attempt(
 async def build_context(
     moodle: MoodleClient, directory: Path, claims: Claims, request: ChatRequest
 ) -> TurnContext:
-    lesson = await moodle.lesson_context(claims.cmid, claims.userid)
-    expected_module = "book" if request.mode == "reading" else "quiz"
-    if (lesson.courseid, lesson.cmid, lesson.module) != (
-        claims.courseid,
-        claims.cmid,
-        expected_module,
-    ):
-        raise MoodleError("FORBIDDEN_SCOPE")
-
-    pack = await run_in_threadpool(get_pack, directory, lesson.lesson_id)
-    refs = lesson_section_refs(lesson, pack)
-    lesson_ref = next(iter(refs.values()), None)
-    if request.lesson_ref:
-        lesson_ref = refs.get(request.lesson_ref.anchor)
-        if lesson_ref is None or lesson_ref.cmid != request.lesson_ref.cmid:
+    with span("context_build", lesson_pack_found=False, profile_tokens=0) as step:
+        lesson = await moodle.lesson_context(claims.cmid, claims.userid)
+        expected_module = "book" if request.mode == "reading" else "quiz"
+        if (lesson.courseid, lesson.cmid, lesson.module) != (
+            claims.courseid,
+            claims.cmid,
+            expected_module,
+        ):
             raise MoodleError("FORBIDDEN_SCOPE")
 
-    slot = None
-    attempt = None
-    if request.attempt_id is not None:
-        slot = request.slot or 1
-        attempt = await load_attempt(moodle, claims, request)
-    # Replace only template variables. The example link placeholders are literal.
-    system_prompt = (
-        _prompt()
-        .replace("{grade_level}", lesson.grade_level or "THCS")
-        .replace("{course_name}", escape(lesson.course_name))
-    )
-    return TurnContext(
-        claims,
-        request,
-        lesson,
-        pack,
-        slot,
-        attempt,
-        lesson_ref,
-        refs,
-        [
-            TextPart(system_prompt, cache=True),
-            TextPart(_lesson_prompt(pack, refs), cache=True),
-        ],
-    )
+        pack = await run_in_threadpool(get_pack, directory, lesson.lesson_id)
+        refs = lesson_section_refs(lesson, pack)
+        if step:
+            step.set(lesson_pack_found=True, sections=len(refs), cached_prefix=True)
+        trace = current_trace()
+        if trace:
+            trace.add_kcs(kc.code for kc in pack.kcs)
+        lesson_ref = next(iter(refs.values()), None)
+        if request.lesson_ref:
+            lesson_ref = refs.get(request.lesson_ref.anchor)
+            if lesson_ref is None or lesson_ref.cmid != request.lesson_ref.cmid:
+                raise MoodleError("FORBIDDEN_SCOPE")
+
+        slot = None
+        attempt = None
+        if request.attempt_id is not None:
+            slot = request.slot or 1
+            attempt = await load_attempt(moodle, claims, request)
+            if trace:
+                trace.fields["attempt_state"] = attempt.attempt_state
+        # Replace only template variables. The example link placeholders are literal.
+        system_prompt = (
+            _prompt()
+            .replace("{grade_level}", lesson.grade_level or "THCS")
+            .replace("{course_name}", escape(lesson.course_name))
+        )
+        return TurnContext(
+            claims,
+            request,
+            lesson,
+            pack,
+            slot,
+            attempt,
+            lesson_ref,
+            refs,
+            [
+                TextPart(system_prompt, cache=True),
+                TextPart(_lesson_prompt(pack, refs), cache=True),
+            ],
+        )

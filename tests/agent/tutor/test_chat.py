@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 from xml.sax.saxutils import unescape
 
@@ -16,6 +17,7 @@ from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError
 from sqlalchemy.exc import OperationalError
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import State
 
 from lms.agent import main
@@ -30,9 +32,12 @@ from lms.agent.tutor.moodle_client import (
     MoodleClient,
     MoodleError,
 )
-from lms.core import llm
+from lms.core import llm, tracing
 from lms.core.config import Settings, get_settings
+from lms.core.llm import router as llm_router
+from lms.core.llm import usage as llm_usage
 from lms.core.llm.errors import FailureUsage
+from lms.core.llm.types import StreamEvent
 from lms.core.models import ChatMessage, GuardEvent, ToolCallLog
 
 LESSON_ID = "toan7-t1.C1.L1"
@@ -275,6 +280,14 @@ def audit_rows(monkeypatch):
             begin = staticmethod(fake_session)
             add_all = staticmethod(rows.extend)
 
+            def scalar(self, statement):
+                values = statement.compile().params
+                rows.append(values)
+                return values["trace_id"]
+
+            def execute(self, statement, spans):
+                rows.extend(spans)
+
         yield Session()
 
     monkeypatch.setattr(audit, "get_session", fake_session)
@@ -284,7 +297,10 @@ def audit_rows(monkeypatch):
 @pytest.fixture
 def demo_settings(tmp_path):
     return Settings(
-        _env_file=None, aitutor_jwt_secret=SECRET, tutor_lesson_pack_dir=tmp_path
+        _env_file=None,
+        aitutor_jwt_secret=SECRET,
+        tutor_lesson_pack_dir=tmp_path,
+        trace_enabled=False,
     )
 
 
@@ -397,6 +413,9 @@ def test_chat_waits_for_rag_warmup(demo, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("disconnect", [False, True])
 async def test_chat_stream_heartbeat(monkeypatch, disconnect):
+    with tracing.trace_context():
+        trace = tracing.start_trace("tutor")
+    parent_ids = []
     monkeypatch.setattr(api, "HEARTBEAT_SECONDS", 0.01)
     ready, closed = asyncio.Event(), asyncio.Event()
     frames = []
@@ -404,6 +423,13 @@ async def test_chat_stream_heartbeat(monkeypatch, disconnect):
     async def turn():
         try:
             await ready.wait()
+
+            def work():
+                with tracing.span("context_build", lesson_pack_found=True) as step:
+                    assert tracing.current_trace() is trace
+                    parent_ids.append(step.parent_span_id)
+
+            await run_in_threadpool(work)
             yield api._sse("delta", "Chào bạn.")
             yield api._sse("done", {})
         finally:
@@ -414,25 +440,37 @@ async def test_chat_stream_heartbeat(monkeypatch, disconnect):
             frame = message["body"].decode()
             frames.append(frame)
             if frame == ": ping\n\n":
+                assert trace.ttfb_ms is None
                 if disconnect:
                     raise OSError("client disconnected")
                 if len(frames) == 2:
                     ready.set()
 
-    stream = api.ChatStream(turn(), BackgroundTasks())
+    stream = api.ChatStream(turn(), BackgroundTasks(), trace)
     if disconnect:
         with pytest.raises(OSError, match="client disconnected"):
             await asyncio.wait_for(stream.stream_response(send), timeout=5)
         assert frames == [": ping\n\n"]
     else:
         await asyncio.wait_for(stream.stream_response(send), timeout=5)
-        assert frames == [
-            ": ping\n\n",
-            ": ping\n\n",
+        assert frames[:2] == [": ping\n\n", ": ping\n\n"]
+        assert frames[-2:] == [
             api._sse("delta", "Chào bạn."),
             api._sse("done", {}),
         ]
     assert closed.is_set()
+    stream_span = trace.spans[0]
+    assert stream_span.attrs["client_disconnected"] is disconnect
+    assert stream_span.attrs["heartbeats"] == (
+        0 if disconnect else frames.count(": ping\n\n")
+    )
+    if disconnect:
+        assert trace.status == "client_disconnected"
+        assert trace.ttfb_ms is None
+    else:
+        assert stream_span.attrs["ttfb_ms"] == trace.ttfb_ms
+        assert stream_span.attrs["deltas"] == 1
+        assert parent_ids == [stream_span.span_id]
 
 
 @pytest.mark.parametrize(
@@ -1295,9 +1333,10 @@ def test_unbalanced_latex_regenerates_with_system_message(demo, audit_rows):
 
 
 def test_audit_write_error_does_not_break_sse_or_log_exception_details(
-    demo, monkeypatch, caplog
+    demo, demo_settings, monkeypatch, caplog
 ):
     client, models, _ = demo
+    demo_settings.trace_enabled = True
     models.responses = [response("Mình cùng xem lại nhé.")]
     pii = "em@example.invalid"
 
@@ -1305,9 +1344,169 @@ def test_audit_write_error_does_not_break_sse_or_log_exception_details(
         raise OperationalError("fake", [pii], RuntimeError(pii))
 
     monkeypatch.setattr(audit, "get_session", unavailable)
-    assert events(chat(client, message=pii))[-1][0] == "done"
-    assert "tutor_audit_write_failed type=OperationalError" in caplog.text
+    reply = chat(client, message=pii)
+    trace_id = reply.headers["X-Trace-Id"]
+    frames = events(reply)
+    assert frames[-1] == ("done", {"trace_id": trace_id})
+    assert "".join(payload for event, payload in frames if event == "delta") == (
+        f"Mình cùng xem lại nhé.\n\n{NO_READING_SOURCE}"
+    )
+    assert (
+        f"tutor_audit_write_failed type=OperationalError trace_id={trace_id}"
+        in caplog.text
+    )
     assert pii not in caplog.text
+
+
+def test_traced_turn_links_spans_audit_and_usage(
+    demo, demo_settings, audit_rows, monkeypatch
+):
+    client, _, _ = demo
+    demo_settings.trace_enabled = True
+    private = "Nội dung riêng của học sinh"
+    answers = iter(
+        [
+            response(
+                "Sai dấu toán $", usage=llm.Usage(input_tokens=8, output_tokens=3)
+            ),
+            response(
+                "Bạn xem lại mẫu số nhé.",
+                usage=llm.Usage(input_tokens=10, output_tokens=4),
+            ),
+        ]
+    )
+
+    @contextmanager
+    def provider_stream(resolved):
+        outcome = next(answers)
+
+        class ProviderStream:
+            def __iter__(self):
+                yield StreamEvent("text_delta", outcome.text)
+
+            def get_final_message(self):
+                return outcome
+
+        yield ProviderStream()
+
+    @contextmanager
+    def usage_session():
+        class Session:
+            begin = staticmethod(usage_session)
+
+            def add(self, row):
+                usage_rows.append(row)
+
+            def flush(self):
+                usage_rows[-1].id = len(usage_rows)
+
+        yield Session()
+
+    def denied(*args, **kwargs):
+        raise MoodleError("ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS")
+
+    def tool_error(*args, **kwargs):
+        raise RuntimeError(private)
+
+    usage_rows = []
+    demo_settings.llm_default_provider = "openai"
+    demo_settings.openai_model = "fake"
+    monkeypatch.setattr(llm, "stream", llm_router.stream)
+    monkeypatch.setattr(llm_router, "get_settings", lambda: demo_settings)
+    monkeypatch.setattr(
+        llm_router, "_provider", lambda _: SimpleNamespace(stream=provider_stream)
+    )
+    monkeypatch.setattr(llm_usage, "get_session", usage_session)
+    monkeypatch.setattr(tools, "retrieve", tool_error)
+    reply = chat(client, message=private)
+    trace_id = reply.headers["X-Trace-Id"]
+    assert events(reply)[-1] == ("done", {"trace_id": trace_id})
+    turn = next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)
+    steps = [row for row in audit_rows if isinstance(row, dict) and "span_id" in row]
+    assert str(turn["trace_id"]) == trace_id
+    assert all(row["trace_id"] == turn["trace_id"] for row in steps)
+    assert all(
+        row.trace_id == turn["trace_id"]
+        for row in audit_rows
+        if isinstance(row, (ChatMessage, ToolCallLog, GuardEvent))
+    )
+    assert (
+        turn["status"] == "ok" and turn["llm_rounds"] == 2 and turn["tool_calls"] == 1
+    )
+    assert turn["kc_codes"] == [KC_CODE]
+    assert turn["ttfb_ms"] is not None
+    assert (turn["input_tokens"], turn["output_tokens"]) == (18, 7)
+    assert [row.trace_id for row in usage_rows] == [turn["trace_id"]] * 2
+    by_name = {row["name"]: row for row in steps}
+    stream_id = by_name["stream"]["span_id"]
+    assert by_name["tool.search_course_knowledge"]["status"] == "error"
+    assert by_name["tool.search_course_knowledge"]["attrs"]["error_code"] == "INTERNAL"
+    assert by_name["context_build"]["parent_span_id"] == stream_id
+    llm_steps = [row for row in steps if row["name"] == "llm.call"]
+    assert [row["attrs"]["llm_usage_id"] for row in llm_steps] == [1, 2]
+    assert [row["attrs"]["round"] for row in llm_steps] == [1, 2]
+    assert all(row["parent_span_id"] == stream_id for row in llm_steps)
+    guards = [row for row in steps if row["name"] == "output_guard"]
+    assert [row["attrs"]["result"] for row in guards] == ["regenerate", "pass"]
+    assert [
+        row["parent_span_id"] for row in steps if row["name"] == "citation_check"
+    ] == [row["span_id"] for row in guards]
+    assert private not in json.dumps(steps, default=str, ensure_ascii=False)
+
+    audit_rows.clear()
+    monkeypatch.setattr(tools, "retrieve", denied)
+    answers = iter([response("Bạn xem lại mẫu số nhé.")])
+    blocked = chat(client, message=private)
+    assert events(blocked)[-1][0] == "done"
+    assert next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)[
+        "answer_seeking_blocked"
+    ]
+
+
+def test_trace_kcs_include_only_reading_chunks_used_in_context(
+    demo, demo_settings, audit_rows, monkeypatch
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    models.responses = [response("Hai phân số này có cùng giá trị.")]
+    chunks = [
+        RetrievedChunk(
+            1,
+            LESSON_ID,
+            "theory",
+            "Mục đã ánh xạ.",
+            0.9,
+            LessonRef("section", 40, "c1-l1-s1", "Phân số"),
+            ("G7.PREFETCH", KC_CODE),
+        ),
+        RetrievedChunk(
+            2,
+            LESSON_ID,
+            "theory",
+            "Mục chưa ánh xạ.",
+            0.95,
+            LessonRef("section", 40, "unmapped", "Mục chưa ánh xạ"),
+            ("G7.UNMAPPED",),
+        ),
+    ]
+    monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: chunks)
+    result = chat(client, message="Hai phân số bằng nhau khi nào?")
+    assert events(result)[-1][0] == "done"
+    turn = next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)
+    assert turn["kc_codes"] == [KC_CODE, "G7.PREFETCH"]
+
+
+def test_traced_warmup_persists_without_authentication(
+    demo, demo_settings, audit_rows, monkeypatch
+):
+    client, models, moodle = demo
+    demo_settings.trace_enabled = True
+    monkeypatch.setattr(main.app, "state", State({"rag_warmup": "running"}))
+    reply = chat(client)
+    assert reply.status_code == 503
+    (turn,) = audit_rows
+    assert str(turn["trace_id"]) == reply.headers["X-Trace-Id"]
+    assert turn["status"] == "warming_up" and not models.calls and not moodle.calls
 
 
 @pytest.mark.asyncio

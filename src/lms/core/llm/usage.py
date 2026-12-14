@@ -7,6 +7,7 @@ from typing import cast
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 
+from lms.core import tracing
 from lms.core.config import ProviderName, get_settings
 from lms.core.db import get_session
 from lms.core.llm.errors import FailureUsage, LLMBatchError
@@ -82,18 +83,41 @@ def record_usage(
     task: str, outcome: LLMResponse | FailureUsage, ref: str | None
 ) -> None:
     values = usage_values(task, outcome, ref)
+    trace = tracing.current_trace()
+    step = tracing.current_span()
+    if trace is not None:
+        values["trace_id"] = trace.trace_id
+        trace.record_usage(
+            outcome.usage.input_tokens,
+            outcome.usage.output_tokens,
+            outcome.usage.cache_read_input_tokens,
+            cast(Decimal, values["cost_usd_est"]),
+        )
+        if step and step.name == "llm.call":
+            step.set(
+                stop_reason=values["stop_reason"],
+                input_tokens=outcome.usage.input_tokens,
+                output_tokens=outcome.usage.output_tokens,
+                cache_read_tokens=outcome.usage.cache_read_input_tokens,
+            )
+    row = LLMUsage(**values)
+    usage_id = None
     try:
         with get_session() as session, session.begin():
-            session.add(LLMUsage(**values))
-    except SQLAlchemyError as exc:
+            session.add(row)
+            if step and step.name == "llm.call":
+                session.flush()
+                usage_id = row.id
+    except (SQLAlchemyError, OSError, ValueError) as exc:
         logger.error(
             "Failed to record LLM usage task=%s ref=%s provider=%s request_id=%s "
-            "input_tokens=%s output_tokens=%s cache_creation_input_tokens=%s "
+            "trace_id=%s input_tokens=%s output_tokens=%s cache_creation_input_tokens=%s "
             "cache_read_input_tokens=%s reasoning_tokens=%s error_type=%s",
             task,
             ref,
             outcome.provider,
             outcome.request_id,
+            tracing.current_trace_id(),
             values["input_tokens"],
             values["output_tokens"],
             values["cache_creation_input_tokens"],
@@ -101,6 +125,9 @@ def record_usage(
             values["reasoning_tokens"],
             type(exc).__name__,
         )
+    else:
+        if usage_id is not None:
+            step.set(llm_usage_id=usage_id)
 
 
 def store_batch(

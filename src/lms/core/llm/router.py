@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from lms.core import tracing
 from lms.core.config import Effort, ProviderName, get_settings
 from lms.core.llm import usage
 from lms.core.llm.errors import (
@@ -130,6 +131,23 @@ def _record_failure(
     return metadata
 
 
+@contextmanager
+def _call_span(resolved: ResolvedRequest, provider: ProviderName):
+    task = resolved.request.task
+    trace = tracing.current_trace()
+    if trace and task in ("tutor_chat", "tutor_explain"):
+        trace.fields.update(provider=provider, model=resolved.model)
+    with tracing.span(
+        "llm.call",
+        task=task,
+        provider=provider,
+        model=resolved.model,
+        effort=resolved.effort,
+        round=tracing.llm_round.get(),
+    ) as step:
+        yield step
+
+
 def create(
     task: str,
     *,
@@ -156,22 +174,26 @@ def create(
     routes = _routes(request, provider)
     for attempt, name in enumerate(routes):
         resolved = _resolve(request, name)
-        try:
-            response = _provider(name).create(resolved)
-        except LLMError as exc:
-            retry = attempt + 1 < len(routes) and _can_fallback(exc)
-            metadata = _record_failure(
-                resolved, name, exc, include_http_error=retry or attempt > 0
-            )
-            if on_usage is not None and metadata is not None:
-                on_usage(metadata.usage)
-            if not retry:
-                raise
-        else:
-            usage.record_usage(task, response, ref)
-            if on_usage is not None:
-                on_usage(response.usage)
-            return response
+        with _call_span(resolved, name) as step:
+            try:
+                response = _provider(name).create(resolved)
+            except LLMError as exc:
+                if step:
+                    step.status = "error"
+                    step.error_type = type(exc).__name__
+                retry = attempt + 1 < len(routes) and _can_fallback(exc)
+                metadata = _record_failure(
+                    resolved, name, exc, include_http_error=retry or attempt > 0
+                )
+                if on_usage is not None and metadata is not None:
+                    on_usage(metadata.usage)
+                if not retry:
+                    raise
+            else:
+                usage.record_usage(task, response, ref)
+                if on_usage is not None:
+                    on_usage(response.usage)
+                return response
     raise AssertionError("The router must pick at least one provider")
 
 
@@ -226,26 +248,30 @@ class LLMStream:
         try:
             for attempt, name in enumerate(routes):
                 resolved = _resolve(request, name)
-                try:
-                    with _provider(name).stream(resolved) as source:
-                        yield None  # The provider has opened the stream.
-                        yield from source
-                        response = source.get_final_message()
-                except LLMError as exc:
-                    retry = (
-                        not self._exposed_event
-                        and attempt + 1 < len(routes)
-                        and _can_fallback(exc)
-                    )
-                    _record_failure(
-                        resolved, name, exc, include_http_error=retry or attempt > 0
-                    )
-                    if not retry:
-                        raise
-                else:
-                    usage.record_usage(request.task, response, request.ref)
-                    self._response = response
-                    return
+                with _call_span(resolved, name) as step:
+                    try:
+                        with _provider(name).stream(resolved) as source:
+                            yield None  # The provider has opened the stream.
+                            yield from source
+                            response = source.get_final_message()
+                    except LLMError as exc:
+                        if step:
+                            step.status = "error"
+                            step.error_type = type(exc).__name__
+                        retry = (
+                            not self._exposed_event
+                            and attempt + 1 < len(routes)
+                            and _can_fallback(exc)
+                        )
+                        _record_failure(
+                            resolved, name, exc, include_http_error=retry or attempt > 0
+                        )
+                        if not retry:
+                            raise
+                    else:
+                        usage.record_usage(request.task, response, request.ref)
+                        self._response = response
+                        return
         except LLMError as exc:
             self._error = exc
 

@@ -1,15 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    ForeignKey,
     Identity,
     Integer,
     Numeric,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -26,6 +29,7 @@ class LLMUsage(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trace_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -59,6 +63,7 @@ class ChatMessage(Base):
     __tablename__ = "chat_message"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trace_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
     session_id: Mapped[str] = mapped_column(Text, index=True)
     role: Mapped[str] = mapped_column(Text)
     content: Mapped[str] = mapped_column(Text)
@@ -72,6 +77,7 @@ class ToolCallLog(Base):
     __tablename__ = "tool_call_log"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trace_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
     session_id: Mapped[str] = mapped_column(Text, index=True)
     tool: Mapped[str] = mapped_column(Text)
     input_json: Mapped[dict] = mapped_column(JSONB)
@@ -87,6 +93,7 @@ class GuardEvent(Base):
     __tablename__ = "guard_event"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trace_id: Mapped[UUID | None] = mapped_column(Uuid, index=True)
     session_id: Mapped[str] = mapped_column(Text, index=True)
     layer: Mapped[str] = mapped_column(Text)
     rule: Mapped[str] = mapped_column(Text)
@@ -97,7 +104,60 @@ class GuardEvent(Base):
     )
 
 
+class AgentTrace(Base):
+    __tablename__ = "agent_trace"
+
+    trace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    agent: Mapped[str] = mapped_column(Text)
+    session_id: Mapped[str | None] = mapped_column(Text, index=True)
+    turn_no: Mapped[int | None] = mapped_column(Integer)
+    userid: Mapped[int | None] = mapped_column(BigInteger)
+    courseid: Mapped[int | None] = mapped_column(BigInteger)
+    cmid: Mapped[int | None] = mapped_column(BigInteger)
+    mode: Mapped[str | None] = mapped_column(Text)
+    attempt_state: Mapped[str | None] = mapped_column(Text)
+    provider: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    ttfb_ms: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text)
+    error_type: Mapped[str | None] = mapped_column(Text)
+    llm_rounds: Mapped[int] = mapped_column(Integer)
+    tool_calls: Mapped[int] = mapped_column(Integer)
+    input_tokens: Mapped[int] = mapped_column(BigInteger)
+    output_tokens: Mapped[int] = mapped_column(BigInteger)
+    cache_read_tokens: Mapped[int] = mapped_column(BigInteger)
+    cost_usd_est: Mapped[Decimal] = mapped_column(Numeric(18, 9))
+    guard_flags: Mapped[list[str]] = mapped_column(JSONB)
+    kc_codes: Mapped[list[str]] = mapped_column(JSONB)
+    hint_level: Mapped[int | None] = mapped_column(Integer)
+    answer_seeking_blocked: Mapped[bool] = mapped_column(Boolean)
+    escalated: Mapped[bool] = mapped_column(Boolean)
+    truncated: Mapped[bool] = mapped_column(Boolean)
+
+
+class AgentSpan(Base):
+    __tablename__ = "agent_span"
+
+    span_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    trace_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("aitutor.agent_trace.trace_id", ondelete="CASCADE"), index=True
+    )
+    parent_span_id: Mapped[UUID | None] = mapped_column(Uuid)
+    name: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text)
+    error_type: Mapped[str | None] = mapped_column(Text)
+    attrs: Mapped[dict] = mapped_column(JSONB)
+    attrs_dropped: Mapped[int] = mapped_column(Integer)
+
+
 __all__ = [
+    "AgentSpan",
+    "AgentTrace",
     "Base",
     "ChatMessage",
     "GuardEvent",

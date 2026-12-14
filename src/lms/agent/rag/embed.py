@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from lms.agent.rag.models import EMBEDDING_DIM
+from lms.core.tracing import current_span
 
 DEFAULT_BGE_M3_MODEL = "BAAI/bge-m3"
 
@@ -105,6 +106,9 @@ class BgeM3Embedder:
         items = list(texts)
         if not items:
             return []
+        step = current_span()
+        if step and step.name == "rag.embed":
+            step.set(model_loaded=self._model is not None)
         model = self._load_model()
         encoded = model.encode(
             items,

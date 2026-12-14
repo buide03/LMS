@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from lms.core import llm
+from lms.core import llm, tracing
 
 MAX_MESSAGE_LENGTH = 2000
 WELLBEING_REPLY = (
@@ -120,6 +120,9 @@ def classify(
     ):
         if pattern.search(normalized):
             return Classification(label=label, confidence=1.0)
+    step = tracing.current_span()
+    if step and step.name == "input_guard":
+        step.set(llm_used=True)
     classification = llm.parse(
         "input_guard",
         system=_PROMPT,

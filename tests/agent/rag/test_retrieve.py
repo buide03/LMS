@@ -1,11 +1,15 @@
+import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
 
 from lms.agent.rag import retrieve as rag
-from lms.agent.rag.embed import FakeEmbedder
+from lms.agent.rag.embed import BgeM3Embedder, FakeEmbedder
+from lms.agent.rag.rerank import BgeRerankerV2M3
+from lms.core import tracing
 
 
 def test_warmup_runs_the_shared_models(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -28,6 +32,88 @@ def test_rrf_merge_uses_one_based_ranks_and_combines_rankings() -> None:
     assert rag.rrf_merge([[10, 20, 30], [40, 20, 30], []]) == [20, 30, 10, 40]
     assert rag.rrf_merge([[10, 20, 30], [40, 20, 30]], k=1) == [20, 10, 30, 40]
     assert rag.rrf_merge([[], []]) == []
+
+
+@pytest.mark.parametrize("counts_available", [True, False])
+def test_retrieval_traces_parallel_stages_and_cold_load(monkeypatch, counts_available):
+    encoder = Mock()
+    encoder.encode.return_value = [[0.0] * 1024]
+    reranker = Mock()
+    reranker.predict.return_value = [0.92]
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(
+            SentenceTransformer=Mock(return_value=encoder),
+            CrossEncoder=Mock(return_value=reranker),
+        ),
+    )
+    embedder = BgeM3Embedder()
+    cross_encoder = BgeRerankerV2M3()
+    private = "Nội dung nguồn riêng tư"
+
+    def candidates(engine, statement):
+        assert tracing.current_trace() is trace
+        if len(statement.selected_columns) == 2:
+            sql = str(statement.compile(dialect=postgresql.dialect()))
+            assert "FILTER (WHERE" in sql and "solution_approved" in str(
+                statement.compile().params
+            )
+            assert "content_md" not in sql
+            if counts_available:
+                return [(2, 1)]
+            raise OperationalError(None, None, RuntimeError("private error"))
+        return [
+            SimpleNamespace(
+                id=1,
+                lesson_id="one",
+                source_type="theory",
+                content_md=private,
+                chunk_metadata={"anchor": "section-one", "kc_codes": ["G7.C1.K1"]},
+            )
+        ]
+
+    monkeypatch.setattr(rag, "_read_candidates", candidates)
+    with tracing.trace_context():
+        trace = tracing.start_trace("tutor")
+        for _ in range(2):
+            hits = rag.retrieve(
+                private,
+                courseid=1,
+                scope="current_lesson",
+                current_lesson_id="one",
+                finished_question_ids=[],
+                engine=Mock(),
+                embedder=embedder,
+                reranker=cross_encoder,
+            )
+            assert hits[0].content_md == private
+
+    parents = [step for step in trace.spans if step.name == "rag.retrieve"]
+    for index, parent in enumerate(parents):
+        children = {
+            step.name: step
+            for step in trace.spans
+            if step.parent_span_id == parent.span_id
+        }
+        assert set(children) == {
+            "rag.embed",
+            "rag.fts",
+            "rag.vector",
+            "rag.rrf",
+            "rag.rerank",
+        }
+        assert children["rag.embed"].attrs["model_loaded"] is bool(index)
+        assert children["rag.rerank"].attrs["model_loaded"] is bool(index)
+        assert parent.attrs["vector_candidates"] == parent.attrs["fts_candidates"] == 1
+        assert ("excluded_scope" in parent.attrs) is counts_available
+        if counts_available:
+            assert (
+                parent.attrs["excluded_scope"],
+                parent.attrs["excluded_answer_bearing"],
+            ) == (2, 1)
+        assert parent.attrs["returned"][0]["chunk_id"] == 1
+        assert private not in str(parent.attrs)
 
 
 def test_retrieve_reranks_only_first_twenty_and_returns_requested_limit(

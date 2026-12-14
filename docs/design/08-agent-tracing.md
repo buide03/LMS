@@ -39,6 +39,9 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `hint_level` | int null | bậc gợi ý của lượt (exercise) |
 | `answer_seeking_blocked` | bool | lượt bị chặn đưa đáp án (tool trả `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, leak_judge chặn hoặc output_guard fallback vì lộ đáp án) |
 | `escalated` | bool | có gọi `escalate_to_teacher` |
+| `truncated` | bool | vượt giới hạn số span, kích thước attrs hoặc số chunk được ghi |
+
+`turn_no` theo số lượt trong phiên harness và để null nếu request dừng trước khi vào vòng Tutor. Lượt khởi động và lỗi xác thực để null các định danh chưa được xác minh. `provider` và `model` có giá trị khi Tutor đã định tuyến lời gọi. `ttfb_ms` để null nếu chưa gửi được sự kiện SSE.
 
 ### `agent_span`: mỗi bước một dòng
 | Cột | Kiểu | Ghi chú |
@@ -50,7 +53,9 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `started_at` | timestamptz | |
 | `duration_ms` | int | |
 | `status` | text | `ok` / `error` / `skipped` |
+| `error_type` | text null | tên lớp lỗi |
 | `attrs` | jsonb | **chỉ các khoá trong whitelist của từng loại span** (mục 3) |
+| `attrs_dropped` | int | số thuộc tính bị loại |
 
 ### Liên kết với bảng sẵn có
 Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log`, `guard_event`, `llm_usage`. Dữ liệu cũ để null. `llm_usage` ghi `trace_id` khi lời gọi LLM nằm trong một trace.
@@ -74,6 +79,8 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 
 **Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
 
+`excluded_scope` và `excluded_answer_bearing` đếm kết quả khớp FTS trước giới hạn ứng viên, sau khi áp dụng bộ lọc khoá, loại nguồn và KC. Kết quả ngoài phạm vi được tính trước. Bộ đếm đáp án chỉ xét kết quả còn lại trong phạm vi. Truy vấn đếm chỉ trả số lượng. Khi truy vấn này lỗi, vẫn giữ kết quả tra cứu chính.
+
 ## 4. Cách ghi (code)
 - Module mới `lms.core.tracing`. **Không thêm dependency** (không dùng OpenTelemetry ở giai đoạn này; có thể thêm exporter OTel về sau mà không đổi call site).
   - `start_trace(agent, **fields) -> Trace` đặt trace hiện tại vào `contextvars`.
@@ -84,7 +91,7 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 - **Ghi DB:** gom trong bộ nhớ, ghi **một transaction** ở background task cuối lượt, cùng chỗ với `TurnAudit.persist`. Ghi trace lỗi chỉ log cảnh báo và **không bao giờ** làm hỏng câu trả lời (giống quy tắc của `llm_usage`).
 - **Tương quan:** response chat có header `X-Trace-Id`; event SSE `done` có `{"trace_id": ...}`; log của agent kèm `trace_id=`. Widget không hiển thị `trace_id` cho học sinh, nhưng giữ trong DOM (`data-trace-id`) để hỗ trợ kỹ thuật.
 - **Lấy mẫu:** 100% (quy mô < 500 học sinh). Có cấu hình `TRACE_SAMPLE_RATE` và `TRACE_ENABLED`.
-- **Lưu giữ:** 90 ngày. Lệnh dọn idempotent.
+- Chạy `lms-agent trace prune` để dọn trace quá 90 ngày. Lệnh dọn idempotent và xoá span theo trace. Các bảng audit và usage giữ chu kỳ lưu trữ riêng.
 
 ## 5. Công cụ xem (giai đoạn này: CLI, chỉ đọc)
 `lms-agent trace …`:
@@ -97,6 +104,7 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 
 ## 5b. Tổng hợp theo học sinh (đầu vào cho agent của giáo viên, 04)
 - View SQL `aitutor.v_student_tutor_daily(userid, courseid, day, sessions, turns, kc_codes, answer_seeking_blocked, escalations, off_topic_turns, p95_duration_ms, cost_usd_est)`, dựng từ `agent_trace`.
+- `day` là ngày bắt đầu lượt theo múi giờ Việt Nam. View lấy lượt Tutor có định danh học sinh và khoá đã xác thực. Mỗi nhóm đếm số phiên phân biệt và hợp các mã KC. Trace từ bộ eval có `agent=tutor_eval`.
 - `memory.writer` (03 §4.2b) đọc `agent_trace` theo `session_id` để tính phần số đếm của `tutor_session`.
 - Agent thống kê **chỉ đọc** view này, `tutor_session`, `student_memory` và `kc_mastery`. Nó không đọc `agent_span` và không đọc chat thô.
 
