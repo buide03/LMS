@@ -1,0 +1,103 @@
+# 08 — Trace cho agent (Tutor, sau này cả agent thống kê)
+
+## 1. Vì sao cần
+Tutor là một **agent**. Mỗi lượt chat đi qua nhiều bước, và mỗi bước có thể chậm, lỗi hoặc ra quyết định sai:
+
+```
+auth/quota → input_guard (LLM) → context_build → [vòng ≤ 6: llm.call → tool.* (RAG, Moodle…)] → output_guard → leak_judge (LLM) → citation_check → stream
+```
+
+Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `guard_event`, `llm_usage`. Chúng **không có khoá chung theo lượt** và **không đo thời gian từng bước**. Ví dụ thật ngày 2026-12-14:
+
+- Request đầu tiên sau khi agent khởi động trả rỗng. Phải đọc log nginx, Postgres và `docker stats` mới biết nguyên nhân là nạp model RAG quá 60 giây.
+- Một câu trả lời không có trích dẫn. Không có cách nào biết RAG đã trả chunk nào và vì sao `citation_check` loại link.
+
+**Mục tiêu:** từ một `trace_id`, xem được toàn bộ cây bước của một lượt, gồm thời gian, token, chi phí, quyết định (chunk nào, guard nào, tool nào) và lỗi. Không lưu dữ liệu nhạy cảm.
+
+## 2. Mô hình dữ liệu (schema `aitutor`, migration Alembic mới)
+
+### `agent_trace`: mỗi lượt agent một dòng
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `trace_id` | uuid PK | sinh ở đầu lượt |
+| `agent` | text | `tutor` (sau này thêm `analytics`) |
+| `session_id` | text, index | cùng hash với `TurnAudit.session_id` |
+| `turn_no` | int | số thứ tự lượt trong phiên |
+| `userid`, `courseid`, `cmid` | bigint | id nội bộ Moodle (không phải PII thô) |
+| `mode` | text | `reading` / `exercise` |
+| `attempt_state` | text null | `inprogress` / `finished` / null |
+| `provider`, `model` | text | lấy từ router lúc chạy |
+| `started_at`, `ended_at` | timestamptz | |
+| `duration_ms`, `ttfb_ms` | int | `ttfb_ms` là thời gian tới byte SSE đầu tiên có nội dung (không tính `: ping`) |
+| `status` | text | `ok` / `refused` / `fallback` / `blocked` / `error` / `client_disconnected` / `warming_up` |
+| `error_type` | text null | tên lớp lỗi, **không** có message thô |
+| `llm_rounds`, `tool_calls` | int | |
+| `input_tokens`, `output_tokens`, `cache_read_tokens` | bigint | tổng của mọi lời gọi LLM trong lượt |
+| `cost_usd_est` | numeric(18,9) | tổng |
+| `guard_flags` | jsonb | danh sách rule đã kích hoạt |
+
+### `agent_span`: mỗi bước một dòng
+| Cột | Kiểu | Ghi chú |
+|---|---|---|
+| `span_id` | uuid PK | |
+| `trace_id` | uuid FK, index | |
+| `parent_span_id` | uuid null | để dựng cây |
+| `name` | text | lấy từ danh mục ở mục 3 |
+| `started_at` | timestamptz | |
+| `duration_ms` | int | |
+| `status` | text | `ok` / `error` / `skipped` |
+| `attrs` | jsonb | **chỉ các khoá trong whitelist của từng loại span** (mục 3) |
+
+### Liên kết với bảng sẵn có
+Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log`, `guard_event`, `llm_usage`. Dữ liệu cũ để null. `llm_usage` ghi `trace_id` khi lời gọi LLM nằm trong một trace.
+
+## 3. Danh mục span và thuộc tính (whitelist)
+| `name` | `attrs` được phép |
+|---|---|
+| `auth`, `quota` | `ok`, `reason_code` |
+| `input_guard` | `category` (on_topic, off_topic, wellbeing, abuse, injection), `pii_redacted` (bool), `llm_used` (bool) |
+| `context_build` | `lesson_pack_found` (bool), `sections`, `profile_tokens`, `cached_prefix` (bool) |
+| `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `llm_usage_id` |
+| `tool.<tên tool>` | `ok`, `error_code`, `is_error` (input chi tiết đã có trong `tool_call_log`, nối qua `trace_id`) |
+| `rag.retrieve` | `scope`, `source_types`, `top_k`, `vector_candidates`, `fts_candidates`, `excluded_answer_bearing`, `excluded_scope`, `returned`: list `{chunk_id, lesson_id, anchor, source_type, rerank_score}` (≤ 8) |
+| `rag.embed`, `rag.vector`, `rag.fts`, `rag.rrf`, `rag.rerank` | `n_in`, `n_out`, `model_loaded` (bool, false nghĩa là lần này phải nạp model) |
+| `moodle.ws` | `function`, `http_status`, `error_code` |
+| `output_guard` | `checks`: list tên check, `result` (pass / regenerate / fallback), `regenerated` (bool) |
+| `leak_judge` | `verdict`, `fail_closed` (bool) |
+| `citation_check` | `refs_proposed`, `refs_valid`, `refs_removed` |
+| `stream` | `ttfb_ms`, `deltas`, `heartbeats`, `client_disconnected` (bool) |
+| `memory.write` (M3 #44) | `type`, `kc_code`, `accepted` (bool), `reject_reason` |
+
+**Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
+
+## 4. Cách ghi (code)
+- Module mới `lms.core.tracing`. **Không thêm dependency** (không dùng OpenTelemetry ở giai đoạn này; có thể thêm exporter OTel về sau mà không đổi call site).
+  - `start_trace(agent, **fields) -> Trace` đặt trace hiện tại vào `contextvars`.
+  - `span(name, **attrs)` là context manager, dùng được cả sync lẫn async; tự đo thời gian, gắn `parent` theo span đang mở, và đặt `status=error` kèm `error_type` khi có exception (exception vẫn ném tiếp).
+  - Context phải đi theo được qua `run_in_threadpool` / `anyio.to_thread` và qua task heartbeat của SSE (#71). Nếu không có trace hiện tại thì `span()` không làm gì (no-op).
+- `lms.core.llm` tự mở span `llm.call` và ghi `trace_id` vào `llm_usage`. Code nghiệp vụ không phải tự làm việc này.
+- Giới hạn: tối đa 200 span cho một trace, `attrs` tối đa 8 KB mỗi span. Vượt giới hạn thì cắt bớt và đặt cờ `truncated`.
+- **Ghi DB:** gom trong bộ nhớ, ghi **một transaction** ở background task cuối lượt, cùng chỗ với `TurnAudit.persist`. Ghi trace lỗi chỉ log cảnh báo và **không bao giờ** làm hỏng câu trả lời (giống quy tắc của `llm_usage`).
+- **Tương quan:** response chat có header `X-Trace-Id`; event SSE `done` có `{"trace_id": ...}`; log của agent kèm `trace_id=`. Widget không hiển thị `trace_id` cho học sinh, nhưng giữ trong DOM (`data-trace-id`) để hỗ trợ kỹ thuật.
+- **Lấy mẫu:** 100% (quy mô < 500 học sinh). Có cấu hình `TRACE_SAMPLE_RATE` và `TRACE_ENABLED`.
+- **Lưu giữ:** 90 ngày. Lệnh dọn idempotent.
+
+## 5. Công cụ xem (giai đoạn này: CLI, chỉ đọc)
+`lms-agent trace …`:
+- `list [--since 1h] [--status error|fallback|…] [--slow-ms 30000] [--cmid N] [--limit 50]`: bảng gồm thời gian, trạng thái, `duration_ms`, `ttfb_ms`, `llm_rounds`, chi phí.
+- `show <trace_id>`: cây span dạng waterfall (thụt lề theo parent, cột ms và thanh tỉ lệ), kèm `attrs` đã whitelist, các dòng `guard_event` và `tool_call_log` liên quan. Tuỳ chọn `--with-chat` in thêm `chat_message` (đã redact).
+- `stats [--since 24h]`: p50 / p95 / max theo từng `name` span; tỉ lệ `status`; tổng token và chi phí; số lượt có `model_loaded=false` (khởi động lạnh).
+- `prune --older-than 90d [--dry-run]`.
+
+Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùng chung bảng này.
+
+## 6. Eval dùng trace
+`evals` lưu `trace_id` của từng ca. Báo cáo eval có cột `trace_id` cho ca fail, để mở bằng `trace show` (ví dụ: ca gọi đúng tool nhưng judge chấm sai nội dung).
+
+## 7. Kiểm thử bắt buộc
+- Cây span đúng parent/child cho một lượt giả lập có 2 vòng LLM, 1 tool lỗi, 1 lần output guard tạo lại.
+- Context đi qua threadpool và qua heartbeat của SSE; khi không có trace thì `span()` là no-op.
+- Whitelist bỏ khoá lạ; test ghép nội dung học sinh vào `attrs` thì nội dung đó **không** xuất hiện trong DB.
+- Ghi trace lỗi (DB chết) thì lượt chat vẫn trả lời đủ.
+- `llm_usage.trace_id` được gắn; `X-Trace-Id` và `done.trace_id` khớp `agent_trace`.
+- Các lệnh `trace list|show|stats|prune` chạy trên dữ liệu mẫu; `prune` idempotent.

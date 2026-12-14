@@ -214,7 +214,7 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 | **G2 Đầu vào** | Giới hạn 2.000 ký tự, che PII và bọc `<student_message>`. Phân loại bằng regex và LLM theo task `input_guard`. `wellbeing` trả phản hồi hỗ trợ và ghi sự kiện để tính năng báo giáo viên xử lý sau. Ba lượt `abuse` trong một giờ dẫn đến khoá một giờ. `injection` được ghi sự kiện và tiếp tục qua Tutor. | `guards/input_guard.py` |
 | **G3 Tool** | Pydantic validate; web service Moodle kiểm chủ lượt làm và đặt đáp án/lời giải thành `null` ở mọi trạng thái ngoài `finished`; RAG lọc `answer_bearing`; chỉ đọc dữ liệu của chính HS; timeout 5s; lỗi → envelope `ok:false` + `is_error` | `guards/tool_policy.py`, `local_aitutor` |
 | **G4 Đầu ra** | Moodle kiểm tra rò đáp án của câu được bảo vệ. Khi cờ là `false` hoặc `null`, dùng LLM judge effort `low`, lời giải đã duyệt và nội dung đầy đủ của mục được dẫn. Kiểm tra LaTeX, liên kết bài học và giới hạn 250 từ. | `guards/output_guard.py`, `guards/leak_judge.py`, `local_aitutor` |
-| **G5 Giám sát** | Log chat, tool call, usage, guard_event; dashboard tỉ lệ leak-blocked / refusal / escalation / chi phí; giáo viên duyệt ngẫu nhiên 5% hội thoại | bảng `chat_message`, `tool_call_log`, `guard_event`, `llm_usage` |
+| **G5 Giám sát** | Log chat, tool call, usage, guard_event; dashboard tỉ lệ leak-blocked / refusal / escalation / chi phí; giáo viên duyệt ngẫu nhiên 5% hội thoại | bảng `chat_message`, `tool_call_log`, `guard_event`, `llm_usage`; trace theo lượt `agent_trace`/`agent_span` — xem [08-agent-tracing.md](08-agent-tracing.md) |
 
 ### Triển khai #43
 
