@@ -8,11 +8,11 @@
 //
 // Moodle is distributed in the hope that it will be useful,
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle. If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace local_aitutor;
 
@@ -92,7 +92,9 @@ final class observer_test extends \advanced_testcase {
         $this->assertStringNotContainsString('ungraded example text', json_encode($data));
     }
 
-    /** Keep Moodle's signature compatible with the Agent receiver. */
+    /**
+     * Verify that the signature covers the exact JSON bytes.
+     */
     public function test_signature_covers_exact_payload_bytes(): void {
         $this->assertSame(
             '464ddc53aeedd40df8a19077322cefb0a598c01f9bd4b542f52221b0b7c09cf2',
@@ -100,7 +102,9 @@ final class observer_test extends \advanced_testcase {
         );
     }
 
-    /** Only the exact endpoint from the active server setting can bypass cURL security. */
+    /**
+     * Verify that only the configured endpoint can bypass cURL security.
+     */
     public function test_curl_security_exception_matches_active_server_endpoint(): void {
         $this->resetAfterTest();
         $variable = 'AITUTOR_AGENT_INTERNAL_URL';

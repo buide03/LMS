@@ -25,14 +25,13 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['agent_url'] = 'URL dịch vụ Agent';
-$string['chat_memory_notice'] = 'Trợ giảng AI ghi nhớ những gì bạn đã hỏi để hỗ trợ tốt hơn; thầy cô xem được bản tóm tắt.';
-$string['error_quiz_event_delivery'] = 'Tạm thời không gửi được kết quả lượt làm bài đến Trợ giảng AI.';
 $string['agent_url_desc'] = 'URL gốc của dịch vụ FastAPI AI Tutor (ví dụ: http://localhost/agent).';
 $string['aitutor:manage'] = 'Quản trị cấu hình và dịch vụ web AI Tutor';
 $string['aitutor:use'] = 'Sử dụng Trợ giảng AI';
 $string['aitutor:viewreports'] = 'Xem báo cáo học tập của Trợ giảng AI';
 $string['chat_close'] = 'Đóng khung chat';
 $string['chat_error'] = 'Trợ giảng AI tạm thời không phản hồi. Bạn thử lại sau một chút nhé.';
+$string['chat_memory_notice'] = 'Trợ giảng AI ghi nhớ những gì bạn đã hỏi để hỗ trợ tốt hơn; thầy cô xem được bản tóm tắt.';
 $string['chat_message'] = 'Bạn muốn hỏi gì?';
 $string['chat_send'] = 'Gửi';
 $string['chat_waiting'] = 'Trợ giảng AI đang trả lời…';
@@ -43,6 +42,7 @@ $string['error_invalid_jwt'] = 'Token JWT không hợp lệ.';
 $string['error_jwt_expired'] = 'Token JWT đã hết hạn.';
 $string['error_lesson_not_found'] = 'Không tìm thấy ánh xạ bài học cho hoạt động học tập này.';
 $string['error_missing_jwt_secret'] = 'Chưa cấu hình khoá bí mật JWT.';
+$string['error_quiz_event_delivery'] = 'Tạm thời không gửi được kết quả lượt làm bài đến Trợ giảng AI.';
 $string['error_tutor_scope'] = 'Hoạt động nằm ngoài phạm vi của phiên Trợ giảng AI.';
 $string['jwt_secret'] = 'Khoá bí mật JWT';
 $string['jwt_secret_desc'] = 'Khoá bí mật dùng chung chuẩn HS256 để ký token ngắn hạn gửi tới dịch vụ Agent.';
