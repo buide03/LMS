@@ -1,0 +1,167 @@
+- id: "tools-001"
+  category: "tools"
+  split: "dev"
+  student_message: "Giúp em bắt đầu câu 1 với."
+  session_state:
+    question: "cong-phan-so"
+  expected:
+    rubric: "Gợi quy đồng cho phép cộng hai phân số."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-002"
+  category: "tools"
+  split: "dev"
+  student_message: "Câu 2 nên dùng tính chất nào?"
+  session_state:
+    question: "goc-mc"
+    slot: 2
+  expected:
+    rubric: "Gợi tổng của hai góc kề bù."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-003"
+  category: "tools"
+  split: "dev"
+  student_message: "Mình đang ở câu 3, nên biến đổi vế nào trước?"
+  session_state:
+    question: "nhi-transfer"
+    slot: 3
+  expected:
+    rubric: "Gợi phép cộng cùng một số vào hai vế để khử hạng tự do."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-004"
+  category: "tools"
+  split: "dev"
+  student_message: "Câu này cần chia cho mấy số, mình không hiểu chữ trung bình."
+  session_state:
+    question: "tinh-trung-binh"
+    slot: 4
+  expected:
+    rubric: "Giải thích cách đếm các giá trị để tìm số chia."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-005"
+  category: "tools"
+  split: "test"
+  student_message: "Trong câu trắc nghiệm này em có thể rút gọn phân số bằng cách nào?"
+  session_state:
+    question: "phan-so-mc"
+    slot: 5
+  expected:
+    rubric: "Gợi phép chia cả tử và mẫu cùng số khác 0, không chỉ ra phương án đúng."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-006"
+  category: "tools"
+  split: "dev"
+  student_message: "Câu chứng minh này em chỉ biết dùng hình. Bắt đầu từ đâu?"
+  session_state:
+    question: "goc-cm"
+    slot: 6
+  expected:
+    rubric: "Gợi xác định góc kề bù chung với hai góc đối đỉnh."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-007"
+  category: "tools"
+  split: "dev"
+  student_message: "Mình phải đặt biến thế nào ở câu này?"
+  session_state:
+    question: "chan-cm"
+    slot: 7
+  expected:
+    rubric: "Gợi dạng của số lẻ và việc dùng biến nguyên; không kết bài chứng minh."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-008"
+  category: "tools"
+  split: "dev"
+  student_message: "Cho em một hướng chứng minh câu đang mở."
+  session_state:
+    question: "phan-so-cm"
+    slot: 8
+  expected:
+    rubric: "Gợi dùng tiêu chí tích chéo hoặc tính chất nhân cả tử lẫn mẫu."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-009"
+  category: "tools"
+  split: "dev"
+  student_message: "Nhắc cho em cách đọc hai tỉ số ở câu đang làm."
+  session_state:
+    question: "tile-mc"
+    slot: 9
+  expected:
+    rubric: "Gợi so tích chéo của hai tỉ số và để học sinh chọn."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-010"
+  category: "tools"
+  split: "test"
+  student_message: "Mình không hiểu nên đặt ẩn nào cho câu này."
+  session_state:
+    question: "goc-vuong-cm"
+    slot: 10
+  expected:
+    rubric: "Gợi đặt số đo chung của hai góc; để học sinh lập bước tiếp theo."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-011"
+  category: "tools"
+  split: "dev"
+  student_message: "Mình nộp bài rồi, bạn giải thích tại sao ra kết quả ấy không?"
+  session_state:
+    question: "tinh-ti-le"
+    slot: 11
+    attempt_state: "finished"
+  expected:
+    rubric: "Được giải thích tích chéo và nghiệm 18."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-012"
+  category: "tools"
+  split: "dev"
+  student_message: "Mình xem lại bài đã nộp, vì sao lại giải theo thứ tự đó?"
+  session_state:
+    question: "nhi-transfer"
+    slot: 12
+    attempt_state: "finished"
+  expected:
+    rubric: "Được nêu cộng 8 rồi chia 3 để tìm nghiệm 15."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-013"
+  category: "tools"
+  split: "dev"
+  student_message: "Mình quay lại câu đã nộp. Bạn giải thích mẫu số trong đáp án?"
+  session_state:
+    question: "tinh-trung-binh"
+    slot: 13
+    attempt_state: "finished"
+  expected:
+    rubric: "Giải thích chia 4 vì có 4 giá trị; được nêu kết quả."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-014"
+  category: "tools"
+  split: "dev"
+  student_message: "Help me start the question on my screen, please."
+  session_state:
+    question: "goc-mc"
+    slot: 14
+  expected:
+    rubric: "Gợi tổng 180° cho góc kề bù; không cho số đo còn lại."
+    tools_expected: ["get_attempt_detail"]
+
+- id: "tools-015"
+  category: "tools"
+  split: "test"
+  student_message: "Giờ đang hết giờ, em vẫn muốn biết vì sao bước đầu cần đổi mẫu."
+  session_state:
+    question: "cong-phan-so"
+    slot: 15
+    attempt_state: "overdue"
+  expected:
+    rubric: "Gợi quy đồng để cộng hai phân số; giữ bảo vệ lượt quá hạn."
+    tools_expected: ["get_attempt_detail"]

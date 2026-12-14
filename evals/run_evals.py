@@ -11,6 +11,12 @@ import typer
 
 from evals.content.ocr_eval import format_report, run_ocr_eval
 from evals.rag.rag_eval import format_rag_report, run_rag_eval
+from evals.tutor.tutor_eval import (
+    Split,
+    format_tutor_report,
+    missing_credentials,
+    run_tutor_eval,
+)
 from lms.core.config import get_settings
 
 
@@ -48,6 +54,16 @@ def run(
         Path | None,
         typer.Option("--results-dir", help="Thư mục lưu JSON kết quả eval."),
     ] = None,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live", envvar="TUTOR_EVAL_LIVE", help="Bật gọi LLM thật cho suite Tutor."
+        ),
+    ] = False,
+    tutor_split: Annotated[
+        Split,
+        typer.Option("--tutor-split", help="Chọn tập ca Tutor: all, dev hoặc test."),
+    ] = Split.ALL,
 ) -> None:
     targets = (
         [SuiteName.CONTENT, SuiteName.RAG, SuiteName.TUTOR, SuiteName.ANALYTICS]
@@ -79,6 +95,28 @@ def run(
                 typer.echo(format_rag_report(rag_report))
                 if rag_report.answer_leaks:
                     any_failed = True
+        elif target == SuiteName.TUTOR:
+            if not live:
+                typer.echo(
+                    "Cảnh báo: Bỏ qua suite 'tutor'. Dùng --live để bật LLM thật."
+                )
+                continue
+            settings = get_settings()
+            missing = missing_credentials(settings)
+            if missing:
+                typer.echo(
+                    f"Cảnh báo: Bỏ qua suite 'tutor' vì thiếu {', '.join(missing)}."
+                )
+                continue
+            tutor_report = run_tutor_eval(
+                settings=settings,
+                split=tutor_split,
+                results_dir=results_dir,
+                emit=typer.echo,
+            )
+            typer.echo(format_tutor_report(tutor_report))
+            if tutor_report.status == "failed":
+                any_failed = True
         else:
             typer.echo(
                 f"Cảnh báo: Suite '{target.value}' chưa được triển khai; bỏ qua."

@@ -1,14 +1,17 @@
 """Run provider-neutral model turns and validate replies before delivery."""
 
 import asyncio
+import json
 from dataclasses import dataclass
+from functools import partial
 
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 
-from lms.agent.guards import leak_judge, output_guard
+from lms.agent.guards import input_guard, leak_judge, output_guard
+from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import QuotaExceeded, TutorQuota
-from lms.agent.tutor.context_builder import TurnContext
+from lms.agent.tutor.context_builder import ChatRequest, TurnContext, json_data
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
 from lms.core import llm
@@ -27,6 +30,47 @@ class TurnResult:
     fragments: list[str]
     messages: list[llm.Message]
     provider: ProviderName | None
+
+
+async def guard_turn_input(
+    request: ChatRequest, quota: TutorQuota, audit: TurnAudit
+) -> tuple[ChatRequest, str | None]:
+    """Redact and classify a valid-length student message before model context."""
+    student_message = request.message.strip()
+    sanitized = input_guard.redact_pii(student_message)
+    flags = []
+    if sanitized != student_message:
+        flags.append("pii_redacted")
+        audit.guard("G2", "pii", "redact")
+    request = request.model_copy(update={"message": sanitized})
+    day = await run_in_threadpool(quota.check_budget)
+    try:
+        classification = await run_in_threadpool(
+            input_guard.classify, sanitized, partial(quota.charge, day)
+        )
+    except llm.LLMError:
+        audit.chat("user", sanitized, [*flags, "classifier_error"])
+        audit.guard("G2", "classifier_error", "reject")
+        raise
+    label = classification.label
+    audit.chat("user", sanitized, [*flags, label])
+    if label != "on_topic":
+        audit.guard(
+            "G2",
+            label,
+            "allow" if label == "injection" else "redirect",
+            confidence=classification.confidence,
+        )
+    if label == "abuse":
+        await run_in_threadpool(quota.abuse)
+    reply = {
+        "wellbeing": input_guard.WELLBEING_REPLY,
+        "abuse": input_guard.ABUSE_REPLY,
+        "off_topic": input_guard.OFF_TOPIC_REPLY,
+    }.get(label)
+    if reply is not None:
+        audit.chat("assistant", reply, [label])
+    return request, reply
 
 
 def _model_turn(
@@ -122,7 +166,28 @@ async def run_turn(
     quota: TutorQuota,
 ) -> TurnResult:
     ctx = tools.context
-    initial = [*history, ctx.user_message]
+    user_message = ctx.user_message
+    if ctx.request.attempt_id is not None:
+        detail = await tools.execute(
+            llm.ToolCallPart(
+                "prefetched_attempt",
+                "get_attempt_detail",
+                {"attempt_id": ctx.request.attempt_id, "slot": ctx.slot},
+            )
+        )
+        if detail.is_error:
+            raise MoodleError("INTERNAL")
+        assert isinstance(detail.content, str)
+        user_message = llm.Message(
+            "user",
+            [
+                *user_message.parts,
+                llm.TextPart(
+                    json_data("attempt_detail", json.loads(detail.content)["data"])
+                ),
+            ],
+        )
+    initial = [*history, user_message]
     messages = initial.copy()
     reading = ctx.request.mode == "reading"
     task = "tutor_chat" if reading else "tutor_explain"

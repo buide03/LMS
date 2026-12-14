@@ -5,7 +5,6 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from functools import partial
 from time import monotonic
 from typing import Annotated
 
@@ -30,7 +29,7 @@ from lms.agent.tutor.auth import (
     authenticate,
 )
 from lms.agent.tutor.context_builder import ChatRequest, build_context
-from lms.agent.tutor.harness import TurnResult, run_turn
+from lms.agent.tutor.harness import TurnResult, guard_turn_input, run_turn
 from lms.agent.tutor.moodle_client import MoodleClient, MoodleError
 from lms.agent.tutor.tools import TutorTools
 from lms.core.config import ProviderName, Settings, get_settings
@@ -107,41 +106,8 @@ def _router() -> APIRouter:
                     {"message": "Bạn rút gọn tin nhắn còn tối đa 2.000 ký tự nhé."},
                 )
                 return
-            student_message = request.message.strip()
-            sanitized = input_guard.redact_pii(student_message)
-            flags = []
-            if sanitized != student_message:
-                flags.append("pii_redacted")
-                audit.guard("G2", "pii", "redact")
-            request = request.model_copy(update={"message": sanitized})
-            day = await run_in_threadpool(quota.check_budget)
-            try:
-                classification = await run_in_threadpool(
-                    input_guard.classify, sanitized, partial(quota.charge, day)
-                )
-            except LLMError:
-                audit.chat("user", sanitized, [*flags, "classifier_error"])
-                audit.guard("G2", "classifier_error", "reject")
-                raise
-            label = classification.label
-            flags.append(label)
-            audit.chat("user", sanitized, flags.copy())
-            if label != "on_topic":
-                audit.guard(
-                    "G2",
-                    label,
-                    "allow" if label == "injection" else "redirect",
-                    confidence=classification.confidence,
-                )
-            if label == "abuse":
-                await run_in_threadpool(quota.abuse)
-            reply = {
-                "wellbeing": input_guard.WELLBEING_REPLY,
-                "abuse": input_guard.ABUSE_REPLY,
-                "off_topic": input_guard.OFF_TOPIC_REPLY,
-            }.get(label)
+            request, reply = await guard_turn_input(request, quota, audit)
             if reply is not None:
-                audit.chat("assistant", reply, [label])
                 yield _sse("delta", reply)
                 yield _sse("done", {})
                 return

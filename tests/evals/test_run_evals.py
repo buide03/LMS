@@ -134,6 +134,7 @@ def test_runner_exits_nonzero_when_below_threshold(tmp_path: Path) -> None:
 def test_runner_exits_zero_when_passing_and_all_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("TUTOR_EVAL_LIVE", raising=False)
     monkeypatch.setattr(run_evals, "run_rag_eval", lambda **_: None)
     book_id = "toan9-syn"
     _write_gold(
@@ -176,7 +177,7 @@ def test_runner_exits_zero_when_passing_and_all_suite(
 def test_runner_unimplemented_suite_skips_cleanly(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         run_evals.app,
-        ["--suite", "tutor", "--data-dir", str(tmp_path)],
+        ["--suite", "analytics", "--data-dir", str(tmp_path)],
     )
     assert result.exit_code == 0, result.output
     assert "chưa được triển khai" in result.output

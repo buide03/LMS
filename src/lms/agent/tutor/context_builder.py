@@ -201,7 +201,7 @@ async def build_context(
         "attempt_id": request.attempt_id,
         "attempt_state": attempt.attempt_state if attempt else None,
         "question_slot": slot,
-        "hint_level": 1,
+        "hint_level": min(4, max(1, attempt.attempts_count)) if attempt else 1,
         "tries_on_slot": attempt.attempts_count if attempt else 0,
     }
     user_message = Message(

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
+from xml.sax.saxutils import unescape
 
 import httpx
 import pytest
@@ -663,6 +664,46 @@ def test_live_attempt_checks_whole_reply_before_sse(
     assert "correct_answer" not in detail and "solution_md" not in detail
     assert "&lt;/student_response&gt;" in detail["student_response"]
     assert parts[1].is_error
+
+
+@pytest.mark.parametrize("attempt_state", ["inprogress", "overdue", "finished"])
+def test_harness_loads_question_before_model_requests_any_tools(
+    demo, audit_rows, attempt_state
+):
+    client, models, moodle = demo
+    moodle.attempt_state = attempt_state
+    hint = "Bạn thử quy đồng nhé."
+    models.responses = [response(hint)]
+
+    # The widget can omit slot for the first question.
+    result = chat(
+        client, mode="exercise", cmid=41, attempt_id=99, message="Câu này làm sao?"
+    )
+    assert events(result) == [("delta", hint), ("done", {})]
+
+    ((_, _, options),) = models.calls
+    user = options["messages"][-1]
+    assert user.role == "user"
+    state, _, attempt = (part.text for part in user.parts)
+    assert '"question_slot": 1' in state
+    assert '"hint_level": 2' in state
+    detail = json.loads(
+        unescape(
+            attempt.removeprefix("<attempt_detail>").removesuffix("</attempt_detail>")
+        )
+    )
+    assert detail["question"]["stem_md"] == "Tính phân số."
+    assert "&lt;/session_state&gt;" in detail["student_response"]
+    if attempt_state == "finished":
+        assert detail["correct_answer"] == ANSWER
+    else:
+        assert "correct_answer" not in detail and "solution_md" not in detail
+    (call,) = [row for row in audit_rows if isinstance(row, ToolCallLog)]
+    assert (call.tool, call.ok, call.input_json) == (
+        "get_attempt_detail",
+        True,
+        {"attempt_id": 99, "slot": 1},
+    )
 
 
 @pytest.mark.parametrize(
