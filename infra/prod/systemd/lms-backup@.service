@@ -1,0 +1,10 @@
+[Unit]
+Description=LMS production backup for %f
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+ExecStart=/usr/bin/bash infra/prod/backup.sh backup
+UMask=0077
