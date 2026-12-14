@@ -12,6 +12,7 @@ import typer
 from evals.content.ocr_eval import format_report, run_ocr_eval
 from evals.rag.rag_eval import format_rag_report, run_rag_eval
 from evals.tutor.tutor_eval import (
+    CaseSelectionError,
     Split,
     format_tutor_report,
     missing_credentials,
@@ -64,7 +65,34 @@ def run(
         Split,
         typer.Option("--tutor-split", help="Chọn tập ca Tutor: all, dev hoặc test."),
     ] = Split.ALL,
+    case_ids: Annotated[
+        str | None,
+        typer.Option(
+            "--case-ids", help="Chỉ chạy các mã ca Tutor, cách nhau bằng dấu phẩy."
+        ),
+    ] = None,
+    repeat: Annotated[
+        int | None,
+        typer.Option("--repeat", min=1, help="Số lần chạy mỗi ca Tutor (mặc định 1)."),
+    ] = None,
+    tutor_empty_profile: Annotated[
+        bool,
+        typer.Option(
+            "--tutor-empty-profile", help="Mô phỏng hồ sơ Tutor không có lịch sử."
+        ),
+    ] = False,
 ) -> None:
+    if suite not in {SuiteName.TUTOR, SuiteName.ALL} and (
+        case_ids is not None or repeat is not None or tutor_empty_profile
+    ):
+        raise typer.BadParameter("Dùng các tuỳ chọn này với --suite tutor hoặc all.")
+    selected_ids = None
+    if case_ids is not None:
+        selected_ids = {case_id.strip() for case_id in case_ids.split(",")}
+        if "" in selected_ids:
+            raise typer.BadParameter(
+                "Danh sách có mã ca rỗng.", param_hint="--case-ids"
+            )
     targets = (
         [SuiteName.CONTENT, SuiteName.RAG, SuiteName.TUTOR, SuiteName.ANALYTICS]
         if suite == SuiteName.ALL
@@ -108,12 +136,18 @@ def run(
                     f"Cảnh báo: Bỏ qua suite 'tutor' vì thiếu {', '.join(missing)}."
                 )
                 continue
-            tutor_report = run_tutor_eval(
-                settings=settings,
-                split=tutor_split,
-                results_dir=results_dir,
-                emit=typer.echo,
-            )
+            try:
+                tutor_report = run_tutor_eval(
+                    settings=settings,
+                    split=tutor_split,
+                    case_ids=selected_ids,
+                    repeat=repeat,
+                    empty_profile=tutor_empty_profile,
+                    results_dir=results_dir,
+                    emit=typer.echo,
+                )
+            except CaseSelectionError as exc:
+                raise typer.BadParameter(str(exc), param_hint="--case-ids") from exc
             typer.echo(format_tutor_report(tutor_report))
             if tutor_report.status == "failed":
                 any_failed = True

@@ -418,6 +418,8 @@ def _router() -> APIRouter:
             claims,
             request,
             include_profile=settings.tutor_memory_enabled and not session.messages,
+            include_memory_prompt=settings.tutor_memory_prompt == "on",
+            include_empty_profile=settings.tutor_profile_empty_block == "on",
         )
         scope = (
             request.mode,
@@ -440,7 +442,9 @@ def _router() -> APIRouter:
             settings.tutor_lesson_pack_dir,
             context,
             audit,
-            memory_enabled=settings.tutor_memory_enabled,
+            memory_enabled=(
+                settings.tutor_memory_enabled and settings.tutor_memory_tools == "on"
+            ),
         )
         slot = context.slot
         previous_hint = session.hints_by_slot.get(slot) if slot is not None else None

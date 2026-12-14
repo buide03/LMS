@@ -189,7 +189,7 @@ def test_profile_includes_recent_details_and_escapes_untrusted_text(monkeypatch)
     monkeypatch.setattr(
         profile, "read_mastery", lambda *_: [{"kc_code": "KC.1", "p_mastery": 0.65}]
     )
-    xml = profile.load_profile(12, 44, ["KC.1"], "7")
+    xml = profile.load_profile(12, 44, ["KC.1"], "7", include_empty=False)
     assert len(xml.encode()) <= profile.PROFILE_BUDGET
     assert xml.count("</student_profile>") == 1 and "&lt;tử&gt; &amp; mẫu" in xml
     data = json.loads(ElementTree.fromstring(xml).text)
@@ -201,6 +201,14 @@ def test_profile_includes_recent_details_and_escapes_untrusted_text(monkeypatch)
     assert data["misconception"] == ["Nhầm dấu."]
     assert data["preference"] == ["Dùng ví dụ ngắn."]
     assert data["mastery"] == [{"kc_code": "KC.1", "p_mastery": 0.65}]
+
+
+@pytest.mark.parametrize(("grade", "body"), [("", "{}"), ("7", '{"grade_level":"7"}')])
+def test_profile_empty_block_can_be_omitted(grade, body):
+    assert profile.profile_xml([], [], [], [], grade) == (
+        f"<student_profile>{body}</student_profile>"
+    )
+    assert profile.profile_xml([], [], [], [], grade, include_empty=False) == ""
 
 
 def test_ewma_and_seven_day_trend_uses_chronological_outcomes():

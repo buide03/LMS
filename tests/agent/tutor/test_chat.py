@@ -596,6 +596,54 @@ def test_tutor_uses_explicit_course_grade(demo):
     assert "Toán 8 của khoá Toán THCS" in models.calls[0][2]["system"][0].text
 
 
+@pytest.mark.parametrize(
+    "disabled",
+    [None, "tutor_memory_tools", "tutor_memory_prompt", "tutor_profile_empty_block"],
+)
+def test_memory_experiment_settings_reach_tutor(
+    demo, demo_settings, monkeypatch, disabled
+):
+    client, models, moodle = demo
+    moodle.grade_level = "7"
+    demo_settings.tutor_memory_enabled = True
+    for field in (
+        "tutor_memory_tools",
+        "tutor_memory_prompt",
+        "tutor_profile_empty_block",
+    ):
+        setattr(demo_settings, field, "off" if field == disabled else "on")
+    monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
+    db = MagicMock()
+    db.__enter__.return_value = db
+    db.scalars.return_value.all.return_value = []
+    monkeypatch.setattr("lms.agent.memory.profile.get_session", lambda: db)
+    monkeypatch.setattr("lms.agent.memory.profile.read_mastery", lambda *_: [])
+    models.responses = [response("Bạn thử tính nhé.")]
+    assert events(chat(client))[-1] == ("done", {})
+
+    options = models.calls[0][2]
+    expected_tools = tools.TOOL_SPECS
+    if disabled == "tutor_memory_tools":
+        expected_tools = expected_tools[:4]
+    assert options["tools"] == expected_tools
+    prompt = (ROOT / "src/lms/agent/tutor/prompts/system_vi.md").read_text(
+        encoding="utf-8"
+    )
+    if disabled == "tutor_memory_prompt":
+        prompt = "".join(prompt.splitlines(keepends=True)[:-2])
+    assert options["system"][0].text == (
+        prompt.replace("{grade_level}", "7").replace("{course_name}", "Toán THCS")
+    )
+    assert all(part.cache for part in options["system"])
+    parts = options["messages"][0].parts
+    assert parts[0].text.startswith("<session_state>")
+    if disabled == "tutor_profile_empty_block":
+        assert parts[1].text.startswith("<student_message>")
+    else:
+        assert parts[1].text == '<student_profile>{"grade_level":"7"}</student_profile>'
+        assert parts[2].text.startswith("<student_message>")
+
+
 def test_memory_rollover_uses_new_audit_id_and_loads_previous_profile(
     demo, demo_settings, audit_rows, monkeypatch
 ):
@@ -618,7 +666,7 @@ def test_memory_rollover_uses_new_audit_id_and_loads_previous_profile(
         prior.append(session_id)
         return True
 
-    def profile(*args):
+    def profile(*args, **kwargs):
         if prior:
             return '<student_profile>{"recent_sessions":[{"summary":"Đã hỏi về quy đồng."}]}</student_profile>'
         return "<student_profile>{}</student_profile>"
@@ -675,7 +723,9 @@ def test_memory_tools_use_claims_scope_and_wrap_recalled_data(
     client, models, _ = demo
     demo_settings.tutor_memory_enabled = demo_settings.trace_enabled = True
     monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
-    monkeypatch.setattr("lms.agent.tutor.context_builder.load_profile", lambda *_: "")
+    monkeypatch.setattr(
+        "lms.agent.tutor.context_builder.load_profile", lambda *args, **kwargs: ""
+    )
     db = MagicMock()
     db.__enter__.return_value = db
     db.scalars.return_value = [

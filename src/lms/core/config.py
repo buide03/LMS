@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
     tutor_daily_token_budget: int = Field(200_000, gt=0)
     tutor_memory_enabled: bool = True
+    tutor_memory_tools: Literal["on", "off"] = "on"
+    tutor_memory_prompt: Literal["on", "off"] = "on"
+    tutor_profile_empty_block: Literal["on", "off"] = "on"
     rag_warmup: bool = False
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)

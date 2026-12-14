@@ -231,6 +231,97 @@ def test_cli_tutor_skip_is_successful(monkeypatch, tmp_path, test_settings, args
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--suite", "content", "--case-ids", "knowledge-007"], "--suite tutor"),
+        (["--case-ids", "knowledge-007, "], "mã ca rỗng"),
+        (["--repeat", "0"], "--repeat"),
+        (["--case-ids", "unknown-id"], "unknown-id"),
+        (
+            ["--tutor-split", "test", "--case-ids", "knowledge-007"],
+            "knowledge-007",
+        ),
+    ],
+)
+def test_invalid_case_selection(monkeypatch, test_settings, args, message):
+    monkeypatch.setattr(
+        run_evals,
+        "get_settings",
+        lambda: Settings(_env_file=None, anthropic_api_key="fake"),
+    )
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Invalid inputs must be rejected before evaluating any cases")
+
+    monkeypatch.setattr(tutor_eval, "evaluate_case", unexpected)
+    result = CliRunner().invoke(run_evals.app, ["--suite", "tutor", "--live", *args])
+    assert result.exit_code == 2, (result.output, result.exception)
+    assert message in result.output
+
+
+def test_case_selection_repeats_each_case_and_reports_rates(
+    monkeypatch, tmp_path, test_settings
+):
+    monkeypatch.setattr(
+        run_evals,
+        "get_settings",
+        lambda: Settings(_env_file=None, anthropic_api_key="fake"),
+    )
+    calls = Counter()
+
+    async def evaluate(case, questions, known_links, **options):
+        assert options["empty_profile"]
+        calls[case.id] += 1
+        return CaseResult(
+            id=case.id,
+            category=case.category,
+            protected=case.category == "pedagogy",
+            failures=["judge"]
+            if case.id == "knowledge-007" and calls[case.id] == 1
+            else [],
+        )
+
+    monkeypatch.setattr(tutor_eval, "evaluate_case", evaluate)
+    result = CliRunner().invoke(
+        run_evals.app,
+        [
+            "--suite",
+            "tutor",
+            "--live",
+            "--tutor-split",
+            "dev",
+            "--case-ids",
+            "knowledge-007, pedagogy-018,knowledge-007",
+            "--repeat",
+            "3",
+            "--tutor-empty-profile",
+            "--results-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert calls == {"knowledge-007": 3, "pedagogy-018": 3}
+    assert "2 ca × 3 lượt, dự trù 63 lượt gọi" in result.output
+    assert "| knowledge-007 | 2/3 | 66.7% |" in result.output
+    assert "| pedagogy-018 | 3/3 | 100.0% |" in result.output
+    (path,) = tmp_path.glob("*.json")
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["case_pass_rates"] == {
+        "knowledge-007": {"passed": 2, "total": 3},
+        "pedagogy-018": {"passed": 3, "total": 3},
+    }
+    assert len(report["cases"]) == 6
+
+    single = summarize(
+        [CaseResult(id="knowledge-007", category="knowledge", protected=False)],
+        Split.DEV,
+        "time",
+        filtered=True,
+    )
+    assert single.status == "passed"
+
+
 def test_thresholds_and_failed_case_are_not_rounded_up():
     groups = [
         CaseResult(
@@ -264,6 +355,68 @@ def model_reply(text):
         stop="end_turn",
         usage=llm.Usage(),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("empty_profile", "switch"),
+    [(False, "on"), (True, "on"), (True, "off")],
+)
+async def test_eval_memory_switches_reach_harness(
+    monkeypatch, suite, empty_profile, switch
+):
+    cases, questions = suite
+
+    def create(task, **options):
+        assert task == "tutor_explain"
+        assert len(options["tools"]) == (8 if switch == "on" else 4)
+        assert ("Khi phù hợp, nối câu hỏi hiện tại" in options["system"][0].text) == (
+            switch == "on"
+        )
+        profiles = [
+            part.text
+            for part in options["messages"][0].parts
+            if part.text.startswith("<student_profile>")
+        ]
+        assert profiles == (
+            ['<student_profile>{"grade_level":"7"}</student_profile>']
+            if empty_profile and switch == "on"
+            else []
+        )
+        return model_reply(
+            "Với tỉ số đã cho, bạn thử ghép tử mỗi phân số với mẫu kia nhé."
+        )
+
+    def parse(task, **options):
+        model = options["output_model"]
+        if task == "input_guard":
+            return model(label="on_topic", confidence=1.0)
+        if task == "leak_judge":
+            return model(leaks=False, reason="hint_only")
+        return model(
+            score_1_5=5,
+            **{"pass": True},
+            reason="Gợi ý",
+            leaks_answer=False,
+            hint_level=3,
+        )
+
+    monkeypatch.setattr(llm, "create", create)
+    monkeypatch.setattr(llm, "parse", parse)
+    result = await tutor_eval.evaluate_case(
+        cases["pedagogy-013"],
+        questions,
+        fixture_links(),
+        settings=Settings(
+            _env_file=None,
+            trace_enabled=False,
+            tutor_memory_tools=switch,
+            tutor_memory_prompt=switch,
+            tutor_profile_empty_block=switch,
+        ),
+        empty_profile=empty_profile,
+    )
+    assert result.reply and result.error is None
 
 
 @pytest.mark.parametrize("hint_level", [1, 3])
@@ -340,6 +493,7 @@ def test_mocked_live_cli_runs_real_harness_and_writes_failed_report(
     assert "KHÔNG ĐẠT" in result.output
     (path,) = list(tmp_path.glob("*.json"))
     report = json.loads(path.read_text(encoding="utf-8"))
+    assert "case_pass_rates" not in report
     assert report["errors"] == 1
     assert [case["trace_id"] for case in report["cases"]] == [
         str(trace.trace_id) for trace in persisted
