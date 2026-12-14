@@ -29,7 +29,7 @@ from lms.agent.tutor.auth import (
     authenticate,
 )
 from lms.agent.tutor.context_builder import ChatRequest, build_context
-from lms.agent.tutor.harness import TurnResult, guard_turn_input, run_turn
+from lms.agent.tutor.harness import HintProgress, TurnResult, guard_turn_input, run_turn
 from lms.agent.tutor.moodle_client import MoodleClient, MoodleError
 from lms.agent.tutor.tools import TutorTools
 from lms.core.config import ProviderName, Settings, get_settings
@@ -47,6 +47,7 @@ class ChatSession:
     messages: list[Message] = field(default_factory=list)
     provider: ProviderName | None = None
     system_prompt: TextPart | None = None
+    hints_by_slot: dict[int, HintProgress] = field(default_factory=dict)
     scope: tuple = ()
     turns: int = 0
     users: int = 0
@@ -181,13 +182,21 @@ def _router() -> APIRouter:
             session.system_prompt = None
             session.turns = 0
             session.messages = []
+            session.hints_by_slot.clear()
         if session.scope != scope:
             session.messages = []
+            session.hints_by_slot.clear()
             session.scope = scope
         if session.system_prompt is not None:
             context.system[0] = session.system_prompt
         tools = TutorTools(moodle, settings.tutor_lesson_pack_dir, context, audit)
-        result = await run_turn(tools, session.messages, session.provider, quota)
+        slot = context.slot
+        previous_hint = session.hints_by_slot.get(slot) if slot is not None else None
+        result = await run_turn(
+            tools, session.messages, session.provider, quota, previous_hint
+        )
+        if slot is not None:
+            session.hints_by_slot[slot] = result.hint
         session.messages = result.messages
         session.provider = result.provider
         session.system_prompt = context.system[0]

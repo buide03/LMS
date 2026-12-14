@@ -18,9 +18,14 @@ from starlette.concurrency import run_in_threadpool
 from lms.agent.guards.input_guard import redact_pii
 from lms.agent.rag.retrieve import RetrievedChunk, Scope, retrieve
 from lms.agent.tutor.audit import TurnAudit
-from lms.agent.tutor.context_builder import TurnContext, get_pack, lesson_section_refs
+from lms.agent.tutor.context_builder import (
+    LessonRef,
+    TurnContext,
+    get_pack,
+    lesson_section_refs,
+)
 from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
-from lms.content.schemas import KcItem, LessonPack
+from lms.content.schemas import KcItem, LessonPack, LessonPackSection
 from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
 
 Source = Literal["theory", "worked_example", "solution", "transcript"]
@@ -142,9 +147,14 @@ class TutorTools:
         self.context = context
         self.audit = audit
         self.retriever = retriever if retriever is not None else retrieve
-        self.lesson_links = {
-            f"{ref.cmid}#{ref.anchor}" for ref in context.lesson_refs.values()
-        }
+        self.verified_refs: set[LessonRef] = set()
+        self.top_search_results: list[tuple[LessonRef, float]] = []
+        self.kc_references: dict[str, tuple[str, list[LessonRef]]] = {}
+
+    @property
+    def lesson_links(self) -> set[str]:
+        refs = (*self.context.lesson_refs.values(), *self.verified_refs)
+        return {ref.url.removeprefix("lesson:") for ref in refs}
 
     async def execute(self, call: ToolCallPart) -> ToolResultPart:
         started = monotonic()
@@ -235,14 +245,15 @@ class TutorTools:
         )
         candidates = {chunk.lesson_id for chunk in chunks if chunk.lesson_ref.anchor}
 
-        async def mapped_sections(lesson_id: str) -> set[str]:
+        async def mapped_sections(lesson_id: str) -> dict[str, str]:
             if lesson_id == lesson.lesson_id:
-                return {section.anchor for section in lesson.sections}
-            try:
-                book_context = await self._book_context(books[lesson_id], lesson_id)
-            except MoodleError:
-                return set()
-            return {section.anchor for section in book_context.sections}
+                book_context = lesson
+            else:
+                try:
+                    book_context = await self._book_context(books[lesson_id], lesson_id)
+                except MoodleError:
+                    return {}
+            return {section.anchor: section.title for section in book_context.sections}
 
         mapped = dict(
             zip(
@@ -254,45 +265,56 @@ class TutorTools:
             )
         )
         results = []
-        for chunk in chunks:
+        for rank, chunk in enumerate(chunks):
             cmid = books[chunk.lesson_id]
             anchor = chunk.lesson_ref.anchor
             if anchor and anchor in mapped[chunk.lesson_id]:
-                self.lesson_links.add(f"{cmid}#{anchor}")
+                ref = LessonRef(cmid, anchor, mapped[chunk.lesson_id][anchor])
+                self.verified_refs.add(ref)
+                ref_data = ref.data()
+                if rank == 0:
+                    self.top_search_results.append((ref, chunk.score))
             else:
-                anchor = ""
+                ref_data = {
+                    **asdict(chunk.lesson_ref),
+                    "cmid": cmid,
+                    "anchor": "",
+                    "start_sec": None,
+                    "end_sec": None,
+                    "url": None,
+                }
             results.append(
                 {
                     "chunk_id": chunk.chunk_id,
                     "source_type": chunk.source_type,
                     "content_md": f"<retrieved>{escape(chunk.content_md)}</retrieved>",
                     "kc_codes": list(chunk.kc_codes),
-                    "lesson_ref": {
-                        **asdict(chunk.lesson_ref),
-                        "cmid": cmid,
-                        "anchor": anchor,
-                        "start_sec": None,
-                        "end_sec": None,
-                    },
+                    "lesson_ref": ref_data,
                     "score": chunk.score,
                 }
             )
         return {"results": results}
 
     async def _section(self, args: GetSection) -> dict:
-        lesson, pack = await self._book(args.cmid)
-        ref = lesson_section_refs(lesson, pack).get(args.anchor)
-        if ref is None:
-            raise MoodleError("NOT_FOUND")
-        section = next(
-            section for section in pack.sections if section.anchor == args.anchor
-        )
-        self.lesson_links.add(f"{ref.cmid}#{ref.anchor}")
+        ref, section = await self.read_section(args.cmid, args.anchor)
+        self.verified_refs.add(ref)
         return {
-            "lesson_ref": asdict(ref),
+            "lesson_ref": ref.data(),
             "content_md": section.content_md,
             "kc_codes": section.kc_codes,
         }
+
+    async def read_section(
+        self, cmid: int, anchor: str
+    ) -> tuple[LessonRef, LessonPackSection]:
+        """Read the full mapped section, including when search returned only a chunk."""
+        lesson, pack = await self._book(cmid)
+        ref = lesson_section_refs(lesson, pack).get(anchor)
+        if ref is None:
+            raise MoodleError("NOT_FOUND")
+        return ref, next(
+            section for section in pack.sections if section.anchor == anchor
+        )
 
     async def _book(self, cmid: int) -> tuple[LessonContext, LessonPack]:
         ctx = self.context
@@ -318,27 +340,40 @@ class TutorTools:
         return lesson
 
     async def _refs(self, args: FindRefs) -> dict:
+        ctx = self.context
         candidates = await asyncio.gather(
             *(
                 run_in_threadpool(self._find_kc, book.lesson_id, args.kc_code)
-                for book in self.context.lesson.books
+                for book in ctx.lesson.books
             )
         )
         refs = []
         name = None
-        for book, kc in zip(self.context.lesson.books, candidates, strict=True):
+        for book, kc in zip(ctx.lesson.books, candidates, strict=True):
             if kc is None:
                 continue
             name = kc.name
-            lesson, pack = await self._book(book.cmid)
-            section_refs = lesson_section_refs(lesson, pack)
-            for ref in section_refs.values():
-                if ref.anchor in kc.section_anchors:
-                    self.lesson_links.add(f"{ref.cmid}#{ref.anchor}")
-                    refs.append(asdict(ref))
+            if book.lesson_id == ctx.lesson.lesson_id:
+                pack = ctx.pack
+                section_refs = ctx.lesson_refs
+            else:
+                lesson, pack = await self._book(book.cmid)
+                section_refs = lesson_section_refs(lesson, pack)
+            for section in pack.sections:
+                if (
+                    section.anchor in kc.section_anchors
+                    and section.anchor in section_refs
+                ):
+                    ref = section_refs[section.anchor]
+                    self.verified_refs.add(ref)
+                    refs.append(ref)
         if name is None:
             raise MoodleError("NOT_FOUND")
-        return {"kc": {"code": args.kc_code, "name": name}, "refs": refs}
+        self.kc_references[args.kc_code] = (name, refs)
+        return {
+            "kc": {"code": args.kc_code, "name": name},
+            "refs": [ref.data() for ref in refs],
+        }
 
     def _find_kc(self, lesson_id: str, code: str) -> KcItem | None:
         try:

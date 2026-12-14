@@ -14,6 +14,7 @@ from lms.agent.tutor.moodle_client import (
     MoodleError,
     Section,
 )
+from lms.content.schemas import LessonPackSection
 
 COURSE_ID = 12
 USER_ID = 42
@@ -139,9 +140,13 @@ class FixtureMoodle(MoodleClient):
         return sorted(results, key=lambda chunk: -chunk.score)[:top_k]
 
 
-def fixture_links() -> set[str]:
+def fixture_sections() -> dict[str, LessonPackSection]:
     return {
-        f"{book.cmid}#{section.anchor}"
+        f"{book.cmid}#{section.anchor}": section
         for book in BOOKS
         for section in get_pack(PACKS, book.lesson_id).sections
     }
+
+
+def fixture_links() -> set[str]:
+    return set(fixture_sections())

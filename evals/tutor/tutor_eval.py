@@ -243,16 +243,15 @@ def run_tutor_eval(
         if set(case.expected.lesson_links) - known_links:
             raise ValueError(f"{case.id} cites an unknown fixture section")
 
-    # Budget one classifier and eval judge per case, plus Tutor turns with tool
-    # feedback and the G4 judge on protected essay cases.
+    # Budget up to two drafts and one cited fallback for G4 on protected slots.
     calls = {task: 0 for task in _TASKS}
     for case in selected:
         question = questions.get(case.session_state.question or "")
         calls["input_guard"] += 1
         calls["eval_judge"] += 1
         calls["tutor_explain" if question else "tutor_chat"] += MAX_MODEL_TURNS + 1
-        if question and question.question_type == "essay":
-            calls["leak_judge"] += 2
+        if question and case.session_state.attempt_state != "finished":
+            calls["leak_judge"] += 3
     out_tokens = {"input_guard": 1024, "eval_judge": 2048, "leak_judge": 1024}
     estimate = 0
     unpriced = set()
