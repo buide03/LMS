@@ -180,6 +180,18 @@ def json_data(tag: str, data: object) -> str:
     return f"<{tag}>{escape(json.dumps(data, ensure_ascii=False))}</{tag}>"
 
 
+async def load_attempt(
+    moodle: MoodleClient, claims: Claims, request: ChatRequest
+) -> AttemptDetail:
+    assert request.attempt_id is not None
+    attempt = await moodle.attempt_detail(
+        request.attempt_id, request.slot or 1, claims.userid, claims.cmid
+    )
+    if not attempt.question_text.strip():
+        raise MoodleError("NOT_FOUND")
+    return attempt
+
+
 async def build_context(
     moodle: MoodleClient, directory: Path, claims: Claims, request: ChatRequest
 ) -> TurnContext:
@@ -204,11 +216,7 @@ async def build_context(
     attempt = None
     if request.attempt_id is not None:
         slot = request.slot or 1
-        attempt = await moodle.attempt_detail(
-            request.attempt_id, slot, claims.userid, claims.cmid
-        )
-        if not attempt.question_text.strip():
-            raise MoodleError("NOT_FOUND")
+        attempt = await load_attempt(moodle, claims, request)
     # Replace only template variables. The example link placeholders are literal.
     system_prompt = (
         _prompt()

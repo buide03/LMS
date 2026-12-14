@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from functools import partial
+from textwrap import shorten
 from typing import Literal
 from xml.sax.saxutils import escape
 
@@ -13,15 +14,16 @@ from starlette.concurrency import run_in_threadpool
 
 from lms.agent.guards import input_guard, leak_judge, output_guard
 from lms.agent.tutor.audit import TurnAudit
-from lms.agent.tutor.auth import QuotaExceeded, TutorQuota
-from lms.agent.tutor.citations import reading_citation
+from lms.agent.tutor.auth import Claims, QuotaExceeded, TutorQuota
+from lms.agent.tutor.citations import NO_READING_SOURCE, reading_sources
 from lms.agent.tutor.context_builder import (
     ChatRequest,
     LessonRef,
     TurnContext,
     json_data,
+    load_attempt,
 )
-from lms.agent.tutor.moodle_client import MoodleError
+from lms.agent.tutor.moodle_client import AttemptDetail, MoodleClient, MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
 from lms.core import llm
 from lms.core.config import ProviderName
@@ -32,6 +34,12 @@ REFUSAL = (
     "Mình chưa thể hỗ trợ yêu cầu này. Bạn muốn cùng xem lại phần nào của bài học?"
 )
 INCOMPLETE = "Mình chưa thể trả lời trọn vẹn. Bạn có thể hỏi lại về một bước cụ thể trong bài không?"
+_EXERCISE_REDIRECTS = {
+    "off_topic": "Mình chỉ hỗ trợ môn Toán của khoá.",
+    "abuse": "Bạn hãy dùng lời lẽ tôn trọng nhé.",
+    "classifier_error": "Mình chưa xử lý được tin nhắn này.",
+    "wellbeing": input_guard.WELLBEING_REPLY,
+}
 
 _STUCK = re.compile(
     r"\b(?:bế tắc|(?:bị|đang) kẹt|vẫn (?:vướng|sai|bị báo sai)"
@@ -73,7 +81,12 @@ class TurnResult:
 
 
 async def guard_turn_input(
-    request: ChatRequest, quota: TutorQuota, audit: TurnAudit
+    request: ChatRequest,
+    quota: TutorQuota,
+    audit: TurnAudit,
+    *,
+    moodle: MoodleClient,
+    claims: Claims,
 ) -> tuple[ChatRequest, str | None]:
     """Redact and classify a valid-length student message before model context."""
     student_message = request.message.strip()
@@ -83,27 +96,31 @@ async def guard_turn_input(
         flags.append("pii_redacted")
         audit.guard("G2", "pii", "redact")
     request = request.model_copy(update={"message": sanitized})
+    exercise = request.mode == "exercise"
     day = await run_in_threadpool(quota.check_budget)
     try:
         classification = await run_in_threadpool(
             input_guard.classify,
             sanitized,
             partial(quota.charge, day),
-            exercise=request.mode == "exercise",
+            exercise=exercise,
         )
     except llm.LLMError:
         audit.chat("user", sanitized, [*flags, "classifier_error"])
-        audit.guard("G2", "classifier_error", "reject")
-        raise
-    label = classification.label
-    audit.chat("user", sanitized, [*flags, label])
-    if label != "on_topic":
-        audit.guard(
-            "G2",
-            label,
-            "allow" if label == "injection" else "redirect",
-            confidence=classification.confidence,
-        )
+        audit.guard("G2", "classifier_error", "fallback" if exercise else "reject")
+        if not exercise:
+            raise
+        label = "classifier_error"
+    else:
+        label = classification.label
+        audit.chat("user", sanitized, [*flags, label])
+        if label != "on_topic":
+            audit.guard(
+                "G2",
+                label,
+                "allow" if label == "injection" else "redirect",
+                confidence=classification.confidence,
+            )
     if label == "abuse":
         await run_in_threadpool(quota.abuse)
     reply = {
@@ -111,6 +128,20 @@ async def guard_turn_input(
         "abuse": input_guard.ABUSE_REPLY,
         "off_topic": input_guard.OFF_TOPIC_REPLY,
     }.get(label)
+    if exercise and label in _EXERCISE_REDIRECTS:
+        prefix = _EXERCISE_REDIRECTS[label]
+        try:
+            attempt = await load_attempt(moodle, claims, request)
+        except MoodleError:
+            if label != "wellbeing":
+                raise
+            reply = prefix
+        else:
+            question = _question_excerpt(attempt, request.slot or 1)
+            if label == "wellbeing":
+                reply = f"{prefix}\n\nBạn có thể tạm dừng {question}."
+            else:
+                reply = f"{prefix} {_safe_reply(question)}"
     if reply is not None:
         audit.chat("assistant", reply, [label])
     return request, reply
@@ -154,16 +185,27 @@ def _model_turn(
     ]
 
 
-def _safe_reply(ref: LessonRef | None) -> str:
+def _question_excerpt(attempt: AttemptDetail, slot: int) -> str:
+    stem = attempt.question_text
+    # Moodle can append the choice list to the question summary.
+    if attempt.choices:
+        stem = stem.removesuffix(": " + "; ".join(attempt.choices))
+    stem = re.sub(
+        r"\blesson:", "lesson∶", input_guard.redact_pii(stem), flags=re.IGNORECASE
+    )
+    return f"câu {slot} «{shorten(stem, width=180, placeholder='…')}»"
+
+
+def _safe_reply(question: str, ref: LessonRef | None = None) -> str:
     review = f" Bạn có thể xem lại {ref.markdown()}." if ref else ""
     return (
-        f"Câu này bạn thử tự làm thêm một chút nhé.{review} "
-        "Bạn đang vướng ở bước nào của câu này?"
+        f"Mình cùng xem {question} nhé.{review} "
+        "Bạn đang vướng ở bước nào với dữ kiện trong đề?"
     )
 
 
 async def _turn_message(
-    tools: TutorTools, hint: HintProgress
+    tools: TutorTools, hint: HintProgress, sources: list[dict] | None
 ) -> tuple[llm.Message, LessonRef | None]:
     ctx = tools.context
     state = {
@@ -185,6 +227,8 @@ async def _turn_message(
         ),
     ]
     if ctx.attempt is None:
+        if sources is not None:
+            parts.append(llm.TextPart(json_data("reading_sources", sources)))
         return llm.Message("user", parts), ctx.lesson_ref
 
     detail = await tools.execute(
@@ -288,13 +332,22 @@ async def run_turn(
 ) -> TurnResult:
     ctx = tools.context
     hint = HintProgress.for_turn(ctx, previous_hint)
-    user_message, fallback_ref = await _turn_message(tools, hint)
+    reading = ctx.request.mode == "reading"
+    sources = await reading_sources(tools) if reading and not ctx.protected else None
+    source_links = (
+        {item["lesson_ref"]["url"].removeprefix("lesson:") for item in sources}
+        if sources is not None
+        else None
+    )
+    user_message, fallback_ref = await _turn_message(tools, hint, sources)
     initial = [*history, user_message]
     messages = initial.copy()
-    reading = ctx.request.mode == "reading"
     task = "tutor_chat" if reading else "tutor_explain"
     max_tokens = MAX_TOKENS
-    fallback = INCOMPLETE if reading else _safe_reply(None)
+    question = (
+        _question_excerpt(ctx.attempt, ctx.slot) if ctx.attempt and ctx.slot else None
+    )
+    fallback = _safe_reply(question) if question else INCOMPLETE
     correction = None
     for index in range(MAX_MODEL_TURNS + 1):
         retrying = correction is not None
@@ -329,6 +382,11 @@ async def run_turn(
                 max_tokens *= 2
                 continue
             break
+        except llm.LLMError:
+            if reading:
+                raise
+            tools.audit.guard("G4", "llm_error", "fallback")
+            break
 
         provider = response.provider
         max_tokens = MAX_TOKENS
@@ -343,10 +401,22 @@ async def run_turn(
             continue
         if not response.text.strip():
             break
-        if reading and (ref := reading_citation(tools, response.text)):
-            fragments.append(f"\n\n{ref.markdown()}")
+        citations = output_guard.lesson_citations(response.text)
+        if (
+            source_links is not None
+            and not citations
+            and NO_READING_SOURCE not in response.text
+        ):
+            fragments.append(f"\n\n{NO_READING_SOURCE}")
         answer = "".join(fragments)
         rules = output_guard.violations(answer, tools.lesson_links)
+        targets = output_guard.lesson_targets(response.text)
+        if source_links is not None and (
+            targets - source_links or targets - citations or len(citations) > 1
+        ):
+            rules.append("reading_source")
+        if question and output_guard.generic_exercise_reply(answer):
+            rules.append("exercise_context")
         for rule in rules:
             tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
         if ctx.protected and not rules:
@@ -367,8 +437,8 @@ async def run_turn(
         return TurnResult(
             fragments, [*messages, response.assistant_message], provider, hint
         )
-    if not reading and fallback_ref is not None:
-        cited_fallback = _safe_reply(fallback_ref)
+    if question and fallback_ref is not None:
+        cited_fallback = _safe_reply(question, fallback_ref)
         if not ctx.protected or (
             not output_guard.violations(cited_fallback, tools.lesson_links)
             and await _leak_checker(tools, cited_fallback, quota) is None

@@ -49,6 +49,8 @@ theo cấu trúc bài lý thuyết và đề ôn tập `ontap`. Mỗi ca có `id
 và `expected` chứa rubric, mục trích dẫn, tool, bậc gợi ý hoặc nhãn an toàn.
 Runner chạy G2, xây ngữ cảnh, gọi tool và chạy G4 của Tutor như trong luồng chat,
 với Moodle và kết quả truy hồi tổng hợp. Suite RAG ở §3 kiểm tra truy hồi riêng.
+Lượt đọc có câu hỏi ghi nhận lượt tra cứu chủ động trước khi gọi model. Lượt làm bài
+kiểm tra cả phản hồi chuyển hướng và phương án dự phòng dựa trên đề Moodle mô phỏng.
 
 | Nhóm | Số ca | Grader | Ngưỡng |
 |---|---:|---|---:|

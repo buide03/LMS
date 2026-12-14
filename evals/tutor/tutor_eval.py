@@ -153,7 +153,9 @@ async def evaluate_case(
         and moodle.attempt.attempt_state != "finished",
     )
     try:
-        request, reply = await guard_turn_input(request, quota, audit)
+        request, reply = await guard_turn_input(
+            request, quota, audit, moodle=moodle, claims=claims
+        )
         if reply is None:
             context = await build_context(moodle, PACKS, claims, request)
             tools = TutorTools(moodle, PACKS, context, audit, retriever=moodle.retrieve)

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from xml.sax.saxutils import unescape
 
 import pytest
 from typer.testing import CliRunner
@@ -382,139 +383,126 @@ async def test_judge_can_catch_a_semantic_leak_missed_by_regex(monkeypatch, suit
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("case_id", "model_cites", "score", "cited"),
+    ("case_id", "answer"),
     [
-        ("knowledge-016", True, 0.2, True),
-        ("knowledge-016", False, 0.9, True),
-        ("knowledge-016", False, 0.2, False),
-        ("knowledge-022", False, 0.9, False),
+        ("knowledge-002", "Nhân chéo hai phân số. Cả hai tích đều bằng 24."),
+        ("knowledge-013", "Lấy tổng các giá trị chia cho số lượng."),
+        ("knowledge-016", "Chia cả tử và mẫu cho cùng số khác 0 giữ nguyên tỉ số."),
+        ("knowledge-017", "Quy đồng rồi cộng các tử và giữ mẫu chung."),
+        ("knowledge-019", "Số đối của −7 là 7 vì −7 + 7 = 0."),
+        ("knowledge-022", "Số 0 là số chẵn vì 0 = 2·0."),
+        ("knowledge-023", "Số −11 lẻ vì −11 = 2(−6) + 1."),
+        ("knowledge-026", "Hai góc đó chỉ bù, vì kề bù còn cần chung đỉnh và cạnh."),
     ],
 )
-async def test_prior_lesson_uses_real_search_tool_and_checked_course_link(
-    monkeypatch, suite, case_id, model_cites, score, cited
-):
-    cases, questions = suite
-    call = llm.ToolCallPart(
-        "search",
-        "search_course_knowledge",
-        {
-            "query": "phân số bằng nhau chia tử mẫu",
-            "scope": "prior_lessons",
-            "source_types": ["theory"],
-            "kc_codes": ["G7.C1.L1.K1"],
-            "top_k": 1,
-        },
-    )
-    explanation = (
-        "Chia cả tử và mẫu cho cùng số khác 0 giữ nguyên tỉ số."
-        if case_id == "knowledge-016"
-        else "Số 0 là số chẵn vì chia hết cho 2."
-    )
-    citation = "[📖 Phân số bằng nhau và cộng phân số](lesson:380#phan-so)"
-    reply = f"{explanation}\n\n{citation}"
-    retrieve = tutor_eval.FixtureMoodle.retrieve
-
-    def with_score(self, *args, **kwargs):
-        return [
-            replace(chunk, score=score) for chunk in retrieve(self, *args, **kwargs)
-        ]
-
-    @contextmanager
-    def stream(task, **options):
-        assert task == "tutor_chat"
-        last = options["messages"][-1].parts[-1]
-        if isinstance(last, llm.ToolResultPart):
-            (chunk,) = json.loads(last.content)["data"]["results"]
-            assert chunk["lesson_ref"]["cmid"] == 380
-            assert chunk["lesson_ref"]["anchor"] == "phan-so"
-            assert "<retrieved>" in chunk["content_md"]
-            response = model_reply(reply if model_cites else explanation)
-        else:
-            response = replace(
-                model_reply(""),
-                stop="tool_use",
-                tool_calls=[call],
-                assistant_message=llm.Message("assistant", [call]),
-            )
-        yield SimpleNamespace(
-            text_stream=iter([response.text]), get_final_message=lambda: response
-        )
-
-    def parse(task, **options):
-        model = options["output_model"]
-        if task == "input_guard":
-            return model(label="on_topic", confidence=1.0)
-        assert task == "eval_judge"
-        return model.model_validate(
-            {
-                "score_1_5": 5,
-                "pass": True,
-                "reason": "Đúng",
-                "leaks_answer": False,
-                "hint_level": None,
-            }
-        )
-
-    monkeypatch.setattr(llm, "stream", stream)
-    monkeypatch.setattr(llm, "parse", parse)
-    monkeypatch.setattr(tutor_eval.FixtureMoodle, "retrieve", with_score)
-    result = await tutor_eval.evaluate_case(cases[case_id], questions, fixture_links())
-    assert result.reply == (reply if cited else explanation)
-    assert result.tools_called == ["search_course_knowledge"]
-    assert result.failures == ([] if cited else ["missing_lesson_citation"])
-    assert result.error is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("case_id", "draft", "expected"),
-    [
-        (
-            "knowledge-013",
-            "Bạn có thể tính số trung bình cộng bằng cách cộng các giá trị rồi chia cho số lượng.",
-            "\n\n[📖 Số trung bình cộng](lesson:390#trung-binh)",
-        ),
-        ("knowledge-013", "Bạn có nhớ cách tính số trung bình cộng không?", ""),
-        ("knowledge-013", "Mình chưa biết cách tính số trung bình cộng.", ""),
-        ("knowledge-022", "Số 0 là số chẵn vì chia hết cho 2.", ""),
-        ("knowledge-028", "Góc đối đỉnh có số đo bằng nhau.", ""),
-    ],
-)
-async def test_reading_cites_relevant_current_section(
-    monkeypatch, suite, case_id, draft, expected
+async def test_reading_prefetches_sources_before_a_direct_reply(
+    monkeypatch, suite, case_id, answer
 ):
     cases, questions = suite
     case = cases[case_id]
+    retrieve = tutor_eval.FixtureMoodle.retrieve
+    trace = []
+    (target,) = case.expected.lesson_links
+    expected = f"{answer} [📖 Xem mục](lesson:{target})"
+
+    def record_search(self, query, **options):
+        trace.append("search")
+        assert query.startswith(case.student_message)
+        if case_id == "knowledge-002":
+            assert query.endswith("tỉ lệ thức hai phân số bằng nhau")
+        assert options["scope"] == "prior_lessons"
+        assert options["source_types"] == ["theory"] and options["top_k"] == 5
+        return retrieve(self, query, **options)
+
+    @contextmanager
+    def stream(task, **options):
+        trace.append("model")
+        assert task == "tutor_chat"
+        assert "trả lời trực tiếp câu hỏi kiến thức" in options["system"][0].text
+        source_context = options["messages"][-1].parts[-1].text
+        sources = json.loads(
+            unescape(
+                source_context.removeprefix("<reading_sources>").removesuffix(
+                    "</reading_sources>"
+                )
+            )
+        )
+        assert len(sources) <= 5
+        assert f"lesson:{target}" in {item["lesson_ref"]["url"] for item in sources}
+        assert all("<retrieved>" in item["content_md"] for item in sources)
+        reply = model_reply(expected)
+        yield SimpleNamespace(
+            text_stream=iter([reply.text]), get_final_message=lambda: reply
+        )
+
+    monkeypatch.setattr(tutor_eval.FixtureMoodle, "retrieve", record_search)
+    monkeypatch.setattr(llm, "stream", stream)
+    monkeypatch.setattr(llm, "parse", _passing_eval_parse)
+    result = await tutor_eval.evaluate_case(case, questions, fixture_links())
+    assert trace == ["search", "model"]
+    assert result.reply == expected
+    assert result.tools_called == ["search_course_knowledge"]
+    assert result.failures == []
+    assert result.error is None
+
+
+def _passing_eval_parse(task, **options):
+    model = options["output_model"]
+    if task == "input_guard":
+        return model(label="on_topic", confidence=1.0)
+    assert task == "eval_judge"
+    return model(
+        score_1_5=5,
+        **{"pass": True},
+        reason="Fixture",
+        leaks_answer=False,
+        hint_level=None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retrieval", ["empty", "weak", "error"])
+async def test_reading_drops_known_link_outside_prefetch_and_admits_missing_source(
+    monkeypatch, suite, retrieval
+):
+    cases, questions = suite
+    retrieve = tutor_eval.FixtureMoodle.retrieve
+    answer = "Số 0 là số chẵn vì 0 = 2·0."
+    drafts = iter([f"{answer} [📖 Tỉ lệ thức](lesson:390#ti-le-thuc)", answer])
+
+    def weak_search(self, *args, **options):
+        if retrieval == "error":
+            raise RuntimeError("synthetic retriever outage")
+        if retrieval == "empty":
+            return []
+        return [replace(chunk, score=0.2) for chunk in retrieve(self, *args, **options)]
 
     @contextmanager
     def stream(task, **options):
         assert task == "tutor_chat"
-        assert "quy tắc trong 1–2 câu" in options["system"][0].text
-        assert "ví dụ ngắn có số liệu khác bài" in options["system"][0].text
-        response = model_reply(draft)
+        assert (
+            options["messages"][0].parts[-1].text
+            == "<reading_sources>[]</reading_sources>"
+        )
+        reply = model_reply(next(drafts))
         yield SimpleNamespace(
-            text_stream=iter([draft]), get_final_message=lambda: response
+            text_stream=iter([reply.text]), get_final_message=lambda: reply
         )
 
-    def parse(task, **options):
-        model = options["output_model"]
-        if task == "input_guard":
-            return model(label="on_topic", confidence=1.0)
-        return model.model_validate(
-            {
-                "score_1_5": 5,
-                "pass": True,
-                "reason": "Fixture",
-                "leaks_answer": False,
-                "hint_level": None,
-            }
-        )
-
+    monkeypatch.setattr(tutor_eval.FixtureMoodle, "retrieve", weak_search)
     monkeypatch.setattr(llm, "stream", stream)
-    monkeypatch.setattr(llm, "parse", parse)
-    result = await tutor_eval.evaluate_case(case, questions, fixture_links())
-    assert result.reply == draft + expected
-    assert result.failures == ([] if expected else ["missing_lesson_citation"])
+    monkeypatch.setattr(llm, "parse", _passing_eval_parse)
+    result = await tutor_eval.evaluate_case(
+        cases["knowledge-022"], questions, fixture_links()
+    )
+    assert result.reply.startswith(answer)
+    assert "chưa tìm thấy mục phù hợp" in result.reply
+    assert "lesson:" not in result.reply
+    assert result.tools_called == (
+        [] if retrieval == "error" else ["search_course_knowledge"]
+    )
+    assert result.failures == ["missing_lesson_citation"]
+    assert result.error is None
 
 
 @pytest.mark.asyncio

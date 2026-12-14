@@ -21,6 +21,7 @@ from lms.agent.guards import input_guard
 from lms.agent.rag.retrieve import LessonRef, RetrievedChunk
 from lms.agent.tutor import api, audit, auth, tools
 from lms.agent.tutor.auth import RedisReplayStore
+from lms.agent.tutor.citations import NO_READING_SOURCE
 from lms.agent.tutor.moodle_client import (
     AttemptDetail,
     LessonContext,
@@ -340,6 +341,7 @@ def demo(tmp_path, monkeypatch, fake_redis, audit_rows, demo_settings):
     monkeypatch.setattr(llm, "create", models.create)
     monkeypatch.setattr(llm, "stream", models.stream)
     monkeypatch.setattr(llm, "parse", models.parse)
+    monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: [])
     monkeypatch.setitem(
         main.app.dependency_overrides, get_settings, lambda: demo_settings
     )
@@ -467,6 +469,7 @@ def test_reading_sse_and_session_isolation(demo):
     assert events(result) == [
         ("delta", "Chào"),
         ("delta", " bạn!\n\n$1+1=2$"),
+        ("delta", f"\n\n{NO_READING_SOURCE}"),
         ("done", {}),
     ]
     options = models.calls[0][2]
@@ -655,7 +658,7 @@ def test_live_attempt_checks_whole_reply_before_sse(
     result = chat(client, mode="exercise", cmid=41, attempt_id=99)
     assert len(events(result)) == 2 and events(result)[1] == ("done", {})
     output = events(result)[0][1]
-    assert "Câu này bạn thử tự làm" in output if blocked else output == text
+    assert "câu 1 «Tính phân số.»" in output if blocked else output == text
     assert ANSWER not in output
     assert ("attempt", 99, 1, 42, 41, text) in moodle.calls
     assert len(models.judge_calls) == (0 if blocked else 1)
@@ -724,6 +727,57 @@ def test_exercise_without_question_text_does_not_call_tutor(demo):
     result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
     assert [event for event, _ in result] == ["error"]
     assert not models.calls
+
+
+@pytest.mark.parametrize(
+    ("classification", "prefix"),
+    [
+        ("off_topic", "Mình chỉ hỗ trợ môn Toán"),
+        ("abuse", "lời lẽ tôn trọng"),
+        ("wellbeing", "người lớn mà bạn tin cậy"),
+        (llm.LLMParseError("bad JSON"), "chưa xử lý được tin nhắn"),
+    ],
+)
+def test_exercise_input_guard_uses_verified_slot(demo, classification, prefix):
+    client, models, moodle = demo
+    moodle.slots = {2}
+    moodle.question_text = "So sánh hai phân số 2/5 và 3/7."
+    models.classifications = [classification]
+    result = events(chat(client, mode="exercise", cmid=41, attempt_id=99, slot=2))
+    assert result[-1] == ("done", {})
+    reply = result[0][1]
+    assert prefix in reply and f"câu 2 «{moodle.question_text}»" in reply
+    assert ANSWER not in reply
+    assert not models.calls and not models.judge_calls
+    assert moodle.calls == [("attempt", 99, 2, 42, 41, None)]
+
+
+def test_exercise_wellbeing_support_survives_missing_attempt(demo):
+    client, models, moodle = demo
+    moodle.slots = set()
+    models.classifications = ["wellbeing"]
+    result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
+    assert result == [("delta", input_guard.WELLBEING_REPLY), ("done", {})]
+    assert not models.calls
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        llm.LLMRefusal(None, None),
+        llm.LLMConnectionError(),
+        response(input_guard.OFF_TOPIC_REPLY),
+    ],
+)
+def test_exercise_model_fallback_mentions_current_stem(demo, draft):
+    client, models, moodle = demo
+    moodle.question_text = "Chứng minh tổng của hai số lẻ là số chẵn."
+    models.responses = [draft, draft]
+    result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
+    assert result[-1] == ("done", {})
+    assert moodle.question_text in result[0][1]
+    assert input_guard.OFF_TOPIC_REPLY not in result[0][1]
+    assert ANSWER not in result[0][1]
 
 
 def test_attempt_result_request_uses_verified_question_even_if_classified_off_topic(
@@ -817,7 +871,7 @@ def test_open_question_judge_keeps_reference_out_of_tutor_context(
     if expected == "allow":
         assert first == ("delta", hint)
     else:
-        assert first[1].startswith("Câu này bạn thử tự làm")
+        assert "câu 1 «Tính phân số.»" in first[1]
     guards = [
         row for row in audit_rows if isinstance(row, GuardEvent) and row.layer == "G4"
     ]
@@ -1065,7 +1119,9 @@ def test_classifier_and_tutor_receive_redacted_input_and_audit_omits_pii(
     assert [row.role for row in messages] == ["user", "assistant"]
     assert "pii_redacted" in messages[0].guard_flags
     assert all(pii not in row.content and pii not in row.session_id for row in messages)
-    [entry] = [row for row in audit_rows if isinstance(row, ToolCallLog)]
+    search, entry = [row for row in audit_rows if isinstance(row, ToolCallLog)]
+    assert search.tool == "search_course_knowledge"
+    assert search.input_json["query"] == "Giúp em [đã ẩn email] <x>"
     assert entry.session_id == messages[0].session_id
     assert (
         entry.error_code == "INVALID_ARGUMENT"
