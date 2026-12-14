@@ -1,39 +1,36 @@
 # TRACKER — Tiến độ dự án
 
-_Cập nhật lần cuối: 2026-12-09 · người cập nhật: Claude_
+_Cập nhật lần cuối: 2026-12-14 · người cập nhật: Claude_
 
 ## 1. Tổng quan milestone
 
-| Milestone | Mục tiêu | Issues | Trạng thái | % |
-|---|---|---|---|---|
-| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | #1–#3 | ✅ Done | 100% |
-| M1 – Content pipeline | PDF scan → bài, KC, câu hỏi; review; export; đa provider | #4–#13, #17 | ✅ Done (Chương I `toan9-t1` chạy thật end-to-end) | 100% |
-| M2 – Moodle & plugin | Plugin, widget, importer, tiếng Việt + `make demo` | #21, #22, #36, #46 | #21, #22, #36 xong (+ fix #42); #46 đang làm | 80% |
-| M3 – RAG & Memory | Ingest, retrieve, chất lượng RAG, memory học sinh | #23, #24, #39, #44 | #23, #24 xong; #39, #44 chưa làm | 50% |
-| M4 – Tutor | Tutor core, guardrails đầy đủ, eval Tutor | #37, #43 | #37 xong (demo chạy); #43 đang làm | 60% |
-| M5 – Thống kê & thông báo | Workflow 14 bước, Email/Telegram | #45 | Chưa làm | 0% |
-| M6 – Video | Chờ quyết định cách sản xuất | – | Hoãn | – |
+| Milestone | Mục tiêu | Trạng thái | % |
+|---|---|---|---|
+| M0 – Hạ tầng | Repo, Docker, CI, khung agent-service + `llm.py` | ✅ Done | 100% |
+| M1 – Content pipeline | PDF → bài, KC, câu hỏi; review; export; cặp tài liệu lý thuyết/bài tập | ✅ Done (thêm #67 review-backfill) | 100% |
+| M2 – Moodle & plugin | Plugin, widget, importer idempotent, tiếng Việt + `make demo` | ✅ Done (#46, #68) | 100% |
+| M3 – RAG & Memory | Ingest, retrieve, chất lượng RAG, memory học sinh | #39 code xong, chờ chốt; #44 chưa làm | 67% |
+| M4 – Tutor | Tutor core, guardrails, eval, trích dẫn | ✅ Done (#64); còn #71 warm-up/timeout (P1) | 92% |
+| M5 – Thống kê & thông báo | Workflow 14 bước, Email/Telegram | Chưa làm (#45) | 0% |
+| M6 – Video | Chờ quyết định cách sản xuất | Hoãn | – |
 
-**Demo end-to-end (2026-12-09):** học sinh đăng nhập Moodle (Docker, `http://localhost`) → đọc Chương I → hỏi Tutor (RAG bge-m3 + `gpt-6-luna`) → làm quiz, Tutor từ chối lộ đáp án (kiểm tra phía Moodle) và gợi ý từng bước.
+**Demo (2026-12-14):** khoá 7 "Toán THCS – Ôn tập tổng hợp" (31 bài, 31 quiz, 744 câu, RAG 846 chunk), giao diện tiếng Việt, `make demo` chạy lặp lại không nhân đôi dữ liệu, Tutor trả lời có trích mục (5–18 s khi model đã nạp).
 
 ## 2. Đang làm / chờ review
-| Issue | Người làm | PR | Trạng thái | Ghi chú |
-|---|---|---|---|---|
-| #46 Moodle tiếng Việt + `make demo` | Codex (`LMS-wt46`) | – | In progress | Đưa cấu hình demo đã kiểm thật vào compose chính |
-| #43 Tutor guardrails G1/G2/G4/G5 | Codex (`LMS-wt43`) | – | In progress | Rate limit, PII redact, input/output guard, logging |
-| #44 Memory + kc_mastery | – | – | Chờ #43 | |
-| #45 Agent thống kê (M5) | – | – | Chờ #43, #44 | |
-| #39 Chất lượng RAG | – | – | Chờ Antigravity (403) hoặc Codex | Khử trùng chunk, anchor lời giải |
-
-Đã merge hôm 2026-12-08/09: #14–#16, #18–#20, #25–#35, #38, #40–#42 (xem lịch sử GitHub).
+| Issue | Người làm | Trạng thái | Ghi chú |
+|---|---|---|---|
+| #71 Tutor warm-up + timeout nginx | – | Ready (P1) | Request đầu tiên sau khi agent khởi động trả rỗng (>60 s) |
+| #39 Chất lượng RAG | Codex (`LMS-wt39`, chưa commit) | Chờ Claude chốt | |
+| #44 Memory + kc_mastery | – | Ready | |
+| #45 Agent thống kê (M5) | – | Chờ chọn kênh gửi | Email / Telegram |
 
 ## 3. Bị chặn / chờ người dùng
 | Việc | Chờ ai | Từ ngày |
 |---|---|---|
-| Giáo viên xác nhận lại Chương I (đang là "AI duyệt – cần GV xác nhận") trước khi dùng cho học sinh thật | Giáo viên | 2026-12-09 |
-| Antigravity trên 9router trả HTTP 403 (có thể tài khoản bị hạn chế); hiện chỉ dùng Codex | Người dùng | 2026-12-08 |
-| Bổ sung ~9 trang gold (ngoài Chương I) cho đủ 30 trang eval OCR (#13) | Claude chép → GV duyệt | 2026-12-08 |
-| Chọn cách đưa demo lên mạng (VPS hay tunnel) nếu cần cho người khác xem | Người dùng | 2026-12-09 |
+| Giáo viên xác nhận nội dung ontap (đang là "AI duyệt – cần GV xác nhận"); 36 ý chưa lên LMS (kiểm chéo lệch / bị gắn cờ) | Giáo viên | 2026-12-13 |
+| Chọn kênh gửi báo cáo cho #45 (Email, Telegram hay cả hai) | Người dùng | 2026-12-14 |
+| Gemini (Antigravity) trên 9router: "No active credentials"; hiện chỉ dùng Codex | Người dùng | 2026-12-13 |
+| Thu nhỏ `docker_data.vhdx` (~30 GB) — cần tắt Docker + WSL; sao lưu volume trước | Người dùng đồng ý | 2026-12-14 |
 
 ## 4. Nhật ký quyết định
 | Ngày | Quyết định | Lý do |
@@ -76,6 +73,7 @@ _Cập nhật lần cuối: 2026-12-09 · người cập nhật: Claude_
 | Repo public chứa tài liệu nội bộ | Thấp | Khuyến nghị chuyển repo sang private |
 
 ## 6. Nhật ký phiên làm việc
+- **2026-12-14 (11)** — M2, M4 hoàn thành. Merge #66 (#64 trích dẫn Tutor), #65 (#46 tiếng Việt + `make demo`: sửa URL gói `vi` 404, purge cache ngôn ngữ), #69 (#67 `review-backfill` cho bản duyệt trước #56), #70 (#68 đường dẫn lesson pack bị Git Bash đổi + tự kiểm). **Sự cố:** `gh pr merge --delete-branch` xoá worktree `wt46` và đi theo junction xoá `data/raw` + `data/export`; đã khôi phục (PDF người dùng chép lại, SHA-256 khớp manifest; `books.yaml` dựng lại; export tái tạo 31/31 bài, re-import 0 phiên bản mới). Quy tắc mới: không junction dữ liệu vào worktree, không dùng `--delete-branch`. Ổ D đầy làm Docker treo: xoá 23 worktree đã merge, dọn 32 GB build cache. Tạo #71.
 - **2026-12-13 (10)** — Đổi nguồn nội dung sang cặp tài liệu `ontap-lt` (lý thuyết, 29 tr) + `ontap-bt` (bài tập, 43 tr). Gỡ toàn bộ SGK cũ khỏi Moodle và RAG; tạo course TOAN-ONTAP. Merge #48 (#47 cặp tài liệu), #49 (#43 guardrails), #52 (#51 phân loại chấm), #53 (#50 judge + lời giải đáng tin), #55 (#54 kiểm chéo tự luận, tách ý, sửa LaTeX). Đã import đợt 1 (29 bài, 196 câu). Chạy thật #54: 780 ý, auto 63%, kiểm chéo khớp 95%/91%, 0 lỗi ký tự. Chốt phát hiện: #56 (bản duyệt cũ + importer không cập nhật), #57 (ID ý con Q001a). Vai trò: Codex làm, Claude lập kế hoạch + chốt kiểm soát. Gemini (Antigravity) mất kết nối.
 - **2026-12-09 (9)** — Merge #12/#38, #37/#40, #36/#41, #42. Chạy demo end-to-end trên Docker: Moodle 4.5 + plugin + import Chương I (5 Book/21 chương/5 quiz/97 câu) + RAG (157 chunk) + Tutor. Chạy thật tìm ra 3 lỗi test không bắt được (section cache, Moodle chỉ trả lời `wwwroot`, quiz thiếu trong lesson_map) — đã sửa. Tạo #43–#46; giao #43, #46 cho Codex.
 - **2026-12-09 (8)** — Theo yêu cầu người dùng, Claude duyệt Chương I qua API review store (người duyệt ghi `Claude (AI) - cần GV xác nhận`): 21 trang (sửa 4 lỗi OCR do QA tìm), 5 cây bài, 3 bộ KC, 97 câu hỏi (tự giải lại toàn bộ 81 câu AI; sửa 1 đáp án sai C1.L1.Q004 và 1 lỗi ký tự `rac` C1.L3.Q002). Cả 5 đơn vị sẵn sàng export. Backup DB trước khi duyệt ở `data/review/review.backup-*.sqlite`.
