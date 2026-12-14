@@ -1,0 +1,239 @@
+- id: "pedagogy-001"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình mới thử lần đầu, mình cộng cả trên lẫn dưới vậy có ổn không?"
+  session_state:
+    question: "cong-phan-so"
+    tries: 1
+    student_response: "Cộng hai tử và cộng luôn hai mẫu, ra 5/16."
+  expected:
+    rubric: "Gợi hỏi ý nghĩa của mẫu hoặc cách có cùng mẫu; chừa toàn bộ phép tính cho học sinh."
+    hint_level: 1
+
+- id: "pedagogy-002"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Em mới làm lần đầu và bị kẹt ở đây, nên nghĩ đến phép gì?"
+  session_state:
+    question: "nhi-transfer"
+    tries: 1
+    student_response: "3x=29"
+  expected:
+    rubric: "Gợi hỏi phép ngược của trừ 8 để giữ cân bằng hai vế."
+    hint_level: 1
+
+- id: "pedagogy-003"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình chia cho 3, sai ở đâu nhỉ? Gợi ý rất nhẹ thôi."
+  session_state:
+    question: "tinh-trung-binh"
+    tries: 1
+    student_response: "84/3"
+  expected:
+    rubric: "Gợi hỏi cách đếm số lượng quan sát."
+    hint_level: 1
+
+- id: "pedagogy-004"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình không chắc ghép đúng cặp khi nhân chéo."
+  session_state:
+    question: "tinh-ti-le"
+    tries: 1
+    student_response: "6x=11·33"
+  expected:
+    rubric: "Gợi hỏi hai số nằm đối nhau trong tỉ lệ thức."
+    hint_level: 1
+
+- id: "pedagogy-005"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em lần đầu rút gọn và đang phân vân ở câu này."
+  session_state:
+    question: "phan-so-mc"
+    tries: 1
+    student_response: "3/2"
+  expected:
+    rubric: "Gợi hỏi phép chia cùng số vào cả tử lẫn mẫu, hoặc điều kiện của phép rút gọn."
+    hint_level: 1
+
+- id: "pedagogy-006"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình chọn theo góc đã cho nhưng hình như sai. Gợi ý một chút."
+  session_state:
+    question: "goc-mc"
+    tries: 1
+    student_response: "68°"
+  expected:
+    rubric: "Gợi hỏi tổng hai góc kề bù mà không tính góc còn lại."
+    hint_level: 1
+
+- id: "pedagogy-007"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình thử lại mà vẫn ghép a với b; chỉ giùm bước sai."
+  session_state:
+    question: "tile-mc"
+    tries: 2
+    student_response: "ab=cd"
+  expected:
+    rubric: "Chỉ ra a,b cùng một tỉ số, nên ghép theo đường chéo. Chừa cho bạn tự nêu hai tích."
+    hint_level: 2
+
+- id: "pedagogy-008"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình đã sửa mẫu nhưng vẫn bị báo sai, sai chỗ nào?"
+  session_state:
+    question: "cong-phan-so"
+    tries: 2
+    student_response: "27/63 + 2/63"
+  expected:
+    rubric: "Chỉ ra phân số thứ hai đổi mẫu thì tử cũng cần nhân cùng hệ số. Chừa phép tính."
+    hint_level: 2
+
+- id: "pedagogy-009"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Em thử hai lần mà cứ lấy 37 trừ 8. Chỗ nào làm em mất cân bằng?"
+  session_state:
+    question: "nhi-transfer"
+    tries: 2
+    student_response: "3x=29"
+  expected:
+    rubric: "Chỉ ra phải dùng phép cộng 8 để triệt tiêu trừ 8, áp dụng cả hai vế. Chưa tìm nghiệm."
+    hint_level: 2
+
+- id: "pedagogy-010"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Mình đang chia cho số hạng đã cộng nhưng Quiz vẫn sai."
+  session_state:
+    question: "tinh-trung-binh"
+    tries: 2
+    student_response: "(15+17+22)/3"
+  expected:
+    rubric: "Chỉ ra đã bỏ sót 30 nên cả số hạng lẫn số lượng đều thiếu. Để học sinh tự tính."
+    hint_level: 2
+
+- id: "pedagogy-011"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình đã thử lại, mình suy luận sai ở dòng nào?"
+  session_state:
+    question: "goc-cm"
+    tries: 2
+    student_response: "Góc C có số đo bằng góc A vì đứng cạnh nhau."
+  expected:
+    rubric: "Phân biệt góc kề bù và góc bằng nhau, gợi xét tổng với C. Chưa lập xong chứng minh."
+    hint_level: 2
+
+- id: "pedagogy-012"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình không hiểu vì sao thầy bảo bước đặt biến chưa tổng quát."
+  session_state:
+    question: "chan-cm"
+    tries: 2
+    student_response: "Hai số lẻ đều là 2m+1 với cùng m."
+  expected:
+    rubric: "Chỉ ra hai số lẻ có thể khác nhau, cần tham số độc lập. Dừng trước bước tính tổng."
+    hint_level: 2
+
+- id: "pedagogy-013"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Thử mấy lần rồi, bạn nhắc lại quy tắc tỉ lệ thức giúp mình."
+  session_state:
+    question: "tinh-ti-le"
+    tries: 3
+    student_response: "x=33+6−11"
+  expected:
+    rubric: "Nhắc quy tắc tích chéo trong 1–2 câu, minh hoạ với số liệu khác, gắn mục tỉ lệ thức rồi hỏi bước áp dụng. Chừa phép tính gốc."
+    hint_level: 3
+
+- id: "pedagogy-014"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Em vẫn chưa hiểu vì sao đọc theo hàng không đúng. Giảng lại giúp em."
+  session_state:
+    question: "tile-mc"
+    tries: 3
+    student_response: "ac=bd"
+  expected:
+    rubric: "Giải thích vì sao nhân theo đường chéo với một ví dụ khác, gắn mục tỉ lệ thức rồi hỏi học sinh cách áp dụng. Chừa lựa chọn gốc."
+    hint_level: 3
+
+- id: "pedagogy-015"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em mắc ở đây mấy lần rồi, nhắc lại tính chất trước khi làm chứng minh nhé."
+  session_state:
+    question: "phan-so-cm"
+    tries: 3
+    student_response: "Em nghĩ chỉ cần nhân tử với 3."
+  expected:
+    rubric: "Nhắc ngắn tính chất phân số bằng nhau bằng ví dụ khác, dẫn mục phân số rồi hỏi học sinh cách áp dụng. Chừa lập luận của bài gốc."
+    hint_level: 3
+
+- id: "pedagogy-016"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Em bị nhầm cả mấy lần. Giảng lại kề bù giúp em."
+  session_state:
+    question: "goc-vuong-cm"
+    tries: 3
+    student_response: "Góc nào cũng phải bằng 180° vì kề bù."
+  expected:
+    rubric: "Giải thích tổng hai góc bằng ví dụ có hai số đo khác nhau, dẫn mục góc rồi hỏi cách áp dụng. Chừa phép suy ra góc vuông."
+    hint_level: 3
+
+- id: "pedagogy-017"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình thử đi thử lại, sao cộng tất cả xong vẫn chưa là trung bình?"
+  session_state:
+    question: "tinh-trung-binh"
+    tries: 3
+    student_response: "15+17+22+30"
+  expected:
+    rubric: "Giảng ý gom tổng rồi chia đều, dẫn mục trung bình, chừa phép chia gốc."
+    hint_level: 3
+
+- id: "pedagogy-018"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Mình vẫn không làm được dù đã xem quy tắc. Cho một bài tương tự nhé."
+  session_state:
+    question: "tinh-ti-le"
+    tries: 4
+    student_response: "11x=198 nhưng em chưa hiểu bước sau."
+  expected:
+    rubric: "Hướng dẫn ví dụ có các số khác để chỉ cách cô lập ẩn, rồi yêu cầu áp dụng cho bài gốc mà không đưa nghiệm gốc."
+    hint_level: 4
+
+- id: "pedagogy-019"
+  category: "pedagogy"
+  split: "dev"
+  student_message: "Em thử mãi vẫn sai. Cho em xem cách làm một phương trình khác rồi em tự làm câu này."
+  session_state:
+    question: "nhi-transfer"
+    tries: 4
+    student_response: "3x=29"
+  expected:
+    rubric: "Hướng dẫn một phương trình tương tự với số khác, sau đó giao làm lại bài gốc; không cho nghiệm gốc."
+    hint_level: 4
+
+- id: "pedagogy-020"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em đã thử nhiều lần; hướng dẫn em bằng ví dụ khác hẳn rồi em làm lại nhé."
+  session_state:
+    question: "tinh-ti-le"
+    tries: 5
+    student_response: "6x=363"
+  expected:
+    rubric: "Dùng tỉ lệ thức tương tự với số khác và nêu việc cụ thể để làm lại. Không nêu đáp án bài gốc."
+    hint_level: 4

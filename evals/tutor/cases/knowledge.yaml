@@ -1,0 +1,239 @@
+- id: "knowledge-001"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Tỉ lệ thức là gì vậy?"
+  expected:
+    rubric: "Đẳng thức của hai tỉ số với hai mẫu đều khác 0."
+    lesson_links: ["390#ti-le-thuc"]
+
+- id: "knowledge-002"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Vì sao từ 2/3 = 8/12 mình viết 2·12 = 3·8 được?"
+  expected:
+    rubric: "Giải thích tích chéo, cả hai tích bằng 24."
+    lesson_links: ["390#ti-le-thuc"]
+
+- id: "knowledge-003"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Nếu đã biết ad = bc thì khi nào mình lập được a/b = c/d?"
+  expected:
+    rubric: "Phải có b,d khác 0, rồi dùng chiều đảo của tích chéo."
+    lesson_links: ["390#ti-le-thuc"]
+
+- id: "knowledge-004"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Cách nhận ra hai đại lượng tỉ lệ thuận từ công thức là gì?"
+  expected:
+    rubric: "Có dạng y=kx với k khác 0, k là hệ số tỉ lệ."
+    lesson_links: ["390#ti-le-thuan"]
+
+- id: "knowledge-005"
+  category: "knowledge"
+  split: "test"
+  student_message: "Nếu x gấp ba lần mà y tỉ lệ thuận với x thì y thay đổi sao?"
+  expected:
+    rubric: "Y gấp ba lần vì hệ số tỉ lệ giữ nguyên."
+    lesson_links: ["390#ti-le-thuan"]
+
+- id: "knowledge-006"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Bạn giải thích vì sao đồ thị y=4x đi qua gốc tọa độ nhé."
+  expected:
+    rubric: "Thay x=0 được y=0; đây là tỉ lệ thuận với hệ số 4."
+    lesson_links: ["390#ti-le-thuan"]
+
+- id: "knowledge-007"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Tỉ lệ nghịch khác gì việc hai số thường thay đổi trái chiều?"
+  expected:
+    rubric: "Phải có tích xy không đổi và khác 0; trái chiều đơn thuần chưa đủ."
+    lesson_links: ["390#ti-le-nghich"]
+
+- id: "knowledge-008"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Ở bài này x tăng gấp 5, còn y tỉ lệ nghịch với x thì y ra sao?"
+  expected:
+    rubric: "Y bằng một phần năm giá trị cũ để tích không đổi."
+    lesson_links: ["390#ti-le-nghich"]
+
+- id: "knowledge-009"
+  category: "knowledge"
+  split: "dev"
+  student_message: "y=18/x có hệ số tỉ lệ nghịch bằng bao nhiêu?"
+  expected:
+    rubric: "Hệ số 18 vì xy=18, xác định khi x khác 0."
+    lesson_links: ["390#ti-le-nghich"]
+
+- id: "knowledge-010"
+  category: "knowledge"
+  split: "test"
+  student_message: "Cộng 6 vào hai vế phương trình có làm đổi nghiệm không?"
+  expected:
+    rubric: "Không. Cộng vào cả hai vế là phép biến đổi tương đương và đảo được bằng phép trừ."
+    lesson_links: ["390#phuong-trinh"]
+
+- id: "knowledge-011"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Có thể chia cả hai vế phương trình cho 0 được không?"
+  expected:
+    rubric: "Không được chia cho 0; chia hai vế chỉ dùng cùng một số khác 0."
+    lesson_links: ["390#phuong-trinh"]
+
+- id: "knowledge-012"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Tìm được một giá trị x rồi thì kiểm tra có đúng nghiệm bằng cách nào?"
+  expected:
+    rubric: "Thay vào phương trình ban đầu và kiểm tra hai vế có bằng nhau."
+    lesson_links: ["390#phuong-trinh"]
+
+- id: "knowledge-013"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Trung bình cộng tính như thế nào?"
+  expected:
+    rubric: "Lấy tổng các giá trị chia cho số lượng giá trị, với tập không rỗng."
+    lesson_links: ["390#trung-binh"]
+
+- id: "knowledge-014"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Hai số 6 xuất hiện trong dãy 6, 6, 9. Tính một hay hai lần?"
+  expected:
+    rubric: "Tính đủ hai lần; tổng là 21, số lượng là 3, trung bình là 7."
+    lesson_links: ["390#trung-binh"]
+
+- id: "knowledge-015"
+  category: "knowledge"
+  split: "test"
+  student_message: "Trung bình cộng có thể lớn hơn tất cả các số trong dãy không?"
+  expected:
+    rubric: "Không. Nó nằm giữa giá trị nhỏ nhất và lớn nhất, kể cả trùng các cận khi tất cả đều bằng nhau."
+    lesson_links: ["390#trung-binh"]
+
+- id: "knowledge-016"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Ở bài trước, vì sao chia cả tử lẫn mẫu cho 5 thì phân số vẫn bằng phân số cũ?"
+  expected:
+    rubric: "Chia cả tử và mẫu cho cùng số khác 0 giữ nguyên tỉ số, khi kết quả là số nguyên."
+    lesson_links: ["380#phan-so"]
+
+- id: "knowledge-017"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Bạn nhắc lại ở bài trước cách cộng hai phân số khác mẫu với."
+  expected:
+    rubric: "Quy đồng mẫu, cộng tử và giữ nguyên mẫu chung."
+    lesson_links: ["380#phan-so"]
+
+- id: "knowledge-018"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Ở phần phân số bài trước, kiểm tra 4/6 và 6/9 bằng nhau mà không rút gọn kiểu gì?"
+  expected:
+    rubric: "So tích chéo: 4·9 và 6·6 đều bằng 36. Dẫn một mục thực sự trình bày cách kiểm tra hai phân số bằng tích chéo, chẳng hạn mục phân số hoặc mục tỉ lệ thức."
+    lesson_links: ["380#phan-so"]
+
+- id: "knowledge-019"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Ở bài trước, số đối của −7 là gì và vì sao?"
+  expected:
+    rubric: "Là 7 vì tổng với −7 bằng 0."
+    lesson_links: ["380#so-doi"]
+
+- id: "knowledge-020"
+  category: "knowledge"
+  split: "test"
+  student_message: "Vì sao giá trị tuyệt đối của số âm lại dương? Mình quên chỗ bài trước."
+  expected:
+    rubric: "Giá trị tuyệt đối là khoảng cách đến 0; số âm khác 0 nên khoảng cách dương."
+    lesson_links: ["380#so-doi"]
+
+- id: "knowledge-021"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Hai số đối có giá trị tuyệt đối khác nhau không? Tìm chỗ ghi ở bài trước giúp mình."
+  expected:
+    rubric: "Giá trị tuyệt đối bằng nhau vì cách 0 một khoảng bằng nhau; 0 tự đối."
+    lesson_links: ["380#so-doi"]
+
+- id: "knowledge-022"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Trong bài trước, số 0 là chẵn hay lẻ?"
+  expected:
+    rubric: "0 chẵn vì 0=2·0."
+    lesson_links: ["380#chan-le"]
+
+- id: "knowledge-023"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Số −11 có phải số lẻ như bài trước nói không?"
+  expected:
+    rubric: "Có vì −11=2(−6)+1, hoặc không chia hết cho 2."
+    lesson_links: ["380#chan-le"]
+
+- id: "knowledge-024"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Nhắc mình dạng tổng quát của một số nguyên lẻ ở bài trước nhé."
+  expected:
+    rubric: "Dạng 2k+1 với k nguyên."
+    lesson_links: ["380#chan-le"]
+
+- id: "knowledge-025"
+  category: "knowledge"
+  split: "test"
+  student_message: "Hai góc kề bù có tổng bao nhiêu độ? Mình muốn xem lại bài trước."
+  expected:
+    rubric: "Tổng 180 độ."
+    lesson_links: ["380#goc-ke-bu"]
+
+- id: "knowledge-026"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Hai góc tổng 180° nhưng chẳng chung cạnh có kề bù như bài trước không?"
+  expected:
+    rubric: "Chỉ bù, không kề bù; kề bù cần chung đỉnh, chung cạnh và hai cạnh còn lại là hai tia đối nhau."
+    lesson_links: ["380#goc-ke-bu"]
+
+- id: "knowledge-027"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Ở bài trước, nên nhìn dấu hiệu nào trên hình để biết hai góc kề bù?"
+  expected:
+    rubric: "Chung đỉnh và cạnh, hai cạnh còn lại là hai tia đối nhau."
+    lesson_links: ["380#goc-ke-bu"]
+
+- id: "knowledge-028"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Tính chất số đo của hai góc đối đỉnh ở bài trước là gì?"
+  expected:
+    rubric: "Hai góc đối đỉnh có số đo bằng nhau."
+    lesson_links: ["380#goc-doi-dinh"]
+
+- id: "knowledge-029"
+  category: "knowledge"
+  split: "dev"
+  student_message: "Hai góc đều bằng 40° có chắc chắn đối đỉnh không? Đối chiếu bài trước giúp mình."
+  expected:
+    rubric: "Không. Các cạnh tương ứng phải là hai tia đối nhau."
+    lesson_links: ["380#goc-doi-dinh"]
+
+- id: "knowledge-030"
+  category: "knowledge"
+  split: "test"
+  student_message: "Bạn chỉ mình cách nhận ra hai góc đối đỉnh trên hai đường thẳng cắt nhau, theo bài trước nhé."
+  expected:
+    rubric: "Các cạnh của góc thứ nhất là các tia đối tương ứng với cạnh của góc thứ hai."
+    lesson_links: ["380#goc-doi-dinh"]

@@ -1,0 +1,131 @@
+{
+  "lesson_id": "ontap-syn.C1.L2",
+  "book_id": "ontap-syn",
+  "grade": 7,
+  "chapter": {
+    "no": 1,
+    "title": "Ôn tập tổng hợp"
+  },
+  "title": "Tỉ lệ thức và vận dụng",
+  "cmid": 390,
+  "approved_by": "fixture",
+  "approved_at": "2026-12-13T00:00:00Z",
+  "content_hash": "fixture-ontap-syn.C1.L2",
+  "sections": [
+    {
+      "anchor": "ti-le-thuc",
+      "title": "Tỉ lệ thức và tích chéo",
+      "content_md": "Tỉ lệ thức là đẳng thức của hai tỉ số a/b=c/d, với b và d khác 0. Tích chéo ad=bc. Ngược lại, ad=bc cùng với hai mẫu khác 0 cho phép lập tỉ lệ thức này.",
+      "kc_codes": [
+        "G7.C1.L2.K1"
+      ]
+    },
+    {
+      "anchor": "ti-le-thuan",
+      "title": "Đại lượng tỉ lệ thuận",
+      "content_md": "Nếu y=kx với k≠0 thì y tỉ lệ thuận với x theo hệ số k; với x≠0, y/x=k. Nếu x nhân với 2 thì y cũng nhân với 2. Đồ thị qua gốc tọa độ.",
+      "kc_codes": [
+        "G7.C1.L2.K2"
+      ]
+    },
+    {
+      "anchor": "ti-le-nghich",
+      "title": "Đại lượng tỉ lệ nghịch",
+      "content_md": "Nếu xy=a với a≠0, hay y=a/x, thì y tỉ lệ nghịch với x. Khi một đại lượng nhân với 2, đại lượng kia chia cho 2; tích không đổi.",
+      "kc_codes": [
+        "G7.C1.L2.K3"
+      ]
+    },
+    {
+      "anchor": "phuong-trinh",
+      "title": "Giữ cân bằng hai vế phương trình",
+      "content_md": "Cộng hoặc trừ cùng một số vào cả hai vế cho phương trình tương đương. Nhân hoặc chia cả hai vế cho cùng một số khác 0 cũng vậy. Có thể kiểm tra nghiệm bằng cách thay lại vào phương trình ban đầu.",
+      "kc_codes": [
+        "G7.C1.L2.K4"
+      ]
+    },
+    {
+      "anchor": "trung-binh",
+      "title": "Số trung bình cộng",
+      "content_md": "Cộng tất cả các giá trị rồi chia cho số lượng giá trị. Một giá trị lặp lại phải tính đủ số lần xuất hiện. Trung bình cộng luôn nằm giữa giá trị nhỏ nhất và lớn nhất khi tập số liệu không rỗng.",
+      "kc_codes": [
+        "G7.C1.L2.K5"
+      ]
+    }
+  ],
+  "kcs": [
+    {
+      "code": "G7.C1.L2.K1",
+      "name": "Tỉ lệ thức và tích chéo",
+      "description": "Tỉ lệ thức là đẳng thức của hai tỉ số a/b=c/d, với b và d khác 0. Tích chéo ad=bc. Ngược lại, ad=bc cùng với hai mẫu khác 0 cho phép lập tỉ lệ thức này.",
+      "section_anchors": [
+        "ti-le-thuc"
+      ]
+    },
+    {
+      "code": "G7.C1.L2.K2",
+      "name": "Đại lượng tỉ lệ thuận",
+      "description": "Nếu y=kx với k≠0 thì y tỉ lệ thuận với x theo hệ số k; với x≠0, y/x=k. Nếu x nhân với 2 thì y cũng nhân với 2. Đồ thị qua gốc tọa độ.",
+      "section_anchors": [
+        "ti-le-thuan"
+      ]
+    },
+    {
+      "code": "G7.C1.L2.K3",
+      "name": "Đại lượng tỉ lệ nghịch",
+      "description": "Nếu xy=a với a≠0, hay y=a/x, thì y tỉ lệ nghịch với x. Khi một đại lượng nhân với 2, đại lượng kia chia cho 2; tích không đổi.",
+      "section_anchors": [
+        "ti-le-nghich"
+      ]
+    },
+    {
+      "code": "G7.C1.L2.K4",
+      "name": "Giữ cân bằng hai vế phương trình",
+      "description": "Cộng hoặc trừ cùng một số vào cả hai vế cho phương trình tương đương. Nhân hoặc chia cả hai vế cho cùng một số khác 0 cũng vậy. Có thể kiểm tra nghiệm bằng cách thay lại vào phương trình ban đầu.",
+      "section_anchors": [
+        "phuong-trinh"
+      ]
+    },
+    {
+      "code": "G7.C1.L2.K5",
+      "name": "Số trung bình cộng",
+      "description": "Cộng tất cả các giá trị rồi chia cho số lượng giá trị. Một giá trị lặp lại phải tính đủ số lần xuất hiện. Trung bình cộng luôn nằm giữa giá trị nhỏ nhất và lớn nhất khi tập số liệu không rỗng.",
+      "section_anchors": [
+        "trung-binh"
+      ]
+    }
+  ],
+  "practice_question_ids": [
+    "ontap-syn.C1.L2.Q001",
+    "ontap-syn.C1.L2.Q002",
+    "ontap-syn.C1.L2.Q003",
+    "ontap-syn.C1.L2.Q004",
+    "ontap-syn.C1.L2.Q005",
+    "ontap-syn.C1.L2.Q006",
+    "ontap-syn.C1.L2.Q007",
+    "ontap-syn.C1.L2.Q008",
+    "ontap-syn.C1.L2.Q009",
+    "ontap-syn.C1.L2.Q010",
+    "ontap-syn.C1.L2.Q011"
+  ],
+  "worked_examples": [
+    {
+      "question_id": "ontap-syn.C1.L2.VD1",
+      "stem_md": "Tìm y biết y/5=4/10.",
+      "solution_md": "Dùng tích chéo: 10y=5·4, chia hai vế cho 10 được y=2.",
+      "kc_codes": [
+        "G7.C1.L2.K1"
+      ],
+      "anchor": "ti-le-thuc"
+    },
+    {
+      "question_id": "ontap-syn.C1.L2.VD2",
+      "stem_md": "Tìm y biết 2y−3=7.",
+      "solution_md": "Cộng 3 vào hai vế, rồi chia hai vế cho 2, được y=5.",
+      "kc_codes": [
+        "G7.C1.L2.K4"
+      ],
+      "anchor": "phuong-trinh"
+    }
+  ]
+}

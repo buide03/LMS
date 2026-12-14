@@ -28,7 +28,7 @@ from lms.agent.tutor.moodle_client import (
     MoodleError,
 )
 from lms.content.schemas import LessonPack
-from lms.core.llm import Message, TextPart
+from lms.core.llm import TextPart
 
 
 class RequestedRef(BaseModel):
@@ -72,6 +72,17 @@ class LessonRef:
     start_sec: None = None
     end_sec: None = None
 
+    @property
+    def url(self) -> str:
+        return f"lesson:{self.cmid}#{self.anchor}"
+
+    def markdown(self) -> str:
+        title = " ".join(self.title.split()).replace("[", "(").replace("]", ")")
+        return f"[📖 {title}]({self.url})"
+
+    def data(self) -> dict:
+        return {**asdict(self), "url": self.url}
+
 
 @dataclass(frozen=True)
 class TurnContext:
@@ -84,7 +95,6 @@ class TurnContext:
     lesson_ref: LessonRef | None
     lesson_refs: dict[str, LessonRef]
     system: list[TextPart]
-    user_message: Message
 
     @property
     def protected(self) -> bool:
@@ -145,11 +155,17 @@ def _lesson_prompt(pack: LessonPack, refs: dict[str, LessonRef]) -> str:
         "title": pack.title,
         "sections": [
             {
-                "lesson_ref": asdict(refs[section.anchor]),
+                "lesson_ref": refs[section.anchor].data(),
                 "content_md": section.content_md,
+                "kc_codes": section.kc_codes,
             }
             for section in pack.sections
             if section.anchor in refs
+        ],
+        "kcs": [
+            {"code": kc.code, "name": kc.name}
+            for kc in pack.kcs
+            if any(anchor in refs for anchor in kc.section_anchors)
         ],
         "worked_examples": [
             {"stem_md": item.stem_md, "explanation_md": item.solution_md}
@@ -191,26 +207,8 @@ async def build_context(
         attempt = await moodle.attempt_detail(
             request.attempt_id, slot, claims.userid, claims.cmid
         )
-
-    state = {
-        "mode": request.mode,
-        "courseid": claims.courseid,
-        "cmid": claims.cmid,
-        "lesson_id": lesson.lesson_id,
-        "lesson_ref": asdict(lesson_ref) if lesson_ref else None,
-        "attempt_id": request.attempt_id,
-        "attempt_state": attempt.attempt_state if attempt else None,
-        "question_slot": slot,
-        "hint_level": 1,
-        "tries_on_slot": attempt.attempts_count if attempt else 0,
-    }
-    user_message = Message(
-        "user",
-        [
-            TextPart(json_data("session_state", state)),
-            TextPart(f"<student_message>{escape(request.message)}</student_message>"),
-        ],
-    )
+        if not attempt.question_text.strip():
+            raise MoodleError("NOT_FOUND")
     # Replace only template variables. The example link placeholders are literal.
     system_prompt = (
         _prompt()
@@ -230,5 +228,4 @@ async def build_context(
             TextPart(system_prompt, cache=True),
             TextPart(_lesson_prompt(pack, refs), cache=True),
         ],
-        user_message,
     )

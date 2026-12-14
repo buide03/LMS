@@ -1,10 +1,12 @@
 """Persist review snapshots and their audit history in SQLite."""
 
+import json
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal, cast, get_args
 
@@ -12,14 +14,18 @@ from lms.content.ocr import OCRArtifact
 from lms.content.review.loader import ItemType, Payload, ReviewSources, lessons, page_id
 from lms.content.schemas import BookTree, KcProposal, QuestionItem
 
-Status = Literal["draft", "approved", "rejected"]
+DecisionStatus = Literal["draft", "approved", "rejected"]
+Status = Literal[DecisionStatus, "stale"]
 SCHEMAS = {
     "page": OCRArtifact,
     "lesson_tree": BookTree,
     "kc_set": KcProposal,
     "question": QuestionItem,
 }
-FIELDS = "item_type, item_id, status, payload_json, reviewer, updated_at, note, answer_checked"
+FIELDS = (
+    "item_type, item_id, status, payload_json, reviewer, updated_at, note, "
+    "answer_checked, source_hash"
+)
 REVIEW_COLUMNS = """
     item_type TEXT NOT NULL CHECK (item_type IN ('page', 'lesson_tree', 'kc_set', 'question')),
     item_id TEXT NOT NULL,
@@ -28,7 +34,8 @@ REVIEW_COLUMNS = """
     reviewer TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     note TEXT NOT NULL,
-    answer_checked INTEGER NOT NULL CHECK (answer_checked IN (0, 1))
+    answer_checked INTEGER NOT NULL CHECK (answer_checked IN (0, 1)),
+    source_hash TEXT
 """
 
 
@@ -46,6 +53,7 @@ class ReviewItem:
     updated_at: str
     note: str
     answer_checked: bool
+    source_hash: str | None
 
     @property
     def payload(self) -> Payload:
@@ -57,7 +65,7 @@ def requires_answer_check(question: QuestionItem) -> bool:
 
 
 def _item_from_row(row: tuple) -> ReviewItem:
-    return ReviewItem(*row[:-1], bool(row[-1]))
+    return ReviewItem(*row[:-2], bool(row[-2]), row[-1])
 
 
 class ReviewStore:
@@ -66,6 +74,7 @@ class ReviewStore:
         self.sources = sources
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute(
                 f"CREATE TABLE IF NOT EXISTS review_item ({REVIEW_COLUMNS},"
                 " PRIMARY KEY (item_type, item_id))"
@@ -74,6 +83,10 @@ class ReviewStore:
                 f"CREATE TABLE IF NOT EXISTS review_history ({REVIEW_COLUMNS},"
                 " id INTEGER PRIMARY KEY)"
             )
+            for table in ("review_item", "review_history"):
+                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if "source_hash" not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN source_hash TEXT")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS review_history_item"
                 " ON review_history (item_type, item_id)"
@@ -82,7 +95,10 @@ class ReviewStore:
     def items(self) -> dict[tuple[ItemType, str], ReviewItem]:
         with closing(sqlite3.connect(self.path)) as db:
             items = map(_item_from_row, db.execute(f"SELECT {FIELDS} FROM review_item"))
-            return {(item.item_type, item.item_id): item for item in items}
+            return {
+                (item.item_type, item.item_id): self._current_decision(item)
+                for item in items
+            }
 
     @contextmanager
     def locked_snapshot(self) -> Iterator[dict[tuple[ItemType, str], ReviewItem]]:
@@ -93,7 +109,21 @@ class ReviewStore:
 
     def get(self, item_type: ItemType, item_id: str) -> ReviewItem | None:
         with closing(sqlite3.connect(self.path)) as db:
-            return self._get(db, item_type, item_id)
+            item = self._get(db, item_type, item_id)
+        return self._current_decision(item) if item else None
+
+    def source_hash(self, item_type: ItemType, item_id: str) -> str:
+        source = self.sources.generated.get((item_type, item_id))
+        value = source.model_dump(mode="json") if source is not None else None
+        encoded = json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        return sha256(encoded.encode("utf-8")).hexdigest()
+
+    def _current_decision(self, item: ReviewItem) -> ReviewItem:
+        if item.source_hash == self.source_hash(item.item_type, item.item_id):
+            return item
+        return replace(item, status="stale", answer_checked=False)
 
     @staticmethod
     def _get(
@@ -128,7 +158,7 @@ class ReviewStore:
             if snapshot is None
             else snapshot.get((item_type, item_id))
         )
-        if item:
+        if item and self._current_decision(item).status != "stale":
             return item.payload
         original = self.sources.generated.get((item_type, item_id))
         return original.model_copy(deep=True) if original is not None else None
@@ -157,14 +187,14 @@ class ReviewStore:
         self,
         item_type: ItemType,
         item_id: str,
-        status: Status,
+        status: DecisionStatus,
         *,
         reviewer: str,
         payload: Payload | dict | None = None,
         note: str = "",
         answer_checked: bool = False,
     ) -> ReviewItem:
-        if item_type not in SCHEMAS or status not in get_args(Status):
+        if item_type not in SCHEMAS or status not in get_args(DecisionStatus):
             raise ReviewError("Loại nội dung hoặc trạng thái duyệt không hợp lệ.")
         reviewer = reviewer.strip()
         if status == "approved" and not reviewer:
@@ -179,7 +209,12 @@ class ReviewStore:
                 or ("lesson_tree", item_id) not in self.sources.generated
             ):
                 raise ReviewError(f"Không tìm thấy nội dung cần duyệt: {item_id}.")
-            baseline = previous.payload if previous else original
+            source_hash = self.source_hash(item_type, item_id)
+            baseline = (
+                previous.payload
+                if previous and previous.source_hash == source_hash
+                else original
+            )
             payload = payload if payload is not None else baseline
             if payload is None:
                 raise ReviewError("Hãy nhập nội dung trước khi lưu.")
@@ -219,7 +254,8 @@ class ReviewStore:
                 previous.reviewer,
                 previous.note,
                 previous.answer_checked,
-            ) == (status, payload_json, reviewer, note, checked):
+                previous.source_hash,
+            ) == (status, payload_json, reviewer, note, checked, source_hash):
                 return previous
 
             updated_at = datetime.now(UTC).isoformat()
@@ -232,17 +268,19 @@ class ReviewStore:
                 updated_at,
                 note,
                 checked,
+                source_hash,
             )
             db.execute(
-                f"INSERT INTO review_item ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                f"INSERT INTO review_item ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (item_type, item_id) DO UPDATE SET"
                 " status=excluded.status, payload_json=excluded.payload_json,"
                 " reviewer=excluded.reviewer, updated_at=excluded.updated_at,"
-                " note=excluded.note, answer_checked=excluded.answer_checked",
+                " note=excluded.note, answer_checked=excluded.answer_checked,"
+                " source_hash=excluded.source_hash",
                 fields,
             )
             db.execute(
-                f"INSERT INTO review_history ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO review_history ({FIELDS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 fields,
             )
             return ReviewItem(*fields)

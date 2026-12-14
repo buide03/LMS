@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import subprocess
 import sys
@@ -97,6 +98,50 @@ def test_loader_reports_invalid_artifacts(tmp_path, artifact):
         ReviewSources(work)
 
 
+def test_loader_keeps_subitem_ids_and_cross_checks(tmp_path):
+    work = create_review_demo(tmp_path)
+    path = work / "questions" / f"{LESSON_ID}.json"
+    first, second, standalone = json.loads(path.read_bytes())
+    subitem_ids = [f"{LESSON_ID}.Q001a", f"{LESSON_ID}.Q001b"]
+    group_id = f"{LESSON_ID}.G001"
+    for row, question_id in zip((first, second), subitem_ids, strict=True):
+        row.update(question_id=question_id, group_id=group_id)
+    path.write_text(json.dumps([first, second, standalone]), encoding="utf-8")
+    path.with_suffix(".check.json").write_text(
+        json.dumps(
+            [
+                {"question_id": qid, "agree": True, "second_answer": "3"}
+                for qid in subitem_ids
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sources = ReviewSources(work)
+
+    assert [item.question_id for item in sources.questions[LESSON_ID]] == [
+        *subitem_ids,
+        standalone["question_id"],
+    ]
+    assert [sources.generated["question", qid].group_id for qid in subitem_ids] == [
+        group_id,
+        group_id,
+    ]
+    assert list(sources.question_checks) == subitem_ids
+
+
+@pytest.mark.parametrize("suffix", ["Q01a", "Q0001", "Q001A", "Q001ab"])
+def test_loader_rejects_malformed_question_ids(tmp_path, suffix):
+    work = create_review_demo(tmp_path)
+    path = work / "questions" / f"{LESSON_ID}.json"
+    items = json.loads(path.read_bytes())
+    items[0]["question_id"] = f"{LESSON_ID}.{suffix}"
+    path.write_text(json.dumps(items), encoding="utf-8")
+
+    with pytest.raises(ReviewInputError, match="Mã câu hỏi không hợp lệ"):
+        ReviewSources(work)
+
+
 def test_review_state_history_and_effective_content(review_store):
     store = review_store
     path = store.sources.work / "ocr" / "p0001.json"
@@ -147,11 +192,42 @@ def test_atomic_history_and_current_decision(review_store):
     assert store.history("page", ref) == [draft]
 
 
+def test_legacy_approval_is_stale_after_sqlite_migration(review_store):
+    store = review_store
+    question = store.sources.questions[LESSON_ID][0]
+    ref = question.question_id
+    edited = question.model_copy(update={"stem_md": "Đề đã sửa trước migration."})
+    store.approve(
+        "question", ref, reviewer=REVIEWER, payload=edited, answer_checked=True
+    )
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("ALTER TABLE review_item DROP COLUMN source_hash")
+        db.execute("ALTER TABLE review_history DROP COLUMN source_hash")
+
+    migrated = ReviewStore(store.path, store.sources)
+    stale = migrated.items()["question", ref]
+    assert stale.status == "stale"
+    assert not stale.answer_checked
+    assert migrated.effective("question", ref) == question
+    with pytest.raises(ReviewError, match="Đã kiểm đáp án"):
+        migrated.approve("question", ref, reviewer=REVIEWER)
+    approved = migrated.approve("question", ref, reviewer=REVIEWER, answer_checked=True)
+    assert approved.payload == question
+    assert approved.source_hash == migrated.source_hash("question", ref)
+    legacy, current = ReviewStore(store.path, store.sources).history("question", ref)
+    assert legacy.status == "approved" and legacy.answer_checked
+    assert legacy.source_hash is None
+    assert legacy.payload == edited
+    assert current == approved
+
+
 def test_store_rejects_bad_status_identity_and_payload(review_store):
     store = review_store
     ref = page_id(BOOK_ID, 1)
     with pytest.raises(ReviewError, match="trạng thái"):
         store.save("page", ref, "made_up", reviewer=REVIEWER)
+    with pytest.raises(ReviewError, match="trạng thái"):
+        store.save("page", ref, "stale", reviewer=REVIEWER)
     with pytest.raises(ReviewError, match="Không tìm thấy"):
         store.approve("page", page_id(BOOK_ID, 10), reviewer=REVIEWER)
     with pytest.raises(ReviewError, match="không hợp lệ"):

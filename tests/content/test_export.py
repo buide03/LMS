@@ -17,6 +17,7 @@ from lms.content.export.moodle_xml import moodle_xml, to_mathjax
 from lms.content.grading import short_answer_variants
 from lms.content.review.editing import SectionEdit, edit_question, edit_structure
 from lms.content.review.loader import ReviewSources, page_id
+from lms.content.review.readiness import evaluate_readiness
 from lms.content.review.store import ReviewStore
 from lms.content.schemas import Answer
 from tests.fixtures.review_demo import (
@@ -143,6 +144,50 @@ def test_cli_exports_only_ready_lessons(tmp_path: Path, store: ReviewStore) -> N
     assert not (export_dir(tmp_path) / "moodle" / f"{PRACTICE_ID}.xml").exists()
 
 
+def test_changed_question_requires_review_before_export(
+    tmp_path: Path, store: ReviewStore
+) -> None:
+    approve(store)
+    run_export(tmp_path, BOOK_ID)
+    xml = export_dir(tmp_path) / "moodle" / f"{LESSON_ID}.xml"
+    path = store.sources.work / "questions" / f"{LESSON_ID}.json"
+    items = json.loads(path.read_bytes())
+    ref = items[1]["question_id"]
+    old = store.get("question", ref)
+    assert old.status == "approved" and old.answer_checked
+    assert f"<idnumber>{ref}</idnumber>" in xml.read_text(encoding="utf-8")
+
+    items[1].update(stem_md="Tính 2 + 2.", solution_md="Kết quả là 4.")
+    items[1]["answer"]["value"] = "4"
+    items[-1]["question_id"] += "a"
+    path.write_text(json.dumps(items), encoding="utf-8")
+    reopened = ReviewStore(store.path, ReviewSources(store.sources.work))
+    with reopened.locked_snapshot() as snapshot:
+        stale = snapshot["question", ref]
+        assert stale.status == "stale" and not stale.answer_checked
+        assert (
+            reopened.effective("question", ref, snapshot=snapshot).stem_md
+            == "Tính 2 + 2."
+        )
+        readiness = evaluate_readiness(reopened.sources, snapshot)[LESSON_ID]
+        assert readiness.ready and readiness.approved_questions == 3
+    assert reopened.history("question", ref) == [old]
+
+    run_export(tmp_path, BOOK_ID)
+    assert ref not in load_lesson_pack(pack_file(tmp_path)).practice_question_ids
+    assert f"<idnumber>{ref}</idnumber>" not in xml.read_text(encoding="utf-8")
+    assert ref not in {
+        item.question_id
+        for item in _resolve_solutions_for_dir(export_dir(tmp_path), None)
+    }
+
+    reopened.approve("question", ref, reviewer="Duyệt lại", answer_checked=True)
+    run_export(tmp_path, BOOK_ID)
+    question = ET.parse(xml).find(f".//question[idnumber='{ref}']")
+    assert "Tính 2 + 2." in question.findtext("questiontext/text")
+    assert question.findtext("answer/text") == "4"
+
+
 def test_pack_keeps_exercise_solutions_for_rag_only(
     tmp_path: Path, store: ReviewStore
 ) -> None:
@@ -175,6 +220,43 @@ def test_pack_keeps_exercise_solutions_for_rag_only(
     assert [chunk.content_md for chunk in chunks if chunk.answer_bearing] == [
         item.solution_md for item in solutions
     ]
+
+
+def test_export_preserves_subitem_ids(tmp_path: Path, store: ReviewStore) -> None:
+    work = store.sources.work
+    path = work / "questions" / f"{PRACTICE_ID}.json"
+    (question,) = json.loads(path.read_bytes())
+    question_ids = [f"{PRACTICE_ID}.Q001a", f"{PRACTICE_ID}.Q001b"]
+    path.write_text(
+        json.dumps(
+            [
+                {**question, "question_id": qid, "group_id": f"{PRACTICE_ID}.G001"}
+                for qid in question_ids
+            ]
+        ),
+        encoding="utf-8",
+    )
+    approve(ReviewStore(store.path, ReviewSources(work)), PRACTICE_ID)
+
+    result = run_export(tmp_path, BOOK_ID, lesson_id=PRACTICE_ID)
+
+    assert result.exported == [PRACTICE_ID]
+    output = export_dir(tmp_path)
+    pack = load_lesson_pack(pack_file(tmp_path, PRACTICE_ID))
+    assert pack.practice_question_ids == question_ids
+    solutions = _resolve_solutions_for_dir(output, None)
+    assert [item.question_id for item in solutions] == question_ids
+    xml = ET.parse(output / "moodle" / f"{PRACTICE_ID}.xml")
+    questions = [
+        node for node in xml.findall("question") if node.get("type") != "category"
+    ]
+    assert [node.findtext("idnumber") for node in questions] == question_ids
+    for node, qid in zip(questions, question_ids, strict=True):
+        assert f"lms_qid:{qid}" in [tag.text for tag in node.findall("tags/tag/text")]
+    assert run_export(tmp_path, BOOK_ID, lesson_id=PRACTICE_ID) == result
+    assert [
+        item.question_id for item in _resolve_solutions_for_dir(output, None)
+    ] == question_ids
 
 
 def test_pack_applies_approved_page_structure_and_kc_edits(

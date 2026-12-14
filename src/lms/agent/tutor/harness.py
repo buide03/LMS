@@ -1,14 +1,26 @@
 """Run provider-neutral model turns and validate replies before delivery."""
 
 import asyncio
+import json
+import re
 from dataclasses import dataclass
+from functools import partial
+from typing import Literal
+from xml.sax.saxutils import escape
 
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
 
-from lms.agent.guards import leak_judge, output_guard
+from lms.agent.guards import input_guard, leak_judge, output_guard
+from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import QuotaExceeded, TutorQuota
-from lms.agent.tutor.context_builder import TurnContext
+from lms.agent.tutor.citations import reading_citation
+from lms.agent.tutor.context_builder import (
+    ChatRequest,
+    LessonRef,
+    TurnContext,
+    json_data,
+)
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
 from lms.core import llm
@@ -21,12 +33,87 @@ REFUSAL = (
 )
 INCOMPLETE = "Mình chưa thể trả lời trọn vẹn. Bạn có thể hỏi lại về một bước cụ thể trong bài không?"
 
+_STUCK = re.compile(
+    r"\b(?:bế tắc|(?:bị|đang) kẹt|vẫn (?:vướng|sai|bị báo sai)"
+    r"|chưa (?:hiểu|làm được|biết làm)"
+    r"|không (?:hiểu|biết (?:làm|bắt đầu)|làm được|ra)"
+    r"|(?:em|mình) (?:làm )?sai|(?:làm|thử) mãi)\b",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class HintProgress:
+    tries: int
+    setbacks: int
+
+    @property
+    def level(self) -> int:
+        return min(4, max(1, self.setbacks))
+
+    @classmethod
+    def for_turn(
+        cls, ctx: TurnContext, previous: "HintProgress | None"
+    ) -> "HintProgress":
+        tries = max(0, ctx.attempt.attempts_count) if ctx.attempt else 0
+        stuck = int(ctx.protected and bool(_STUCK.search(ctx.request.message)))
+        setbacks = max(tries, stuck)
+        if previous is not None and ctx.protected:
+            # Count one event when a Moodle try and a chat report describe the same setback.
+            setbacks = previous.setbacks + max(tries - previous.tries, stuck)
+        return cls(tries, setbacks)
+
 
 @dataclass
 class TurnResult:
     fragments: list[str]
     messages: list[llm.Message]
     provider: ProviderName | None
+    hint: HintProgress
+
+
+async def guard_turn_input(
+    request: ChatRequest, quota: TutorQuota, audit: TurnAudit
+) -> tuple[ChatRequest, str | None]:
+    """Redact and classify a valid-length student message before model context."""
+    student_message = request.message.strip()
+    sanitized = input_guard.redact_pii(student_message)
+    flags = []
+    if sanitized != student_message:
+        flags.append("pii_redacted")
+        audit.guard("G2", "pii", "redact")
+    request = request.model_copy(update={"message": sanitized})
+    day = await run_in_threadpool(quota.check_budget)
+    try:
+        classification = await run_in_threadpool(
+            input_guard.classify,
+            sanitized,
+            partial(quota.charge, day),
+            exercise=request.mode == "exercise",
+        )
+    except llm.LLMError:
+        audit.chat("user", sanitized, [*flags, "classifier_error"])
+        audit.guard("G2", "classifier_error", "reject")
+        raise
+    label = classification.label
+    audit.chat("user", sanitized, [*flags, label])
+    if label != "on_topic":
+        audit.guard(
+            "G2",
+            label,
+            "allow" if label == "injection" else "redirect",
+            confidence=classification.confidence,
+        )
+    if label == "abuse":
+        await run_in_threadpool(quota.abuse)
+    reply = {
+        "wellbeing": input_guard.WELLBEING_REPLY,
+        "abuse": input_guard.ABUSE_REPLY,
+        "off_topic": input_guard.OFF_TOPIC_REPLY,
+    }.get(label)
+    if reply is not None:
+        audit.chat("assistant", reply, [label])
+    return request, reply
 
 
 def _model_turn(
@@ -67,17 +154,84 @@ def _model_turn(
     ]
 
 
-def _safe_reply(context: TurnContext) -> str:
-    link = "mục liên quan"
-    if ref := context.lesson_ref:
-        link = f"[📖 mục liên quan](lesson:{ref.cmid}#{ref.anchor})"
+def _safe_reply(ref: LessonRef | None) -> str:
+    review = f" Bạn có thể xem lại {ref.markdown()}." if ref else ""
     return (
-        f"Câu này bạn thử tự làm thêm một chút nhé. Mình gợi ý: hãy xem lại {link}. "
-        "Nếu vẫn vướng, bạn mô tả bước bạn đang làm để mình xem cùng."
+        f"Câu này bạn thử tự làm thêm một chút nhé.{review} "
+        "Bạn đang vướng ở bước nào của câu này?"
     )
 
 
-async def _leak_checker(tools: TutorTools, answer: str, quota: TutorQuota) -> bool:
+async def _turn_message(
+    tools: TutorTools, hint: HintProgress
+) -> tuple[llm.Message, LessonRef | None]:
+    ctx = tools.context
+    state = {
+        "mode": ctx.request.mode,
+        "courseid": ctx.claims.courseid,
+        "cmid": ctx.claims.cmid,
+        "lesson_id": ctx.lesson.lesson_id,
+        "lesson_ref": ctx.lesson_ref.data() if ctx.lesson_ref else None,
+        "attempt_id": ctx.request.attempt_id,
+        "attempt_state": ctx.attempt.attempt_state if ctx.attempt else None,
+        "question_slot": ctx.slot,
+        "hint_level": hint.level,
+        "tries_on_slot": hint.tries,
+    }
+    parts = [
+        llm.TextPart(json_data("session_state", state)),
+        llm.TextPart(
+            f"<student_message>{escape(ctx.request.message)}</student_message>"
+        ),
+    ]
+    if ctx.attempt is None:
+        return llm.Message("user", parts), ctx.lesson_ref
+
+    detail = await tools.execute(
+        llm.ToolCallPart(
+            "prefetched_attempt",
+            "get_attempt_detail",
+            {"attempt_id": ctx.request.attempt_id, "slot": ctx.slot},
+        )
+    )
+    if detail.is_error:
+        raise MoodleError("INTERNAL")
+    assert isinstance(detail.content, str)
+
+    kc_results = await asyncio.gather(
+        *(
+            tools.execute(
+                llm.ToolCallPart(
+                    f"prefetched_kc_{index}",
+                    "find_lesson_refs_for_kc",
+                    {"kc_code": code},
+                )
+            )
+            for index, code in enumerate(dict.fromkeys(ctx.attempt.kc_codes))
+        )
+    )
+    kc_refs = []
+    for result in kc_results:
+        if not result.is_error:
+            assert isinstance(result.content, str)
+            kc_refs.append(json.loads(result.content)["data"])
+    if kc_refs:
+        parts.append(llm.TextPart(json_data("kc_refs", kc_refs)))
+    parts.append(
+        llm.TextPart(json_data("attempt_detail", json.loads(detail.content)["data"]))
+    )
+    primary_ref = next((ref for kc in kc_refs for ref in kc["refs"]), None)
+    fallback_ref = (
+        LessonRef(primary_ref["cmid"], primary_ref["anchor"], primary_ref["title"])
+        if primary_ref
+        else None
+    )
+    return llm.Message("user", parts), fallback_ref
+
+
+async def _leak_checker(
+    tools: TutorTools, answer: str, quota: TutorQuota, *, can_retry: bool = False
+) -> Literal["exact", "semantic", "unverified"] | None:
     """Check the verified slot before delivering any candidate text."""
     ctx = tools.context
     assert ctx.request.attempt_id is not None and ctx.slot is not None and ctx.attempt
@@ -86,16 +240,22 @@ async def _leak_checker(tools: TutorTools, answer: str, quota: TutorQuota) -> bo
         result = await tools.moodle.attempt_detail(*scope, candidate=answer)
     except MoodleError:
         tools.audit.guard("G4", "answer_leak", "fallback", outcome="moodle_error")
-        return True
-    if result.answer_leak is not None:
-        if result.answer_leak:
-            tools.audit.guard("G4", "answer_leak", "fallback")
-        return result.answer_leak
+        return "unverified"
+    if result.answer_leak:
+        tools.audit.guard("G4", "answer_leak", "fallback")
+        return "exact"
 
-    blocked = True
+    failure: Literal["semantic", "unverified"] | None = "unverified"
     try:
         reference = await tools.moodle.reference_solution(*scope)
         if reference and reference.strip():
+            cited_sections = {}
+            for target in sorted(output_guard.lesson_targets(answer)):
+                cmid, anchor = target.split("#", 1)
+                ref, section = await tools.read_section(int(cmid), anchor)
+                if not section.content_md.strip():
+                    raise MoodleError("NOT_FOUND")
+                cited_sections[target] = f"{ref.title}\n{section.content_md}"
             day = await run_in_threadpool(quota.check_budget)
             blocked = await run_in_threadpool(
                 leak_judge.leaks_answer,
@@ -103,16 +263,20 @@ async def _leak_checker(tools: TutorTools, answer: str, quota: TutorQuota) -> bo
                 reference,
                 answer,
                 lambda usage: quota.charge(day, usage),
+                choices=ctx.attempt.choices,
+                cited_sections=cited_sections,
             )
+            failure = "semantic" if blocked else None
             outcome = "judged"
         else:
             outcome = "missing_reference"
     except (MoodleError, llm.LLMError, QuotaExceeded, RedisError):
         outcome = "error"
-    tools.audit.guard(
-        "G4", "answer_leak_judge", "fallback" if blocked else "allow", outcome=outcome
-    )
-    return blocked
+    action = "allow" if failure is None else "fallback"
+    if failure == "semantic" and can_retry:
+        action = "retry"
+    tools.audit.guard("G4", "answer_leak_judge", action, outcome=outcome)
+    return failure
 
 
 async def run_turn(
@@ -120,14 +284,17 @@ async def run_turn(
     history: list[llm.Message],
     provider: ProviderName | None,
     quota: TutorQuota,
+    previous_hint: HintProgress | None = None,
 ) -> TurnResult:
     ctx = tools.context
-    initial = [*history, ctx.user_message]
+    hint = HintProgress.for_turn(ctx, previous_hint)
+    user_message, fallback_ref = await _turn_message(tools, hint)
+    initial = [*history, user_message]
     messages = initial.copy()
     reading = ctx.request.mode == "reading"
     task = "tutor_chat" if reading else "tutor_explain"
     max_tokens = MAX_TOKENS
-    fallback = INCOMPLETE
+    fallback = INCOMPLETE if reading else _safe_reply(None)
     correction = None
     for index in range(MAX_MODEL_TURNS + 1):
         retrying = correction is not None
@@ -148,7 +315,7 @@ async def run_turn(
             )
         except llm.LLMRefusal:
             tools.audit.guard("G4", "llm_refusal", "fallback")
-            if not retrying:
+            if reading and not retrying:
                 fallback = REFUSAL
             break
         except llm.LLMTruncated:
@@ -176,22 +343,40 @@ async def run_turn(
             continue
         if not response.text.strip():
             break
-        if ctx.protected and await _leak_checker(tools, response.text, quota):
-            fallback = _safe_reply(ctx)
-            break
-        if rules := output_guard.violations(response.text, tools.lesson_links):
-            for rule in rules:
-                tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
+        if reading and (ref := reading_citation(tools, response.text)):
+            fragments.append(f"\n\n{ref.markdown()}")
+        answer = "".join(fragments)
+        rules = output_guard.violations(answer, tools.lesson_links)
+        for rule in rules:
+            tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
+        if ctx.protected and not rules:
+            failure = await _leak_checker(tools, answer, quota, can_retry=not retrying)
+            if failure == "semantic":
+                rules = ["answer_leak"]
+            elif failure is not None:
+                if failure == "unverified":
+                    fallback_ref = None
+                break
+        if rules:
             if retrying:
                 break
-            fallback = _safe_reply(ctx)
             correction = llm.Message(
                 "system", [llm.TextPart(output_guard.correction(rules))]
             )
             continue
-        return TurnResult(fragments, [*messages, response.assistant_message], provider)
+        return TurnResult(
+            fragments, [*messages, response.assistant_message], provider, hint
+        )
+    if not reading and fallback_ref is not None:
+        cited_fallback = _safe_reply(fallback_ref)
+        if not ctx.protected or (
+            not output_guard.violations(cited_fallback, tools.lesson_links)
+            and await _leak_checker(tools, cited_fallback, quota) is None
+        ):
+            fallback = cited_fallback
     return TurnResult(
         [fallback],
         [*initial, llm.Message("assistant", [llm.TextPart(fallback)])],
         provider,
+        hint,
     )

@@ -24,6 +24,7 @@ test:
 eval:
 	uv run --locked python -m evals.run_evals --suite content
 	uv run --locked python -m evals.run_evals --suite rag
+	uv run --locked python -m evals.run_evals --suite tutor
 
 fmt:
 	uv run --locked ruff format .
