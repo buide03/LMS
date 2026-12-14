@@ -4,7 +4,7 @@ from collections import Counter
 from importlib.util import find_spec
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, get_args
 
 import typer
 from sqlalchemy.exc import SQLAlchemyError
@@ -406,6 +406,47 @@ def review() -> None:
         _fail(exc)
     if result.returncode:
         raise typer.Exit(result.returncode)
+
+
+@app.command("review-backfill", help="Gắn hash nguồn cho các bản duyệt trước #56.")
+def review_backfill(
+    book: Annotated[str, typer.Option("--book", help="Mã sách đã qua bước duyệt.")],
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Chỉ thống kê các bản ghi cần cập nhật.")
+    ] = False,
+) -> None:
+    from pydantic import TypeAdapter, ValidationError
+
+    from lms.content.books import BookId
+    from lms.content.review.loader import ItemType, ReviewInputError, ReviewSources
+    from lms.content.review.store import ReviewError, ReviewStore
+
+    try:
+        TypeAdapter(BookId).validate_python(book)
+    except ValidationError:
+        _fail(ReviewError(f"Mã sách không hợp lệ: {book}."))
+
+    data_dir = get_settings().lms_data_dir
+    try:
+        sources = ReviewSources(data_dir / "work" / book)
+        result = ReviewStore.backfill_source_hashes(
+            data_dir / "review" / "review.sqlite", sources, dry_run=dry_run
+        )
+    except (ReviewInputError, QAError) as exc:
+        _fail(exc)
+    except OSError:
+        _fail(ReviewError(f"Không thể đọc dữ liệu nguồn của sách {book}."))
+    except SQLiteError:
+        _fail(
+            ReviewError(f"Không thể đọc hoặc ghi cơ sở dữ liệu duyệt của sách {book}.")
+        )
+
+    counts = ", ".join(f"{kind}={result.by_type[kind]}" for kind in get_args(ItemType))
+    action = "Chạy thử, sẽ gắn hash cho" if dry_run else "Đã gắn hash cho"
+    typer.echo(
+        f"Sách {book}. {action} {result.by_type.total()} dòng ({counts}). "
+        f"Thiếu nguồn {result.missing_source} dòng. Bỏ qua {result.already_hashed} dòng đã có hash."
+    )
 
 
 def main() -> None:
