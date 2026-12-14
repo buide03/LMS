@@ -81,10 +81,11 @@ final class course_importer_test extends \advanced_testcase {
         $medium = $document->getElementsByTagName('question')->item(1);
         $essay = $document->getElementsByTagName('question')->item(2);
         $hard = $medium->cloneNode(true);
+        $subitemid = "{$lessonid}.Q001a";
         foreach ($hard->getElementsByTagName('text') as $text) {
-            $text->textContent = str_replace('Q001', 'Q003', $text->textContent);
+            $text->textContent = str_replace("{$lessonid}.Q001", $subitemid, $text->textContent);
         }
-        $hard->getElementsByTagName('idnumber')->item(0)->textContent = "{$lessonid}.Q003";
+        $hard->getElementsByTagName('idnumber')->item(0)->textContent = $subitemid;
         $document->documentElement->insertBefore($hard, $medium);
         $difficultytags = [];
         foreach (['medium' => $medium, 'easy' => $essay, 'hard' => $hard] as $difficulty => $question) {
@@ -104,9 +105,13 @@ final class course_importer_test extends \advanced_testcase {
               ORDER BY slot.slot";
         $params = ['quizid' => $quiz->instance];
         $this->assertSame(
-            ["{$lessonid}.Q002", "{$lessonid}.Q001", "{$lessonid}.Q003"],
+            ["{$lessonid}.Q002", "{$lessonid}.Q001", $subitemid],
             $DB->get_fieldset_sql($sql, $params)
         );
+        $this->assertNotSame($map["{$lessonid}.Q001"], $map[$subitemid]);
+        $this->assertContains("lms_qid:{$subitemid}", array_values(
+            \core_tag_tag::get_item_tags_array('core_question', 'question', $map[$subitemid])
+        ));
         $essayid = $map["{$lessonid}.Q002"];
         $question = $DB->get_record('question', ['id' => $essayid], '*', MUST_EXIST);
         $this->assertSame('essay', $question->qtype);
@@ -128,8 +133,9 @@ final class course_importer_test extends \advanced_testcase {
         $this->assertSame($map[$lessonid], $updated[$lessonid]);
         $this->assertSame($essayid, $updated["{$lessonid}.Q002"]);
         $this->assertNotSame($map["{$lessonid}.Q001"], $updated["{$lessonid}.Q001"]);
+        $this->assertSame($map[$subitemid], $updated[$subitemid]);
         $this->assertSame(
-            ["{$lessonid}.Q001", "{$lessonid}.Q002", "{$lessonid}.Q003"],
+            ["{$lessonid}.Q001", "{$lessonid}.Q002", $subitemid],
             $DB->get_fieldset_sql($sql, $params)
         );
         $this->assertEquals(0, $DB->get_field('quiz_sections', 'shufflequestions', $section));
@@ -143,7 +149,7 @@ final class course_importer_test extends \advanced_testcase {
         $reordered = course_importer::run((int) $course->id, $directory);
         $this->assertEquals($updated, $reordered);
         $this->assertSame(
-            ["{$lessonid}.Q001", "{$lessonid}.Q003", "{$lessonid}.Q002"],
+            ["{$lessonid}.Q001", $subitemid, "{$lessonid}.Q002"],
             $DB->get_fieldset_sql($sql, $params)
         );
         $this->assertEquals($firstslot, $DB->get_field('quiz_slots', 'id', $params + ['slot' => 1], MUST_EXIST));

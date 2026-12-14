@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import subprocess
 import sys
@@ -94,6 +95,50 @@ def test_loader_reports_invalid_artifacts(tmp_path, artifact):
     work = create_review_demo(tmp_path)
     (work / artifact).write_text("invalid JSON", encoding="utf-8")
     with pytest.raises(ReviewInputError, match=Path(artifact).name):
+        ReviewSources(work)
+
+
+def test_loader_keeps_subitem_ids_and_cross_checks(tmp_path):
+    work = create_review_demo(tmp_path)
+    path = work / "questions" / f"{LESSON_ID}.json"
+    first, second, standalone = json.loads(path.read_bytes())
+    subitem_ids = [f"{LESSON_ID}.Q001a", f"{LESSON_ID}.Q001b"]
+    group_id = f"{LESSON_ID}.G001"
+    for row, question_id in zip((first, second), subitem_ids, strict=True):
+        row.update(question_id=question_id, group_id=group_id)
+    path.write_text(json.dumps([first, second, standalone]), encoding="utf-8")
+    path.with_suffix(".check.json").write_text(
+        json.dumps(
+            [
+                {"question_id": qid, "agree": True, "second_answer": "3"}
+                for qid in subitem_ids
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sources = ReviewSources(work)
+
+    assert [item.question_id for item in sources.questions[LESSON_ID]] == [
+        *subitem_ids,
+        standalone["question_id"],
+    ]
+    assert [sources.generated["question", qid].group_id for qid in subitem_ids] == [
+        group_id,
+        group_id,
+    ]
+    assert list(sources.question_checks) == subitem_ids
+
+
+@pytest.mark.parametrize("suffix", ["Q01a", "Q0001", "Q001A", "Q001ab"])
+def test_loader_rejects_malformed_question_ids(tmp_path, suffix):
+    work = create_review_demo(tmp_path)
+    path = work / "questions" / f"{LESSON_ID}.json"
+    items = json.loads(path.read_bytes())
+    items[0]["question_id"] = f"{LESSON_ID}.{suffix}"
+    path.write_text(json.dumps(items), encoding="utf-8")
+
+    with pytest.raises(ReviewInputError, match="Mã câu hỏi không hợp lệ"):
         ReviewSources(work)
 
 
