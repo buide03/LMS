@@ -9,10 +9,17 @@ _LATEX = re.compile(
 )
 _LESSON_TARGET = re.compile(r"\blesson:([^\s)<>]*)", re.IGNORECASE)
 _LESSON_CITATION = re.compile(r"(?<!!)\[[^\]\n]+\]\(lesson:([1-9]\d*#[^\s)#<>]+)\)")
+_GENERIC_EXERCISE = re.compile(
+    r"^(?:mình (?:có thể|sẵn sàng|sẽ|chỉ có thể) (?:giúp|hỗ trợ) bạn học toán\b"
+    r"|bạn muốn cùng xem lại phần nào của bài\b)",
+    re.IGNORECASE,
+)
 
 _ERRORS = {
     "latex": "Cân bằng dấu $ hoặc $$, ngoặc nhọn và cặp \\begin/\\end của LaTeX.",
     "lesson_link": "Chỉ dùng liên kết lesson: tới mục đã xác minh trong ngữ cảnh và kết quả tra cứu. Bỏ liên kết không có mục tương ứng.",
+    "reading_source": "Chỉ dẫn một link Markdown từ <reading_sources> khi mục trực tiếp hỗ trợ câu trả lời.",
+    "exercise_context": "Dựa vào một dữ kiện hoặc thao tác cụ thể trong <attempt_detail> cho câu đang làm.",
     "answer_leak": "Hãy bám vào đề và cho một gợi ý ở đúng bậc. Bỏ đáp án, kết luận, công thức cần tìm và mọi đường dẫn có thể tiết lộ chúng.",
     "word_limit": "Rút gọn câu trả lời còn tối đa 250 từ.",
 }
@@ -63,6 +70,10 @@ def lesson_citations(text: str) -> set[str]:
 
 def lesson_targets(text: str) -> set[str]:
     return set(_LESSON_TARGET.findall(text))
+
+
+def generic_exercise_reply(text: str) -> bool:
+    return bool(_GENERIC_EXERCISE.match(text.lstrip()))
 
 
 def correction(rules: list[str]) -> str:

@@ -107,7 +107,9 @@ def _router() -> APIRouter:
                     {"message": "Bạn rút gọn tin nhắn còn tối đa 2.000 ký tự nhé."},
                 )
                 return
-            request, reply = await guard_turn_input(request, quota, audit)
+            request, reply = await guard_turn_input(
+                request, quota, audit, moodle=moodle, claims=claims
+            )
             if reply is not None:
                 yield _sse("delta", reply)
                 yield _sse("done", {})

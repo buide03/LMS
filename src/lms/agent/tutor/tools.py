@@ -148,8 +148,6 @@ class TutorTools:
         self.audit = audit
         self.retriever = retriever if retriever is not None else retrieve
         self.verified_refs: set[LessonRef] = set()
-        self.top_search_results: list[tuple[LessonRef, float]] = []
-        self.kc_references: dict[str, tuple[str, list[LessonRef]]] = {}
 
     @property
     def lesson_links(self) -> set[str]:
@@ -192,7 +190,7 @@ class TutorTools:
                     source, data = "moodle", self._attempt(operation)
         except MoodleError as exc:
             return self._error(call.id, exc.code)
-        except (RuntimeError, SQLAlchemyError) as exc:
+        except (OSError, RuntimeError, SQLAlchemyError) as exc:
             logger.warning("tutor_tool_failed type=%s", type(exc).__name__)
             return self._error(call.id, "INTERNAL")
         return ToolResultPart(
@@ -265,15 +263,13 @@ class TutorTools:
             )
         )
         results = []
-        for rank, chunk in enumerate(chunks):
+        for chunk in chunks:
             cmid = books[chunk.lesson_id]
             anchor = chunk.lesson_ref.anchor
             if anchor and anchor in mapped[chunk.lesson_id]:
                 ref = LessonRef(cmid, anchor, mapped[chunk.lesson_id][anchor])
                 self.verified_refs.add(ref)
                 ref_data = ref.data()
-                if rank == 0:
-                    self.top_search_results.append((ref, chunk.score))
             else:
                 ref_data = {
                     **asdict(chunk.lesson_ref),
@@ -369,7 +365,6 @@ class TutorTools:
                     refs.append(ref)
         if name is None:
             raise MoodleError("NOT_FOUND")
-        self.kc_references[args.kc_code] = (name, refs)
         return {
             "kc": {"code": args.kc_code, "name": name},
             "refs": [ref.data() for ref in refs],
