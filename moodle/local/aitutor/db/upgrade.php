@@ -12,7 +12,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * Upgrade steps for local_aitutor.
@@ -57,6 +57,98 @@ function xmldb_local_aitutor_upgrade($oldversion): bool {
             $dbman->create_table($table);
         }
         upgrade_plugin_savepoint(true, 2026121400, 'local', 'aitutor');
+    }
+
+    if ($oldversion < 2026121500) {
+        $table = new xmldb_table('local_aitutor_escalation');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('courseid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('cmid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('reason', XMLDB_TYPE_CHAR, '32', null, XMLDB_NOTNULL);
+        $table->add_field('urgency', XMLDB_TYPE_CHAR, '6', null, XMLDB_NOTNULL);
+        $table->add_field('summary', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_field('excerpt', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_field('status', XMLDB_TYPE_CHAR, '16', null, XMLDB_NOTNULL, null, 'open');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('requestid', XMLDB_TYPE_CHAR, '32', null, XMLDB_NOTNULL);
+        $table->add_field('noticeversion', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '1');
+        $table->add_field('notified', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('courseid', XMLDB_KEY_FOREIGN, ['courseid'], 'course', ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_index('recent', XMLDB_INDEX_NOTUNIQUE, ['courseid', 'userid', 'reason', 'timemodified']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026121500, 'local', 'aitutor');
+    }
+
+    if ($oldversion < 2026121501) {
+        $table = new xmldb_table('local_aitutor_escalation_event');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('escalationid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('excerpt', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_field('source', XMLDB_TYPE_CHAR, '5', null, XMLDB_NOTNULL);
+        $table->add_field('requestid', XMLDB_TYPE_CHAR, '32', null, XMLDB_NOTNULL);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('escalationid', XMLDB_KEY_FOREIGN, ['escalationid'], 'local_aitutor_escalation', ['id']);
+        $table->add_index('requestid', XMLDB_INDEX_UNIQUE, ['requestid']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_aitutor_escalation');
+        $previous = 'noticeversion';
+        foreach (['lastnotifiedevent', 'noticeevent', 'lastnotifiedat', 'notificationdue'] as $name) {
+            $field = new xmldb_field($name, XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', $previous);
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+            $previous = $name;
+        }
+        $index = new xmldb_index('notificationdue', XMLDB_INDEX_NOTUNIQUE, ['notificationdue']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        $now = time();
+        $records = $DB->get_recordset('local_aitutor_escalation');
+        foreach ($records as $row) {
+            $eventid = $DB->get_field('local_aitutor_escalation_event', 'id', ['escalationid' => $row->id]);
+            if (!$eventid) {
+                $eventid = $DB->insert_record('local_aitutor_escalation_event', (object) [
+                    'escalationid' => $row->id,
+                    // The old excerpt and request ID described the most recent report.
+                    'timecreated' => $row->timemodified,
+                    'excerpt' => $row->excerpt,
+                    'source' => 'tool', // The old schema did not record the source.
+                    'requestid' => $row->requestid,
+                ]);
+            }
+            $DB->update_record('local_aitutor_escalation', (object) [
+                'id' => $row->id,
+                'lastnotifiedevent' => $row->notified ? $eventid : 0,
+                'noticeevent' => $row->notified ? 0 : $eventid,
+                'lastnotifiedat' => $row->notified ? $row->timemodified : 0,
+                'notificationdue' => $row->notified ? 0 : $now,
+            ]);
+        }
+        $records->close();
+        upgrade_plugin_savepoint(true, 2026121501, 'local', 'aitutor');
+    }
+
+    if ($oldversion < 2026121502) {
+        $table = new xmldb_table('local_aitutor_escalation');
+        foreach (['excerpt', 'requestid', 'notified'] as $name) {
+            $field = new xmldb_field($name);
+            if ($dbman->field_exists($table, $field)) {
+                $dbman->drop_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026121502, 'local', 'aitutor');
     }
 
     return true;

@@ -40,7 +40,7 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `kc_codes` | jsonb | KC của lượt, **do code suy ra**: KC của bài hiện tại ∪ `kc_codes` của chunk RAG đã dùng ∪ tham số `kc_code` của tool. Dùng để gom theo học sinh × KC |
 | `hint_level` | int null | bậc gợi ý của lượt (exercise) |
 | `answer_seeking_blocked` | bool | lượt bị chặn đưa đáp án (tool trả `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, leak_judge chặn hoặc output_guard fallback vì lộ đáp án) |
-| `escalated` | bool | có gọi `escalate_to_teacher` |
+| `escalated` | bool | có gọi `escalate_to_teacher` từ Tutor hoặc từ G2 khi phát hiện wellbeing |
 | `truncated` | bool | vượt giới hạn số span, kích thước attrs hoặc số chunk được ghi |
 
 `turn_no` theo số lượt trong phiên harness và để null nếu request dừng trước khi vào vòng Tutor. Lượt khởi động và lỗi xác thực để null các định danh chưa được xác minh. `provider` và `model` có giá trị khi Tutor đã định tuyến lời gọi. `ttfb_ms` để null nếu chưa gửi được sự kiện SSE.
@@ -80,6 +80,8 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `memory.write` (M3 #44) | `type`, `kc_code`, `accepted` (bool), `reject_reason` |
 
 **Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
+
+`tool.escalate_to_teacher` ghi trạng thái thực hiện. Trace và audit của tool chỉ lưu trạng thái và dữ liệu kỹ thuật.
 
 `excluded_scope` và `excluded_answer_bearing` đếm kết quả khớp FTS trước giới hạn ứng viên, sau khi áp dụng bộ lọc khoá, loại nguồn và KC. Kết quả ngoài phạm vi được tính trước. Bộ đếm đáp án chỉ xét kết quả còn lại trong phạm vi. Truy vấn đếm chỉ trả số lượng. Khi truy vấn này lỗi, vẫn giữ kết quả tra cứu chính.
 

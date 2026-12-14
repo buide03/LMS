@@ -10,7 +10,6 @@ from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
-import httpx
 from anyio import CancelScope
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -43,7 +42,7 @@ from lms.agent.tutor.auth import (
 )
 from lms.agent.tutor.context_builder import ChatRequest, build_context
 from lms.agent.tutor.harness import HintProgress, TurnResult, guard_turn_input, run_turn
-from lms.agent.tutor.moodle_client import MoodleClient, MoodleError
+from lms.agent.tutor.moodle_client import MoodleClient, MoodleError, open_moodle
 from lms.agent.tutor.tools import TutorTools
 from lms.core import tracing
 from lms.core.config import ProviderName, Settings, get_settings
@@ -133,14 +132,8 @@ async def _finish_previous(
 async def get_moodle(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AsyncIterator[MoodleClient]:
-    async with httpx.AsyncClient() as http:
-        token = settings.moodle_ws_token
-        yield MoodleClient(
-            http,
-            settings.moodle_url,
-            token.get_secret_value() if token else "",
-            ws_url=settings.moodle_ws_url,
-        )
+    async with open_moodle(settings) as moodle:
+        yield moodle
 
 
 def get_tutor_redis() -> Redis:

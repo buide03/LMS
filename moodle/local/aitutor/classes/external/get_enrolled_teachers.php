@@ -12,7 +12,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * External function local_aitutor_get_enrolled_teachers.
@@ -32,6 +32,7 @@ use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
+use stdClass;
 
 /**
  * Read-only web service returning active enrolled teachers for a course.
@@ -59,9 +60,6 @@ class get_enrolled_teachers extends external_api {
      * @return array List of teacher records.
      */
     public static function execute(int $courseid): array {
-        global $CFG, $DB;
-        require_once($CFG->libdir . '/enrollib.php');
-
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
         ]);
@@ -74,7 +72,19 @@ class get_enrolled_teachers extends external_api {
             throw new invalid_parameter_exception('Invalid course ID.');
         }
 
-        $course = get_course($params['courseid']);
+        return self::for_course(get_course($params['courseid']));
+    }
+
+    /**
+     * Find active course teachers for internal notification delivery.
+     *
+     * @param stdClass $course Moodle course.
+     * @return array List of teacher records.
+     */
+    public static function for_course(stdClass $course): array {
+        global $CFG, $DB;
+        require_once($CFG->libdir . '/enrollib.php');
+
         $coursecontext = context_course::instance($course->id);
 
         $teacherroles = $DB->get_records_select(
