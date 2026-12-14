@@ -8,6 +8,22 @@ from lms.agent.rag import retrieve as rag
 from lms.agent.rag.embed import FakeEmbedder
 
 
+def test_warmup_runs_the_shared_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    embed = Mock()
+    score = Mock()
+    monkeypatch.setattr(rag._EMBEDDER, "embed", embed)
+    monkeypatch.setattr(rag._RERANKER, "score", score)
+
+    rag.warmup_models()
+
+    embed.assert_called_once()
+    score.assert_called_once()
+    (queries,) = embed.call_args.args
+    query, passages = score.call_args.args
+    assert queries == [query] and query
+    assert len(passages) == 1 and passages[0]
+
+
 def test_rrf_merge_uses_one_based_ranks_and_combines_rankings() -> None:
     assert rag.rrf_merge([[10, 20, 30], [40, 20, 30], []]) == [20, 30, 10, 40]
     assert rag.rrf_merge([[10, 20, 30], [40, 20, 30]], k=1) == [20, 10, 30, 40]

@@ -78,6 +78,7 @@ services:
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-/var/lib/lms/export/${DEMO_BOOK:-ontap-lt}/lesson_packs}
       TUTOR_DAILY_TOKEN_BUDGET: ${TUTOR_DAILY_TOKEN_BUDGET:-200000}
+      RAG_WARMUP: ${RAG_WARMUP:-true}
       HF_HOME: /var/cache/huggingface
     extra_hosts:
       - "localhost:host-gateway"
@@ -91,6 +92,7 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
+      start_period: 5m
       interval: 5s
       timeout: 6s
       retries: 12

@@ -96,7 +96,7 @@ compose exec -T --user www-data moodle php /var/www/html/local/aitutor/cli/impor
 compose cp "moodle:$moodle_stage/moodle_map.json" "$work_dir/moodle_map.json"
 "$python_bin" infra/dev/demo_files.py publish-map "$work_dir/moodle_map.json" "$export_dir/moodle_map.json"
 
-# Reload Compose after saving the token so the agent starts with fresh credentials.
+# Reload Compose after saving the token and wait for the agent's RAG warm-up.
 compose up --build --wait agent nginx
 compose exec -T agent sh -c '
     pack_dir=${TUTOR_LESSON_PACK_DIR:-}

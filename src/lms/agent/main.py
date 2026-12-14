@@ -1,7 +1,11 @@
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 from redis.backoff import NoBackoff
@@ -9,12 +13,44 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
+from lms.agent.rag.retrieve import warmup_models
 from lms.agent.tutor.api import router as tutor_router
 from lms.core.config import get_settings
 from lms.core.db import get_engine
 
-app = FastAPI()
+logger = logging.getLogger(__name__)
+
+
+async def _warmup_rag(app: FastAPI) -> None:
+    try:
+        await run_in_threadpool(warmup_models)
+    except Exception as exc:  # noqa: BLE001 - Model backend failures must leave the app available.
+        logger.warning("rag_warmup_failed type=%s", type(exc).__name__)
+        app.state.rag_warmup = "failed"
+    else:
+        app.state.rag_warmup = "ready"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if not get_settings().rag_warmup:
+        app.state.rag_warmup = "disabled"
+        yield
+        return
+
+    app.state.rag_warmup = "running"
+    task = asyncio.create_task(_warmup_rag(app))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(lifespan=lifespan)
 _moodle_url = urlsplit(get_settings().moodle_url)
 app.add_middleware(
     CORSMiddleware,
@@ -36,7 +72,12 @@ def get_redis() -> Redis:
 
 
 @app.get("/health")
-def health(response: Response) -> dict[str, str]:
+def health(request: Request, response: Response) -> dict[str, str]:
+    rag_warmup = getattr(request.app.state, "rag_warmup", "disabled")
+    if rag_warmup == "running":
+        response.status_code = 503
+        return {"status": "starting", "rag_warmup": rag_warmup}
+
     try:
         with get_engine().connect() as connection:
             connection.execute(text("SELECT 1"))
@@ -50,7 +91,13 @@ def health(response: Response) -> dict[str, str]:
         redis_status = "error"
 
     if db_status == redis_status == "ok":
-        return {"status": "ok", "db": db_status, "redis": redis_status}
-
-    response.status_code = 503
-    return {"status": "error", "db": db_status, "redis": redis_status}
+        status = "ok"
+    else:
+        response.status_code = 503
+        status = "error"
+    return {
+        "status": status,
+        "db": db_status,
+        "redis": redis_status,
+        "rag_warmup": rag_warmup,
+    }

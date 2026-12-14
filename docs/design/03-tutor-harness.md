@@ -43,6 +43,8 @@ Widget Moodle gửi `cmid` của trang hiện tại. Trên Quiz, widget gửi `a
 
 Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới anchor khi chapter đang mở có phần tử tương ứng. Với chapter khác đã được ánh xạ trong khoá học, widget mở `/mod/book/view.php?id=<cmid>&chapterid=<chapterid>#<anchor>`.
 
+Khi lượt chat chưa có sự kiện để gửi trong 15 giây, agent gửi comment SSE `: ping`. Client bỏ qua các comment này. Nginx tắt buffering và cho phép tối đa 180 giây giữa hai lần đọc từ upstream tại `/agent/tutor/chat`.
+
 - Xử lý `stop_reason`: `refusal` → câu trả lời từ chối nhẹ nhàng + log `guard_event`; `max_tokens` → retry 1 lần với max_tokens gấp đôi (không chạy tool của lượt bị cắt); `tool_use` → chạy tool.
 - Phiên kết thúc khi: học sinh đóng widget, 20 phút không hoạt động, hoặc > 40 lượt (mở phiên mới, mang theo tóm tắt).
 - Model `claude-opus-5-5`; effort `low` cho mode reading, `medium` khi giảng lại (hint ≥ 3) hoặc đọc ảnh bài làm. Dùng mid-conversation effort message nếu đổi effort giữa phiên để không mất cache.
@@ -184,6 +186,12 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 ### 3.4 Đồng bộ
 - Import/re-export bài → ingest lại theo `content_hash` (không nhúng lại chunk không đổi).
 - Webhook `course_module_updated` → đánh dấu bài cần re-index.
+
+### 3.5 Khởi động agent
+
+Khi `RAG_WARMUP` bật, lifespan FastAPI chạy một truy vấn mẫu qua embedder và reranker dùng chung trong một thread. Compose bật cờ mặc định. Khi chạy agent trực tiếp, mặc định là tắt. Trong lúc nạp mô hình, `/health` trả HTTP 503 với `status=starting` và chat trả HTTP 503. Healthcheck của agent có `start_period` 5 phút để Compose chờ lần nạp đầu tiên.
+
+Sau khi warm-up kết thúc, `/health` báo `rag_warmup=ready` hoặc `rag_warmup=failed`. Nếu warm-up lỗi, agent ghi loại lỗi vào log và tiếp tục nhận lượt chat. Khi tắt warm-up, `/health` báo `rag_warmup=disabled`. PostgreSQL và Redis vẫn phải sẵn sàng để `/health` trả HTTP 200.
 
 ## 4. Long-term memory (`memory/`)
 

@@ -3,18 +3,21 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from anyio import CancelScope
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis import Redis
 from redis.exceptions import RedisError
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Send
 
 from lms.agent.guards import input_guard
 from lms.agent.tutor.audit import TurnAudit
@@ -38,6 +41,7 @@ from lms.core.llm import LLMError, Message, TextPart
 logger = logging.getLogger(__name__)
 SESSION_IDLE_SECONDS = 20 * 60
 SESSION_TURN_LIMIT = 40
+HEARTBEAT_SECONDS = 15
 _bearer = HTTPBearer(auto_error=False)
 
 
@@ -83,6 +87,47 @@ def _sse(event: str, payload: object) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+async def _with_heartbeat(
+    events: AsyncGenerator[str, None],
+) -> AsyncGenerator[str, None]:
+    """Send idle comments while the current event is still being prepared."""
+    pending = None
+    try:
+        while True:
+            pending = asyncio.ensure_future(anext(events, None))
+            while True:
+                done, _ = await asyncio.wait({pending}, timeout=HEARTBEAT_SECONDS)
+                if done:
+                    break
+                yield ": ping\n\n"
+            event = pending.result()
+            pending = None
+            if event is None:
+                return
+            yield event
+    finally:
+        with CancelScope(shield=True):
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+            await events.aclose()
+
+
+class ChatStream(StreamingResponse):
+    def __init__(self, events: AsyncGenerator[str, None], background: BackgroundTasks):
+        self._stream = _with_heartbeat(events)
+        super().__init__(
+            self._stream,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            background=background,
+        )
+
+    async def stream_response(self, send: Send) -> None:
+        async with aclosing(self._stream):
+            await super().stream_response(send)
+
+
 def _router() -> APIRouter:
     router = APIRouter()
     sessions: dict[tuple[int, int, int, str], ChatSession] = {}
@@ -94,7 +139,7 @@ def _router() -> APIRouter:
         moodle: MoodleClient,
         quota: TutorQuota,
         audit: TurnAudit,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         session = None
         try:
             await run_in_threadpool(quota.admit)
@@ -209,6 +254,7 @@ def _router() -> APIRouter:
     @router.post("/tutor/chat")
     async def chat(
         request: ChatRequest,
+        http_request: Request,
         background: BackgroundTasks,
         credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
         settings: Annotated[Settings, Depends(get_settings)],
@@ -216,6 +262,9 @@ def _router() -> APIRouter:
         redis: Annotated[Redis, Depends(get_tutor_redis)],
         moodle: Annotated[MoodleClient, Depends(get_moodle)],
     ) -> StreamingResponse:
+        if getattr(http_request.app.state, "rag_warmup", "disabled") == "running":
+            raise HTTPException(503, "Trợ giảng AI đang khởi động. Bạn thử lại nhé.")
+
         secret = settings.aitutor_jwt_secret
         try:
             if credentials is None or secret is None:
@@ -237,7 +286,7 @@ def _router() -> APIRouter:
             raise HTTPException(403, "Mã truy cập không dành cho hoạt động này.")
         audit = TurnAudit(claims, request.session_id)
         background.add_task(audit.persist)
-        return StreamingResponse(
+        return ChatStream(
             events(
                 request,
                 claims,
@@ -246,9 +295,7 @@ def _router() -> APIRouter:
                 TutorQuota(redis, claims, settings.tutor_daily_token_budget),
                 audit,
             ),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
-            background=background,
+            background,
         )
 
     return router
