@@ -121,3 +121,60 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 - Ghi trace lỗi (DB chết) thì lượt chat vẫn trả lời đủ.
 - `llm_usage.trace_id` được gắn; `X-Trace-Id` và `done.trace_id` khớp `agent_trace`.
 - Các lệnh `trace list|show|stats|prune` chạy trên dữ liệu mẫu; `prune` idempotent.
+
+## 9. Giai đoạn 2: nền tảng quan sát (thinking, nguồn, hành động, eval, guardrail)
+Giai đoạn 1 (mục 1–8) giữ span **không chứa nội dung**, đủ để đo thời gian, chi phí và đếm theo học sinh. Giai đoạn 2 cho phép kỹ sư và quản trị **xem lại toàn bộ cách agent suy nghĩ và hành động** trong một lượt, đồng thời theo dõi chất lượng (eval) và an toàn (guardrail) liên tục.
+
+### 9.1 Dữ liệu ghi thêm: bảng `agent_trace_payload`, quyền hạn chế
+Mỗi lượt có thêm payload gắn với `span_id`. Bảng `agent_trace_payload(trace_id, span_id, kind, content jsonb, created_at)`, **giữ 30 ngày**, chỉ vai trò admin/dev đọc được:
+
+| `kind` | Nội dung | Nguồn |
+|---|---|---|
+| `reasoning` | **Tóm tắt suy luận** của mô hình | OpenAI Responses: `reasoning.summary="auto"` (API **không** trả chuỗi suy luận đầy đủ, chỉ bản tóm tắt). Anthropic: khối `thinking` mà API trả về |
+| `prompt` | `prompt_version` (hash system prompt) và các message của lượt (đã redact) | harness |
+| `tool_io` | input và output của tool (cắt ≤ 4 KB, đã redact) | tools |
+| `retrieval` | chunk trả về: id, lesson, anchor, điểm, **trích 300 ký tự**; đánh dấu chunk **được trích dẫn** | rag + citation_check |
+| `guard` | quyết định và **lý do** của từng guard (input category, leak_judge verdict và reason, output checks, regenerate hay fallback) | guards |
+| `answer` | câu trả lời cuối gửi học sinh | stream |
+
+Quy tắc:
+- Bật bằng `TRACE_CAPTURE_CONTENT=true`.
+- Mọi nội dung qua `redact_pii` trước khi ghi.
+- **Không bao giờ** hiển thị `reasoning` cho học sinh hay giáo viên.
+- Trong lúc đề kiểm tra đang mở (#81), không ghi `tool_io` hay `retrieval` có lời giải của câu thuộc đề.
+
+### 9.2 Xuất và xem: OpenTelemetry tới Arize Phoenix tự host
+- `lms.core.tracing` thêm **exporter OTLP**, ánh xạ span sang quy ước **OpenInference**:
+  - `llm.call` → `LLM` (model, token, `reasoning` summary);
+  - `tool.*` → `TOOL`;
+  - `rag.retrieve` → `RETRIEVER` (documents);
+  - `rag.rerank` → `RERANKER`;
+  - guard → `GUARDRAIL`;
+  - judge → `EVALUATOR`;
+  - lượt → `AGENT`.
+- **Arize Phoenix** chạy tự host trên VPS (container riêng, backend Postgres), nằm sau Caddy có xác thực và chỉ mở cho admin. Phiên bản image ghim cố định sau khi đọc tài liệu chính thức.
+- **Không** dùng dịch vụ SaaS bên ngoài, vì đây là dữ liệu học sinh vị thành niên.
+- Langfuse tự host là phương án thay thế; nặng hơn vì cần ClickHouse.
+- Exporter chạy bất đồng bộ, có batch, bỏ qua khi Phoenix lỗi. Trace **luôn** được ghi vào Postgres (nguồn sự thật); Phoenix chỉ để xem.
+
+### 9.3 Theo dõi đánh giá (evaluation)
+- **Offline (CI/trước release):** `make eval` đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix. Có so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).
+- **Online:**
+  - lấy mẫu **5%** lượt thật;
+  - judge LLM chạy nền, cùng rubric với eval, effort `low`, dữ liệu đã redact;
+  - gắn điểm vào trace dưới dạng *annotation*.
+- **Con người:** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace; giáo viên duyệt mẫu 5% (G5).
+
+### 9.4 Theo dõi guardrail
+- Bảng điều khiển theo ngày:
+  - tỉ lệ `wellbeing` và escalate;
+  - leak_judge chặn và fail-closed;
+  - injection, abuse;
+  - regenerate, fallback, refusal;
+  - `ANSWER_HIDDEN`;
+  - lượt bị khoá do đang thi.
+- **Cảnh báo admin qua email** khi:
+  - leak_judge fail-closed vượt ngưỡng;
+  - có escalate chưa ai xử lý sau 30 phút;
+  - tỉ lệ fallback tăng đột biến;
+  - điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.
