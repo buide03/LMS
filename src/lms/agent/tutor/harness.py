@@ -24,7 +24,7 @@ from lms.agent.tutor.context_builder import (
     load_attempt,
 )
 from lms.agent.tutor.moodle_client import AttemptDetail, MoodleClient, MoodleError
-from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
+from lms.agent.tutor.tools import TutorTools
 from lms.core import llm, tracing
 from lms.core.config import ProviderName
 
@@ -167,7 +167,7 @@ def _model_turn(
     *,
     reading: bool,
     quota: TutorQuota,
-    allow_tools: bool,
+    specs: tuple[llm.ToolSpec, ...] | None,
 ) -> tuple[llm.LLMResponse, list[str]]:
     day = quota.check_budget()
     trace = tracing.current_trace()
@@ -178,7 +178,7 @@ def _model_turn(
         "messages": messages,
         "provider": provider,
         "max_tokens": max_tokens,
-        "tools": TOOL_SPECS if allow_tools else None,
+        "tools": specs,
     }
     try:
         if reading:
@@ -234,12 +234,14 @@ async def _turn_message(
         "hint_level": hint.level,
         "tries_on_slot": hint.tries,
     }
-    parts = [
-        llm.TextPart(json_data("session_state", state)),
+    parts = [llm.TextPart(json_data("session_state", state))]
+    if ctx.student_profile:
+        parts.append(llm.TextPart(ctx.student_profile))
+    parts.append(
         llm.TextPart(
             f"<student_message>{escape(ctx.request.message)}</student_message>"
-        ),
-    ]
+        )
+    )
     if ctx.attempt is None:
         if sources is not None:
             parts.append(llm.TextPart(json_data("reading_sources", sources)))
@@ -395,7 +397,7 @@ async def run_turn(
                     max_tokens,
                     reading=reading,
                     quota=quota,
-                    allow_tools=not retrying,
+                    specs=tools.specs if not retrying else None,
                 )
             finally:
                 tracing.llm_round.reset(token)

@@ -105,3 +105,13 @@ từ `DEMO_BOOK`, kể cả khi `.env` có `TUTOR_LESSON_PACK_DIR=`. Trên Git B
 chuyển đường dẫn của container thành đường dẫn Windows. Dùng script hiện tại và
 chạy lại `make demo`. Bước tự kiểm trong agent sẽ dừng script trước khi nạp dữ liệu
 vào RAG nếu đường dẫn sai hoặc thiếu tệp JSON.
+
+Nếu mastery chưa cập nhật sau khi nộp Quiz, xem log tác vụ Moodle
+`local_aitutor\task\publish_quiz_attempt`. Dòng `Quiz event delivery failed` ghi
+`http_code` và `curl_error`. Với `http_code=0`, kiểm tra
+`AITUTOR_AGENT_INTERNAL_URL` của Moodle (trong Compose mặc định là
+`http://nginx/agent`) và đường kết nối đến nginx. Nếu biến này trống, tác vụ
+dùng `agent_url` trong cấu hình plugin. Moodle cho phép riêng URL gửi sự kiện
+suy ra từ cấu hình đó, nên giữ nguyên `curlsecurityblockedhosts` của site.
+Với HTTP 401, kiểm tra Moodle và agent dùng cùng `AITUTOR_JWT_SECRET`.
+Moodle cron sẽ thử lại nếu tác vụ gửi sự kiện thất bại.

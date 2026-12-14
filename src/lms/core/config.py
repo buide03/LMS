@@ -23,6 +23,7 @@ DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "tutor_explain": "medium",
     "input_guard": "low",
     "memory_summary": "low",
+    "memory_writer": "low",
     "teacher_report": "medium",
     "eval_judge": "medium",
 }
@@ -80,6 +81,7 @@ class Settings(BaseSettings):
     moodle_ws_token: SecretStr | None = None
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
     tutor_daily_token_budget: int = Field(200_000, gt=0)
+    tutor_memory_enabled: bool = True
     rag_warmup: bool = False
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)

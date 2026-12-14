@@ -1,21 +1,35 @@
-"""Validate and dispatch the four demo Tutor tools."""
+"""Validate and dispatch Tutor tools in the authenticated course scope."""
 
 import asyncio
 import json
 import logging
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from typing import Annotated, Any, Literal
 from xml.sax.saxutils import escape
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from lms.agent.guards.input_guard import redact_pii
+from lms.agent.memory.mastery import read_mastery
+from lms.agent.memory.models import StudentMemory
+from lms.agent.memory.validator import (
+    MemoryInput,
+    MemoryRejected,
+    MemoryType,
+    indexed_course_codes,
+    redact_memory_pii,
+    resolve_memory,
+    save_memory,
+    unexpired,
+    validate_codes,
+)
 from lms.agent.rag.retrieve import RetrievedChunk, Scope, retrieve
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.context_builder import (
@@ -26,6 +40,7 @@ from lms.agent.tutor.context_builder import (
 )
 from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
 from lms.content.schemas import KcItem, LessonPack, LessonPackSection
+from lms.core.db import get_session
 from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
 from lms.core.tracing import span
 
@@ -79,6 +94,42 @@ class GetAttempt(ToolInput):
     ]
 
 
+class GetMastery(ToolInput):
+    kc_codes: list[str]
+
+
+class RecallMemory(ToolInput):
+    types: list[MemoryType]
+    kc_codes: list[str] | None
+    include_resolved: bool
+    limit: int = Field(ge=1, le=10, description="1–10.")
+
+
+class ResolveMemory(ToolInput):
+    memory_id: PositiveInt
+    evidence: str
+
+
+_MEMORY_MODELS = {
+    "get_student_mastery": (
+        GetMastery,
+        "Lấy mức thành thạo (0–1), số lần luyện và xu hướng 7 ngày của học sinh hiện tại theo KC.",
+    ),
+    "recall_student_memory": (
+        RecallMemory,
+        "Đọc thêm ghi nhớ dài hạn về học sinh hiện tại ngoài phần đã có trong <student_profile>.",
+    ),
+    "save_student_memory": (
+        MemoryInput,
+        "Lưu một ghi nhớ dài hạn có bằng chứng rõ: hiểu lầm lặp lại, sở thích cách học, hoặc mục tiêu học sinh tự nêu. Không lưu thông tin cá nhân, điểm số, cảm xúc nhất thời.",
+    ),
+    "resolve_misconception": (
+        ResolveMemory,
+        "Đánh dấu một hiểu lầm đã được khắc phục khi học sinh làm đúng lại phần đó.",
+    ),
+}
+
+
 _TOOL_MODELS = {
     "search_course_knowledge": (
         Search,
@@ -96,10 +147,11 @@ _TOOL_MODELS = {
         GetAttempt,
         "Lấy đề, câu trả lời của học sinh, số lần thử, KC và trạng thái của một câu trong lượt làm bài. Đáp án đúng và lời giải CHỈ được trả về khi attempt_state=finished.",
     ),
+    **_MEMORY_MODELS,
 }
 
 
-def _strict_schema(model: type[ToolInput]) -> dict[str, Any]:
+def _strict_schema(model: type[BaseModel]) -> dict[str, Any]:
     schema = model.model_json_schema()
     del schema["title"]
     for field in schema["properties"].values():
@@ -143,6 +195,7 @@ class TutorTools:
         audit: TurnAudit,
         *,
         retriever: Callable[..., list[RetrievedChunk]] | None = None,
+        memory_enabled: bool = True,
     ) -> None:
         self.moodle = moodle
         self.directory = directory
@@ -150,6 +203,13 @@ class TutorTools:
         self.audit = audit
         self.retriever = retriever if retriever is not None else retrieve
         self.verified_refs: set[LessonRef] = set()
+        self.memory_enabled = memory_enabled
+
+    @property
+    def specs(self) -> tuple[ToolSpec, ...]:
+        if self.memory_enabled:
+            return TOOL_SPECS
+        return tuple(spec for spec in TOOL_SPECS if spec.name not in _MEMORY_MODELS)
 
     @property
     def lesson_links(self) -> set[str]:
@@ -180,6 +240,8 @@ class TutorTools:
                         self.audit.trace.add_kcs(
                             [json.loads(result.content)["data"]["kc"]["code"]]
                         )
+                    elif name == "save_student_memory" and call.arguments["kc_code"]:
+                        self.audit.trace.add_kcs([call.arguments["kc_code"]])
                 return result
             finally:
                 if step:
@@ -199,6 +261,8 @@ class TutorTools:
 
     async def _execute(self, call: ToolCallPart) -> ToolResultPart:
         try:
+            if call.name in _MEMORY_MODELS and not self.memory_enabled:
+                return self._error(call.id, "INVALID_ARGUMENT")
             model, _ = _TOOL_MODELS[call.name]
             operation = model.model_validate(call.arguments)
         except (KeyError, ValidationError):
@@ -214,7 +278,12 @@ class TutorTools:
                     source, data = "db", await self._refs(operation)
                 case GetAttempt():
                     source, data = "moodle", self._attempt(operation)
+                case GetMastery() | RecallMemory() | MemoryInput() | ResolveMemory():
+                    source = "memory"
+                    data = await run_in_threadpool(self._memory, operation)
         except MoodleError as exc:
+            return self._error(call.id, exc.code)
+        except MemoryRejected as exc:
             return self._error(call.id, exc.code)
         except (OSError, RuntimeError, SQLAlchemyError) as exc:
             logger.warning(
@@ -237,6 +306,70 @@ class TutorTools:
                 ensure_ascii=False,
             ),
         )
+
+    def _memory(
+        self, args: GetMastery | RecallMemory | MemoryInput | ResolveMemory
+    ) -> dict:
+        ctx = self.context
+        userid, courseid = ctx.claims.userid, ctx.claims.courseid
+        with get_session() as db, db.begin():
+            if isinstance(args, ResolveMemory):
+                resolve_memory(db, userid, courseid, args.memory_id, args.evidence)
+                return {"memory_id": args.memory_id, "status": "resolved"}
+
+            requested = (
+                ([args.kc_code] if args.kc_code is not None else [])
+                if isinstance(args, MemoryInput)
+                else args.kc_codes or []
+            )
+            allowed = {kc.code for kc in ctx.pack.kcs}
+            if ctx.attempt:
+                allowed.update(ctx.attempt.kc_codes)
+            for code in set(requested) - allowed:
+                if any(
+                    self._find_kc(book.lesson_id, code) for book in ctx.lesson.books
+                ):
+                    allowed.add(code)
+            if set(requested) - allowed:
+                allowed.update(indexed_course_codes(db, courseid))
+            if isinstance(args, MemoryInput):
+                memory_id, deduplicated = save_memory(
+                    db, userid, courseid, args, allowed
+                )
+                return {"memory_id": memory_id, "deduplicated": deduplicated}
+
+            validate_codes(requested, allowed)
+            if isinstance(args, GetMastery):
+                return {"items": read_mastery(db, userid, courseid, args.kc_codes)}
+
+            statuses = ["open", "resolved"] if args.include_resolved else ["open"]
+            statement = select(StudentMemory).where(
+                StudentMemory.userid == userid,
+                StudentMemory.courseid == courseid,
+                StudentMemory.type.in_(args.types),
+                StudentMemory.status.in_(statuses),
+                unexpired(datetime.now(UTC)),
+            )
+            if args.kc_codes is not None:
+                statement = statement.where(StudentMemory.kc_code.in_(args.kc_codes))
+            rows = db.scalars(
+                statement.order_by(
+                    StudentMemory.last_seen_at.desc(), StudentMemory.id.desc()
+                ).limit(args.limit)
+            )
+            return {
+                "items": [
+                    {
+                        "memory_id": row.id,
+                        "type": row.type,
+                        "kc_code": row.kc_code,
+                        "content": f"<recalled_memory>{escape(redact_memory_pii(row.content))}</recalled_memory>",
+                        "status": row.status,
+                        "last_seen_at": row.last_seen_at.isoformat(),
+                    }
+                    for row in rows
+                ]
+            }
 
     @staticmethod
     def _error(call_id: str, code: str) -> ToolResultPart:

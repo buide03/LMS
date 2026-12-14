@@ -1,6 +1,7 @@
 """Build the static lesson prompt and server-owned session state."""
 
 import json
+import logging
 import re
 from dataclasses import asdict, dataclass
 from functools import lru_cache
@@ -17,8 +18,10 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.memory.profile import load_profile
 from lms.agent.rag.ingest import IngestError, load_lesson_pack
 from lms.agent.tutor.auth import Claims
 from lms.agent.tutor.moodle_client import (
@@ -30,6 +33,8 @@ from lms.agent.tutor.moodle_client import (
 from lms.content.schemas import LessonPack
 from lms.core.llm import TextPart
 from lms.core.tracing import current_trace, span
+
+logger = logging.getLogger(__name__)
 
 
 class RequestedRef(BaseModel):
@@ -96,6 +101,7 @@ class TurnContext:
     lesson_ref: LessonRef | None
     lesson_refs: dict[str, LessonRef]
     system: list[TextPart]
+    student_profile: str = ""
 
     @property
     def protected(self) -> bool:
@@ -194,7 +200,12 @@ async def load_attempt(
 
 
 async def build_context(
-    moodle: MoodleClient, directory: Path, claims: Claims, request: ChatRequest
+    moodle: MoodleClient,
+    directory: Path,
+    claims: Claims,
+    request: ChatRequest,
+    *,
+    include_profile: bool = False,
 ) -> TurnContext:
     with span("context_build", lesson_pack_found=False, profile_tokens=0) as step:
         lesson = await moodle.lesson_context(claims.cmid, claims.userid)
@@ -232,6 +243,23 @@ async def build_context(
             .replace("{grade_level}", lesson.grade_level or "THCS")
             .replace("{course_name}", escape(lesson.course_name))
         )
+        profile = ""
+        if include_profile:
+            current_codes = [kc.code for kc in pack.kcs]
+            prerequisites = [code for kc in pack.kcs for code in kc.prerequisites]
+            codes = list(dict.fromkeys(current_codes + prerequisites))
+            try:
+                profile = await run_in_threadpool(
+                    load_profile,
+                    claims.userid,
+                    claims.courseid,
+                    codes,
+                    lesson.grade_level or "",
+                )
+            except SQLAlchemyError as exc:
+                logger.warning("student_profile_failed type=%s", type(exc).__name__)
+            if step:
+                step.set(profile_tokens=len(profile.encode()))
         return TurnContext(
             claims,
             request,
@@ -245,4 +273,5 @@ async def build_context(
                 TextPart(system_prompt, cache=True),
                 TextPart(_lesson_prompt(pack, refs), cache=True),
             ],
+            profile,
         )

@@ -15,6 +15,7 @@ from lms.core.config import Settings
 
 @pytest.fixture
 def healthy_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TUTOR_MEMORY_ENABLED", "false")
     redis = MagicMock()
     redis.ping.return_value = True
     monkeypatch.setattr(agent, "get_engine", MagicMock())

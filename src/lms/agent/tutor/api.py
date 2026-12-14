@@ -8,6 +8,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from time import monotonic
 from typing import Annotated
+from uuid import uuid4
 
 import httpx
 from anyio import CancelScope
@@ -16,12 +17,19 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis import Redis
 from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.types import Message as ASGIMessage
 from starlette.types import Receive, Scope, Send
 
 from lms.agent.guards import input_guard
+from lms.agent.memory.writer import (
+    SESSION_IDLE_SECONDS,
+    SESSION_TURN_LIMIT,
+    flush_sessions,
+    write_session,
+)
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import (
     QUOTA_MESSAGES,
@@ -42,8 +50,6 @@ from lms.core.config import ProviderName, Settings, get_settings
 from lms.core.llm import LLMError, Message, TextPart
 
 logger = logging.getLogger(__name__)
-SESSION_IDLE_SECONDS = 20 * 60
-SESSION_TURN_LIMIT = 40
 HEARTBEAT_SECONDS = 15
 _bearer = HTTPBearer(auto_error=False)
 
@@ -59,6 +65,69 @@ class ChatSession:
     turns: int = 0
     users: int = 0
     last_active: float = field(default_factory=monotonic)
+    key: str = field(default_factory=lambda: uuid4().hex)
+    audit_id: str | None = None
+    pending_audit: asyncio.Event | None = None
+
+
+@dataclass
+class TurnLease:
+    session: ChatSession | None = None
+    persisted: asyncio.Event | None = None
+    released: bool = False
+
+    async def persist(self, audit: TurnAudit) -> None:
+        if self.released:
+            return
+        try:
+            with CancelScope(shield=True):
+                await run_in_threadpool(audit.persist)
+        finally:
+            self.released = True
+            if self.persisted is not None:
+                self.persisted.set()
+            if self.session is not None:
+                self.session.last_active = monotonic()
+                self.session.users -= 1
+
+
+_sessions: dict[tuple[int, int, int, str], ChatSession] = {}
+
+
+def _prune_idle_sessions() -> None:
+    now = monotonic()
+    for key, session in tuple(_sessions.items()):
+        if not session.users and now - session.last_active >= SESSION_IDLE_SECONDS:
+            del _sessions[key]
+
+
+def active_session_ids() -> set[str]:
+    _prune_idle_sessions()
+    return {
+        session.audit_id
+        for session in _sessions.values()
+        if session.users and session.audit_id is not None
+    }
+
+
+async def _finish_previous(
+    settings: Settings, claims: Claims, previous: str | None
+) -> None:
+    try:
+        if previous:
+            await run_in_threadpool(
+                write_session, previous, settings.tutor_lesson_pack_dir
+            )
+        else:
+            await run_in_threadpool(
+                flush_sessions,
+                settings.tutor_lesson_pack_dir,
+                scope=(claims.userid, claims.courseid),
+                limit=3,
+                active=active_session_ids(),
+            )
+    except SQLAlchemyError as exc:
+        logger.warning("memory_before_turn_failed type=%s", type(exc).__name__)
 
 
 async def get_moodle(
@@ -127,7 +196,7 @@ class ChatStream(StreamingResponse):
         self._stream = _with_heartbeat(events)
         self.trace = trace
         headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
-        if trace:
+        if trace and trace.collect_spans:
             headers["X-Trace-Id"] = str(trace.trace_id)
         super().__init__(
             self._stream,
@@ -139,11 +208,18 @@ class ChatStream(StreamingResponse):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
-        except ClientDisconnect:
-            # ASGI 2.4 can report a disconnect via send and bypass background tasks.
+        except (ClientDisconnect, asyncio.CancelledError) as exc:
+            # ASGI can bypass background tasks on disconnect or task cancellation.
             if self.background is not None:
                 with CancelScope(shield=True):
                     await self.background()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+        except Exception:
+            if self.background is not None:
+                with CancelScope(shield=True):
+                    await self.background()
+            raise
 
     async def stream_response(self, send: Send) -> None:
         trace = self.trace
@@ -214,7 +290,6 @@ def rejected(
 
 def _router() -> APIRouter:
     router = APIRouter()
-    sessions: dict[tuple[int, int, int, str], ChatSession] = {}
 
     async def events(
         request: ChatRequest,
@@ -223,10 +298,12 @@ def _router() -> APIRouter:
         moodle: MoodleClient,
         quota: TutorQuota,
         audit: TurnAudit,
+        lease: TurnLease,
     ) -> AsyncGenerator[str, None]:
-        session = None
         trace = audit.trace
-        done = {"trace_id": str(trace.trace_id)} if trace else {}
+        done = (
+            {"trace_id": str(trace.trace_id)} if trace and trace.collect_spans else {}
+        )
         try:
             with tracing.span("quota", ok=False) as step:
                 try:
@@ -251,16 +328,37 @@ def _router() -> APIRouter:
                     {"message": "Bạn rút gọn tin nhắn còn tối đa 2.000 ký tự nhé."},
                 )
                 return
-            request, reply = await guard_turn_input(
-                request, quota, audit, moodle=moodle, claims=claims
-            )
-            if reply is not None:
-                yield _sse("delta", reply)
-                yield _sse("done", done)
-                return
-
-            session = get_chat_session(request, claims)
+            session = lease.session = get_chat_session(request, claims)
             async with session.lock:
+                if session.pending_audit is not None:
+                    await session.pending_audit.wait()
+                lease.persisted = session.pending_audit = asyncio.Event()
+                previous = None
+                if session.turns >= SESSION_TURN_LIMIT:
+                    previous = session.audit_id
+                    session.key = uuid4().hex
+                    session.provider = None
+                    session.system_prompt = None
+                    session.turns = 0
+                    session.messages = []
+                    session.hints_by_slot.clear()
+                if settings.tutor_memory_enabled:
+                    audit.bind_session(session.key, memory=True)
+                    session.audit_id = audit.session_id
+                if trace:
+                    trace.fields["turn_no"] = session.turns + 1
+                session.turns += 1
+
+                request, reply = await guard_turn_input(
+                    request, quota, audit, moodle=moodle, claims=claims
+                )
+                if reply is not None:
+                    yield _sse("delta", reply)
+                    yield _sse("done", done)
+                    return
+
+                if settings.tutor_memory_enabled and (previous or not session.messages):
+                    await _finish_previous(settings, claims, previous)
                 result = await handle_turn(
                     request, claims, settings, moodle, quota, audit, session
                 )
@@ -295,23 +393,13 @@ def _router() -> APIRouter:
             yield _sse(
                 "error", {"message": "Tạm thời không thể trả lời. Bạn thử lại nhé."}
             )
-        finally:
-            if session is not None:
-                session.last_active = monotonic()
-                session.users -= 1
 
     def get_chat_session(request: ChatRequest, claims: Claims) -> ChatSession:
-        now = monotonic()
-        for key, candidate in tuple(sessions.items()):
-            if (
-                not candidate.users
-                and now - candidate.last_active >= SESSION_IDLE_SECONDS
-            ):
-                del sessions[key]
+        _prune_idle_sessions()
         key = (claims.userid, claims.courseid, claims.cmid, request.session_id)
-        session = sessions.get(key)
+        session = _sessions.get(key)
         if session is None:
-            session = sessions[key] = ChatSession()
+            session = _sessions[key] = ChatSession()
         session.users += 1
         return session
 
@@ -325,7 +413,11 @@ def _router() -> APIRouter:
         session: ChatSession,
     ) -> TurnResult:
         context = await build_context(
-            moodle, settings.tutor_lesson_pack_dir, claims, request
+            moodle,
+            settings.tutor_lesson_pack_dir,
+            claims,
+            request,
+            include_profile=settings.tutor_memory_enabled and not session.messages,
         )
         scope = (
             request.mode,
@@ -335,21 +427,21 @@ def _router() -> APIRouter:
             frozenset(context.lesson.finished_question_ids),
             frozenset((book.cmid, book.lesson_id) for book in context.lesson.books),
         )
-        if session.turns >= SESSION_TURN_LIMIT:
-            session.provider = None
-            session.system_prompt = None
-            session.turns = 0
-            session.messages = []
-            session.hints_by_slot.clear()
         if session.scope != scope:
             session.messages = []
             session.hints_by_slot.clear()
             session.scope = scope
-        if audit.trace:
-            audit.trace.fields["turn_no"] = session.turns + 1
+        if audit.trace and settings.tutor_memory_enabled:
+            audit.trace.fields["lesson_id"] = context.lesson.lesson_id
         if session.system_prompt is not None:
             context.system[0] = session.system_prompt
-        tools = TutorTools(moodle, settings.tutor_lesson_pack_dir, context, audit)
+        tools = TutorTools(
+            moodle,
+            settings.tutor_lesson_pack_dir,
+            context,
+            audit,
+            memory_enabled=settings.tutor_memory_enabled,
+        )
         slot = context.slot
         previous_hint = session.hints_by_slot.get(slot) if slot is not None else None
         result = await run_turn(
@@ -360,7 +452,6 @@ def _router() -> APIRouter:
         session.messages = result.messages
         session.provider = result.provider
         session.system_prompt = context.system[0]
-        session.turns += 1
         audit.chat("assistant", "".join(result.fragments), audit.fallback_flags)
         return result
 
@@ -440,8 +531,11 @@ def _router() -> APIRouter:
                     background,
                 )
 
+        if trace is None and settings.tutor_memory_enabled:
+            trace = tracing.Trace("tutor", {"mode": request.mode}, collect_spans=False)
         audit = TurnAudit(claims, request.session_id, trace)
-        background.add_task(audit.persist)
+        lease = TurnLease()
+        background.add_task(lease.persist, audit)
         return ChatStream(
             events(
                 request,
@@ -450,6 +544,7 @@ def _router() -> APIRouter:
                 moodle,
                 TutorQuota(redis, claims, settings.tutor_daily_token_budget),
                 audit,
+                lease,
             ),
             background,
             trace,

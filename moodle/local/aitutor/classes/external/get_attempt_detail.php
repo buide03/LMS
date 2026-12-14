@@ -34,6 +34,7 @@ use core_tag_tag;
 use core_text;
 use invalid_parameter_exception;
 use local_aitutor\local\attempt_access;
+use local_aitutor\local\question_kcs;
 use mod_quiz\quiz_attempt;
 use question_attempt;
 use question_utils;
@@ -123,7 +124,7 @@ class get_attempt_detail extends external_api {
         $studentresponse = (string) ($responsesummary ?? '');
 
         $attemptscount = self::count_slot_attempts($qa);
-        $kccodes = self::get_question_kc_codes(
+        $kccodes = question_kcs::for_question(
             (int) $attemptobj->get_courseid(),
             (int) $qa->get_question_id()
         );
@@ -325,36 +326,5 @@ class get_attempt_detail extends external_api {
             }
         }
         return $attemptscount;
-    }
-
-    /**
-     * Load ordered knowledge component codes linked to a question in the course.
-     *
-     * @param int $courseid Course ID.
-     * @param int $questionid Question ID.
-     * @return array List of KC code strings.
-     */
-    private static function get_question_kc_codes(int $courseid, int $questionid): array {
-        global $DB;
-
-        $sql = "SELECT kc.id, kc.code
-                  FROM {local_aitutor_kc_question} kq
-                  JOIN {local_aitutor_kc} kc ON kc.id = kq.kcid
-                 WHERE kq.questionid = :questionid
-                   AND kc.courseid = :courseid
-              ORDER BY kc.sortorder ASC, kc.code ASC, kc.id ASC";
-        $records = $DB->get_records_sql($sql, [
-            'questionid' => $questionid,
-            'courseid' => $courseid,
-        ]);
-
-        $kccodes = [];
-        foreach ($records as $record) {
-            $code = (string) $record->code;
-            if (!in_array($code, $kccodes, true)) {
-                $kccodes[] = $code;
-            }
-        }
-        return $kccodes;
     }
 }

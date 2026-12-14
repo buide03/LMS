@@ -43,6 +43,7 @@ _ATTRS = {
     "leak_judge": "verdict fail_closed",
     "citation_check": "refs_proposed refs_valid refs_removed",
     "stream": "ttfb_ms deltas heartbeats client_disconnected",
+    "memory.write": "type kc_code accepted reject_reason",
 }
 _TOOLS = frozenset(
     {
@@ -50,6 +51,10 @@ _TOOLS = frozenset(
         "get_lesson_section",
         "find_lesson_refs_for_kc",
         "get_attempt_detail",
+        "get_student_mastery",
+        "recall_student_memory",
+        "save_student_memory",
+        "resolve_misconception",
         "escalate_to_teacher",
         "unknown",
     }
@@ -90,6 +95,7 @@ class Trace:
     kc_codes: set[str] = field(default_factory=set)
     answer_seeking_blocked: bool = False
     truncated: bool = False
+    collect_spans: bool = True
     spans: list["Span"] = field(default_factory=list, init=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
 
@@ -234,7 +240,7 @@ class span:
 
     def __enter__(self) -> Span | None:
         trace = current_trace()
-        if trace is None:
+        if trace is None or not trace.collect_spans:
             return None
         if self.name not in _ATTRS and not (
             self.name.startswith("tool.") and self.name[5:] in _TOOLS

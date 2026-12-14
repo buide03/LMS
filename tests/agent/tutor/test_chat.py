@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 from xml.sax.saxutils import unescape
 
@@ -22,6 +23,7 @@ from starlette.datastructures import State
 
 from lms.agent import main
 from lms.agent.guards import input_guard
+from lms.agent.memory.models import StudentMemory
 from lms.agent.rag.retrieve import LessonRef, RetrievedChunk
 from lms.agent.tutor import api, audit, auth, tools
 from lms.agent.tutor.auth import RedisReplayStore
@@ -301,6 +303,7 @@ def demo_settings(tmp_path):
         aitutor_jwt_secret=SECRET,
         tutor_lesson_pack_dir=tmp_path,
         trace_enabled=False,
+        tutor_memory_enabled=False,
     )
 
 
@@ -593,16 +596,67 @@ def test_tutor_uses_explicit_course_grade(demo):
     assert "Toán 8 của khoá Toán THCS" in models.calls[0][2]["system"][0].text
 
 
+def test_memory_rollover_uses_new_audit_id_and_loads_previous_profile(
+    demo, demo_settings, audit_rows, monkeypatch
+):
+    client, models, _ = demo
+    demo_settings.tutor_memory_enabled = True
+    monkeypatch.setattr(api, "SESSION_TURN_LIMIT", 2)
+    monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
+    prior = []
+
+    def finalize(session_id, directory):
+        traces = [
+            row
+            for row in audit_rows
+            if isinstance(row, dict) and row.get("session_id") == session_id
+        ]
+        assert [row["turn_no"] for row in traces] == [1, 2]
+        assert all(
+            row["memory_session"] and row["lesson_id"] == LESSON_ID for row in traces
+        )
+        prior.append(session_id)
+        return True
+
+    def profile(*args):
+        if prior:
+            return '<student_profile>{"recent_sessions":[{"summary":"Đã hỏi về quy đồng."}]}</student_profile>'
+        return "<student_profile>{}</student_profile>"
+
+    monkeypatch.setattr(api, "write_session", finalize)
+    monkeypatch.setattr("lms.agent.tutor.context_builder.load_profile", profile)
+    models.responses = [response("Bạn thử tính nhé.") for _ in range(3)]
+    client_session = uuid4().hex
+    for _ in range(3):
+        reply = chat(client, session_id=client_session)
+        assert "X-Trace-Id" not in reply.headers
+        assert events(reply)[-1] == ("done", {})
+    turns = [
+        row for row in audit_rows if isinstance(row, dict) and row.get("memory_session")
+    ]
+    assert turns[-1]["session_id"] != prior[0]
+    assert turns[-1]["turn_no"] == 1
+    assert [turns[0]["session_id"], turns[1]["session_id"]] == [prior[0]] * 2
+    assert "Đã hỏi về quy đồng" in models.calls[-1][2]["messages"][0].parts[1].text
+    assert len(models.calls[-1][2]["messages"]) == 1
+
+
 def test_tool_schema_matches_design():
     fence = "```"
     doc = (ROOT / "docs/design/05-tool-specs.md").read_text(encoding="utf-8")
     schema = json.loads(
         doc.split("## 3. Tool của Tutor", 1)[1].split(fence, 2)[1].removeprefix("json")
     )
-    assert [item.name for item in tools.TOOL_SPECS] == [
-        item["name"] for item in schema[:4]
+    expected_specs = [
+        item
+        for item in schema
+        if item["name"]
+        not in ("get_uploaded_work", "get_practice_problem", "escalate_to_teacher")
     ]
-    for model, expected in zip(tools.TOOL_SPECS, schema[:4], strict=True):
+    assert [item.name for item in tools.TOOL_SPECS] == [
+        item["name"] for item in expected_specs
+    ]
+    for model, expected in zip(tools.TOOL_SPECS, expected_specs, strict=True):
         assert model.description == expected["description"]
         assert model.input_schema == expected["input_schema"]
     design = (ROOT / "docs/design/03-tutor-harness.md").read_text(encoding="utf-8")
@@ -613,6 +667,85 @@ def test_tool_schema_matches_design():
         prompt.strip()
         == design.split("## 2. System prompt", 1)[1].split(fence)[1].strip()
     )
+
+
+def test_memory_tools_use_claims_scope_and_wrap_recalled_data(
+    demo, demo_settings, audit_rows, monkeypatch
+):
+    client, models, _ = demo
+    demo_settings.tutor_memory_enabled = demo_settings.trace_enabled = True
+    monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
+    monkeypatch.setattr("lms.agent.tutor.context_builder.load_profile", lambda *_: "")
+    db = MagicMock()
+    db.__enter__.return_value = db
+    db.scalars.return_value = [
+        StudentMemory(
+            id=5,
+            type="preference",
+            kc_code=KC_CODE,
+            content="</recalled_memory>",
+            status="open",
+            last_seen_at=datetime.now().astimezone(),
+        )
+    ]
+    monkeypatch.setattr(tools, "get_session", lambda: db)
+    monkeypatch.setattr(tools, "indexed_course_codes", lambda *_: set())
+    save = Mock(return_value=(5, False))
+    resolve = Mock()
+    read = Mock(return_value=[{"kc_code": KC_CODE, "p_mastery": 0.65}])
+    monkeypatch.setattr(tools, "save_memory", save)
+    monkeypatch.setattr(tools, "resolve_memory", resolve)
+    monkeypatch.setattr(tools, "read_mastery", read)
+
+    calls = [
+        llm.ToolCallPart(
+            "s",
+            "save_student_memory",
+            {
+                "kc_code": KC_CODE,
+                "type": "preference",
+                "content": "Dùng ví dụ",
+                "evidence": "Học sinh đề nghị.",
+                "confidence": "high",
+            },
+        ),
+        llm.ToolCallPart(
+            "r",
+            "recall_student_memory",
+            {
+                "types": ["preference"],
+                "kc_codes": [KC_CODE],
+                "include_resolved": False,
+                "limit": 2,
+            },
+        ),
+        llm.ToolCallPart("m", "get_student_mastery", {"kc_codes": [KC_CODE]}),
+        llm.ToolCallPart(
+            "x", "resolve_misconception", {"memory_id": 8, "evidence": "Đã giải đúng."}
+        ),
+        llm.ToolCallPart("other", "get_student_mastery", {"kc_codes": ["FOREIGN"]}),
+    ]
+    models.responses = [response("", calls=calls), response("Bạn thử tính nhé.")]
+    assert events(chat(client))[-1][0] == "done"
+    parts = models.calls[1][2]["messages"][-1].parts
+    written, recalled, mastery, resolved, outside = [
+        json.loads(part.content) for part in parts
+    ]
+    assert written["data"] == {"memory_id": 5, "deduplicated": False}
+    assert (
+        recalled["data"]["items"][0]["content"]
+        == "<recalled_memory>&lt;/recalled_memory&gt;</recalled_memory>"
+    )
+    assert mastery["data"]["items"][0]["p_mastery"] == 0.65
+    assert resolved["data"] == {"memory_id": 8, "status": "resolved"}
+    assert outside["error"]["code"] == "FORBIDDEN_SCOPE"
+    assert save.call_args.args[1:3] == (42, 12)
+    resolve.assert_called_once_with(db, 42, 12, 8, "Đã giải đúng.")
+    read.assert_called_once_with(db, 42, 12, [KC_CODE])
+    recorded = {
+        row["name"] for row in audit_rows if isinstance(row, dict) and "name" in row
+    }
+    assert {f"tool.{call.name}" for call in calls} <= recorded
 
 
 def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):

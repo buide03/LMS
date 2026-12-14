@@ -15,7 +15,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.memory.consolidator import consolidate_weekly
+from lms.agent.memory.events import router as memory_events_router
+from lms.agent.memory.writer import sweep_sessions
 from lms.agent.rag.retrieve import warmup_models
+from lms.agent.tutor.api import active_session_ids
 from lms.agent.tutor.api import router as tutor_router
 from lms.core.config import get_settings
 from lms.core.db import get_engine
@@ -35,19 +39,26 @@ async def _warmup_rag(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    if not get_settings().rag_warmup:
-        app.state.rag_warmup = "disabled"
-        yield
-        return
-
-    app.state.rag_warmup = "running"
-    task = asyncio.create_task(_warmup_rag(app))
+    settings = get_settings()
+    tasks = []
+    app.state.rag_warmup = "running" if settings.rag_warmup else "disabled"
+    if settings.rag_warmup:
+        tasks.append(asyncio.create_task(_warmup_rag(app)))
+    if settings.tutor_memory_enabled:
+        tasks.append(
+            asyncio.create_task(
+                sweep_sessions(settings.tutor_lesson_pack_dir, active_session_ids)
+            )
+        )
+        tasks.append(asyncio.create_task(consolidate_weekly()))
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 app = FastAPI(lifespan=lifespan)
@@ -60,6 +71,7 @@ app.add_middleware(
     expose_headers=["X-Trace-Id"],
 )
 app.include_router(tutor_router)
+app.include_router(memory_events_router)
 
 
 @lru_cache
