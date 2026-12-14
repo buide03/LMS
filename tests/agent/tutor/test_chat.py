@@ -12,9 +12,11 @@ from xml.sax.saxutils import unescape
 
 import httpx
 import pytest
+from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError
 from sqlalchemy.exc import OperationalError
+from starlette.datastructures import State
 
 from lms.agent import main
 from lms.agent.guards import input_guard
@@ -378,6 +380,59 @@ def events(result):
         for event in result.text.strip().split("\n\n")
         if (lines := event.splitlines())
     ]
+
+
+def test_chat_waits_for_rag_warmup(demo, monkeypatch):
+    client, models, moodle = demo
+    monkeypatch.setattr(main.app, "state", State({"rag_warmup": "running"}))
+    result = chat(client)
+    assert result.status_code == 503
+    assert not models.calls and not moodle.calls
+
+    main.app.state.rag_warmup = "failed"
+    models.responses = [response("Chào bạn.")]
+    assert events(chat(client))[-1] == ("done", {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disconnect", [False, True])
+async def test_chat_stream_heartbeat(monkeypatch, disconnect):
+    monkeypatch.setattr(api, "HEARTBEAT_SECONDS", 0.01)
+    ready, closed = asyncio.Event(), asyncio.Event()
+    frames = []
+
+    async def turn():
+        try:
+            await ready.wait()
+            yield api._sse("delta", "Chào bạn.")
+            yield api._sse("done", {})
+        finally:
+            closed.set()
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message["more_body"]:
+            frame = message["body"].decode()
+            frames.append(frame)
+            if frame == ": ping\n\n":
+                if disconnect:
+                    raise OSError("client disconnected")
+                if len(frames) == 2:
+                    ready.set()
+
+    stream = api.ChatStream(turn(), BackgroundTasks())
+    if disconnect:
+        with pytest.raises(OSError, match="client disconnected"):
+            await asyncio.wait_for(stream.stream_response(send), timeout=5)
+        assert frames == [": ping\n\n"]
+    else:
+        await asyncio.wait_for(stream.stream_response(send), timeout=5)
+        assert frames == [
+            ": ping\n\n",
+            ": ping\n\n",
+            api._sse("delta", "Chào bạn."),
+            api._sse("done", {}),
+        ]
+    assert closed.is_set()
 
 
 @pytest.mark.parametrize(

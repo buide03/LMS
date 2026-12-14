@@ -42,6 +42,10 @@ Script lưu token REST và mật khẩu học sinh trong `.env` (UTF-8, không B
 `moodle_map.json` trong `data/export/<DEMO_BOOK>/`. Ở lần chạy lại với cùng export, khoá học,
 tài khoản và token được dùng lại, và ingest giữ lại các chunk có nội dung giống nhau.
 
+Compose bật warm-up cho agent theo mặc định. `make demo` chờ agent chạy một truy
+vấn mẫu qua cả hai mô hình RAG trước khi tiếp tục. Lần đầu có thể mất vài phút để
+tải và nạp mô hình. Có thể đặt `RAG_WARMUP=false` trong `.env` để tắt bước này.
+
 Khi build image, Moodle tải gói `vi` cho Moodle 4.5 qua URL tải trực tiếp và đối chiếu
 MD5 với dòng `vi` trong `languages.md5`. Nếu đặt `MOODLE_VI_SHA256` trong `.env`,
 bước build kiểm tra thêm SHA-256 của chính gói đã tải.
@@ -70,10 +74,18 @@ bước build kiểm tra thêm SHA-256 của chính gói đã tải.
   Chụp màn hình giao diện tiếng Việt, hội thoại trong Book và gợi ý trên Quiz khi chưa nộp.
 - Chạy lại `make demo`. Kiểm tra khoá giữ cùng ID, số Book, Quiz và lượt ghi danh
   giữ nguyên, và ingest báo không thêm chunk khi export giống lần đầu.
+- Sau khi `make demo` hoàn tất, mở `/agent/health` qua nginx và kiểm tra
+  `rag_warmup` là `ready`. Gửi câu hỏi đầu tiên trong Book và kiểm tra widget nhận
+  nội dung trả lời. Trong tab Network, luồng `/agent/tutor/chat` có thể chứa
+  comment `: ping` sau mỗi 15 giây chờ và kết thúc bằng sự kiện `done`.
 - Dùng `make logs` để xem lỗi và `make down` để dừng dịch vụ. Volume giữ dữ liệu
   Moodle, PostgreSQL và cache mô hình qua các lần khởi động lại.
 
 ## Khắc phục sự cố
+
+Nếu `/agent/health` báo `rag_warmup=failed`, xem dòng `rag_warmup_failed` trong
+log agent. Agent vẫn nhận lượt chat và sẽ thử nạp mô hình theo nhu cầu khi tra
+cứu. Nginx cho phép tối đa 180 giây giữa hai lần đọc từ upstream của luồng chat.
 
 Nếu trang `/login/index.php` bật hộp thoại `invalidparameter`, volume `moodledata`
 cũ có thể còn lưu danh sách ngôn ngữ từ trước khi có gói `vi`. Chạy lại `make demo`.

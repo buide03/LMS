@@ -42,6 +42,13 @@ _COLUMNS = (
 )
 
 
+def warmup_models() -> None:
+    """Run one synthetic query through the shared retrieval models."""
+    query = "Phân số là gì?"
+    _EMBEDDER.embed([query])
+    _RERANKER.score(query, ["Phân số biểu diễn một phần của một đơn vị."])
+
+
 @dataclass(frozen=True, slots=True)
 class LessonRef:
     kind: Literal["section"]

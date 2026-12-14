@@ -24,7 +24,12 @@ def test_health(monkeypatch: pytest.MonkeyPatch) -> None:
         response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "db": "ok", "redis": "ok"}
+    assert response.json() == {
+        "status": "ok",
+        "db": "ok",
+        "redis": "ok",
+        "rag_warmup": "disabled",
+    }
     connection = engine.connect.return_value.__enter__.return_value
     assert str(connection.execute.call_args.args[0]) == "SELECT 1"
     redis.ping.assert_called_once_with()
