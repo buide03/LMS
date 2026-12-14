@@ -70,6 +70,7 @@ def test_defaults_and_database_connection_fields(
         "tutor_explain": "medium",
         "input_guard": "low",
         "memory_summary": "low",
+        "memory_writer": "low",
         "teacher_report": "medium",
         "eval_judge": "medium",
     }

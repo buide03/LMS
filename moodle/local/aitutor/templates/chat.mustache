@@ -37,6 +37,7 @@
         <div class="card-body overflow-auto local-aitutor-messages" data-region="messages"
              role="log" aria-live="off" aria-labelledby="local-aitutor-title"></div>
         <form class="card-footer" data-region="form">
+            <p class="small mb-2">{{#str}}chat_memory_notice, local_aitutor{{/str}}</p>
             <p class="small mb-2" data-region="status" role="status"></p>
             <label class="sr-only" for="local-aitutor-message">{{#str}}chat_message, local_aitutor{{/str}}</label>
             <textarea class="form-control mb-2" id="local-aitutor-message" name="message" rows="2" maxlength="2000"

@@ -46,7 +46,12 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
             conn.execution_options(schema_translate_map={SCHEMA: scratch})
             schema = inspect(conn)
             with Operations.context(MigrationContext.configure(conn)):
-                for revision in ("20261208_01", "20261208_02", "20261209_04"):
+                for revision in (
+                    "20261208_01",
+                    "20261208_02",
+                    "20261208_03",
+                    "20261209_04",
+                ):
                     revisions.get_revision(revision).module.upgrade()
                 conn.execute(
                     text(
@@ -55,6 +60,8 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
                     )
                 )
                 migration.module.upgrade()
+                memory_revision = revisions.get_revision("20261214_06").module
+                memory_revision.upgrade()
                 for table in (
                     "chat_message",
                     "tool_call_log",
@@ -210,6 +217,7 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
                         is not None
                     )
 
+                memory_revision.downgrade()
                 migration.module.downgrade()
                 schema.clear_cache()
                 assert schema.get_view_names(schema=scratch) == []

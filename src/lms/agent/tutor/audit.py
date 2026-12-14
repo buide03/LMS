@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from lms.agent.guards.input_guard import redact_pii
+from lms.agent.memory.validator import redact_memory_pii
 from lms.agent.tutor.auth import Claims
 from lms.core.db import get_session
 from lms.core.models import AgentSpan, AgentTrace, ChatMessage, GuardEvent, ToolCallLog
@@ -25,7 +26,7 @@ def _redact_json(value):
     if isinstance(value, list):
         return [_redact_json(item) for item in value]
     if isinstance(value, str):
-        return redact_pii(value)
+        return redact_memory_pii(value)
     if type(value) is int:
         redacted = redact_pii(str(value))
         return value if redacted == str(value) else redacted
@@ -46,16 +47,19 @@ class TurnAudit:
                 "cmid": claims.cmid,
             }
         )
-        self.session_id = (
-            None
-            if claims is None
-            else sha256(
-                json.dumps([*self.scope.values(), client_session_id]).encode()
-            ).hexdigest()
-        )
         self.rows: list[ChatMessage | GuardEvent | ToolCallLog] = []
-        if trace is not None:
-            trace.fields.update(self.scope, session_id=self.session_id)
+        self.bind_session(client_session_id)
+
+    def bind_session(self, key: str, *, memory: bool = False) -> None:
+        self.session_id = (
+            sha256(json.dumps([*self.scope.values(), key]).encode()).hexdigest()
+            if self.scope
+            else None
+        )
+        if self.trace is not None:
+            self.trace.fields.update(self.scope, session_id=self.session_id)
+            if memory:
+                self.trace.fields["memory_session"] = True
 
     @property
     def trace_id(self) -> UUID | None:
@@ -75,7 +79,7 @@ class TurnAudit:
                 session_id=self.session_id,
                 trace_id=self.trace_id,
                 role=role,
-                content=redact_pii(content),
+                content=redact_memory_pii(content),
                 guard_flags=flags,
                 created_at=datetime.now(UTC),
             )
@@ -124,7 +128,14 @@ class TurnAudit:
         if self.rows or self.trace:
             try:
                 with get_session() as session, session.begin():
-                    if self.trace and not self._persist_trace(session):
+                    if (
+                        self.trace
+                        and (
+                            self.trace.collect_spans
+                            or self.trace.fields.get("memory_session")
+                        )
+                        and not self.persist_trace(session)
+                    ):
                         return
                     session.add_all(self.rows)
             except Exception as exc:  # noqa: BLE001 - Persistence is best effort after delivery.
@@ -134,7 +145,7 @@ class TurnAudit:
                     self.trace_id,
                 )
 
-    def _persist_trace(self, session: Session) -> bool:
+    def persist_trace(self, session: Session) -> bool:
         trace = self.trace
         assert trace is not None
         tools = [row for row in self.rows if isinstance(row, ToolCallLog)]

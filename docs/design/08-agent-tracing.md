@@ -25,6 +25,8 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `turn_no` | int | số thứ tự lượt trong phiên |
 | `userid`, `courseid`, `cmid` | bigint | id nội bộ Moodle (không phải PII thô) |
 | `mode` | text | `reading` / `exercise` |
+| `lesson_id` | text null | mã lesson pack đã xác minh cho phiên memory |
+| `memory_session` | bool null | lượt thuộc phiên memory; lượt cũ để null |
 | `attempt_state` | text null | `inprogress` / `finished` / null |
 | `provider`, `model` | text | lấy từ router lúc chạy |
 | `started_at`, `ended_at` | timestamptz | |
@@ -106,6 +108,7 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 - View SQL `aitutor.v_student_tutor_daily(userid, courseid, day, sessions, turns, kc_codes, answer_seeking_blocked, escalations, off_topic_turns, p95_duration_ms, cost_usd_est)`, dựng từ `agent_trace`.
 - `day` là ngày bắt đầu lượt theo múi giờ Việt Nam. View lấy lượt Tutor có định danh học sinh và khoá đã xác thực. Mỗi nhóm đếm số phiên phân biệt và hợp các mã KC. Trace từ bộ eval có `agent=tutor_eval`.
 - `memory.writer` (03 §4.2b) đọc `agent_trace` theo `session_id` để tính phần số đếm của `tutor_session`.
+- Khi bật memory, lượt đã vào phiên luôn có dòng trace tối thiểu để tính số đếm. Nếu trace chi tiết bị tắt hoặc lượt không được lấy mẫu, dòng này không có cây span hay ID trace công khai. Khi được lấy mẫu, writer dùng trace riêng với `agent=memory_writer` và cùng `session_id`.
 - Agent thống kê **chỉ đọc** view này, `tutor_session`, `student_memory` và `kc_mastery`. Nó không đọc `agent_span` và không đọc chat thô.
 
 ## 6. Eval dùng trace

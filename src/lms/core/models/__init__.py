@@ -18,6 +18,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lms.agent.memory.models import (
+    KcMastery,
+    QuizAttemptResult,
+    StudentMemory,
+    TutorSession,
+)
 from lms.agent.rag.models import RagChunk
 from lms.core.db import Base
 
@@ -114,6 +120,8 @@ class AgentTrace(Base):
     userid: Mapped[int | None] = mapped_column(BigInteger)
     courseid: Mapped[int | None] = mapped_column(BigInteger)
     cmid: Mapped[int | None] = mapped_column(BigInteger)
+    lesson_id: Mapped[str | None] = mapped_column(Text)
+    memory_session: Mapped[bool | None] = mapped_column(Boolean)
     mode: Mapped[str | None] = mapped_column(Text)
     attempt_state: Mapped[str | None] = mapped_column(Text)
     provider: Mapped[str | None] = mapped_column(Text)
@@ -161,8 +169,12 @@ __all__ = [
     "Base",
     "ChatMessage",
     "GuardEvent",
+    "KcMastery",
     "LLMBatch",
     "LLMUsage",
+    "QuizAttemptResult",
     "RagChunk",
+    "StudentMemory",
     "ToolCallLog",
+    "TutorSession",
 ]

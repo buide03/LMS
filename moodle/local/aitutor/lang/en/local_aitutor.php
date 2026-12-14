@@ -25,6 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['agent_url'] = 'Agent service URL';
+$string['chat_memory_notice'] = 'The AI Tutor remembers what you asked to help you learn. Your teachers can see a summary.';
+$string['error_quiz_event_delivery'] = 'The quiz result could not be sent to the AI Tutor.';
 $string['agent_url_desc'] = 'Base URL of the AI Tutor FastAPI service (for example, http://localhost/agent).';
 $string['aitutor:manage'] = 'Manage AI Tutor settings and web services';
 $string['aitutor:use'] = 'Use AI Tutor';

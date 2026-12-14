@@ -25,6 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['agent_url'] = 'URL dịch vụ Agent';
+$string['chat_memory_notice'] = 'Trợ giảng AI ghi nhớ những gì bạn đã hỏi để hỗ trợ tốt hơn; thầy cô xem được bản tóm tắt.';
+$string['error_quiz_event_delivery'] = 'Tạm thời không gửi được kết quả lượt làm bài đến Trợ giảng AI.';
 $string['agent_url_desc'] = 'URL gốc của dịch vụ FastAPI AI Tutor (ví dụ: http://localhost/agent).';
 $string['aitutor:manage'] = 'Quản trị cấu hình và dịch vụ web AI Tutor';
 $string['aitutor:use'] = 'Sử dụng Trợ giảng AI';
