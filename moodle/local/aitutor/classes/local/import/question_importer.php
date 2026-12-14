@@ -229,15 +229,17 @@ class question_importer {
                     || (float) $form->tolerance[$index] !== (float) $answer->tolerance,
                 default => $expected !== $answer->answer,
             };
-            if ($changed || self::text_changed(
-                $form->feedback[$index],
-                $answer,
-                'feedback',
-                $context,
-                'question',
-                'answerfeedback',
-                $answer->id
-            )) {
+            if (
+                $changed || self::text_changed(
+                    $form->feedback[$index],
+                    $answer,
+                    'feedback',
+                    $context,
+                    'question',
+                    'answerfeedback',
+                    $answer->id
+                )
+            ) {
                 return true;
             }
         }
