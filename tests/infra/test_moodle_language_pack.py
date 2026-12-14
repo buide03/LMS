@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
-DOCKERFILE = Path(__file__).resolve().parents[2] / "infra/moodle/Dockerfile"
+ROOT = Path(__file__).resolve().parents[2]
+DOCKERFILE = ROOT / "infra/moodle/Dockerfile"
+DEMO_SETUP = ROOT / "infra/dev/demo_setup.sh"
 
 
 @pytest.mark.parametrize(
@@ -66,3 +68,54 @@ php() {
     assert result.stdout.splitlines().count(b"pack-download") == 1, output
     assert (result.returncode == 0) is success, output
     assert (tmp_path / "moodle-lang/vi/langconfig.php").is_file() is success
+
+
+def test_demo_checks_vietnamese_after_purge_and_before_import():
+    script = DEMO_SETUP.read_text(encoding="utf-8")
+    upgrade = script.index("/var/www/html/admin/cli/upgrade.php")
+    purge = script.index(
+        "--user www-data moodle php /var/www/html/admin/cli/purge_caches.php"
+    )
+    check = script.index('clean_param("vi", PARAM_LANG) !== "vi"')
+    translation = script.index('!get_string_manager()->translation_exists("vi")')
+    provision = script.index("infra/dev/provision_moodle.php")
+    import_course = script.index("local/aitutor/cli/import_course.php")
+    assert upgrade < purge < check < translation < provision < import_course
+
+
+@pytest.mark.parametrize("check_exit", [0, 1])
+def test_demo_stops_before_provision_if_vietnamese_check_fails(tmp_path, check_exit):
+    shell = shutil.which("sh")
+    if shell is None:
+        pytest.skip("POSIX shell required to run the demo setup commands")
+
+    script = DEMO_SETUP.read_text(encoding="utf-8")
+    shell_options = script.splitlines()[1]
+    setup = script.split("\nesac\n", 1)[1].split("\ncourse_id=", 1)[0]
+    (tmp_path / "infra/dev").mkdir(parents=True)
+    (tmp_path / "infra/dev/provision_moodle.php").touch()
+    stub_commands = """
+work_dir=.
+compose() {
+    [ "$1 $2 $3 $4 $5 $6" = 'exec -T --user www-data moodle php' ] || return 2
+    case "${7:-}" in
+        */upgrade.php) echo upgrade ;;
+        */purge_caches.php) echo purge ;;
+        -r) echo check; return "$check_exit" ;;
+        '') echo provision >&2 ;;
+        *) return 2 ;;
+    esac
+}
+"""
+    commands = f"{shell_options}\ncheck_exit={check_exit}\n{stub_commands}{setup}\n"
+    result = subprocess.run(
+        [shell, "-s"],
+        input=commands.encode(),
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == check_exit, result.stderr.decode(errors="replace")
+    assert result.stdout.splitlines() == [b"upgrade", b"purge", b"check"]
+    assert result.stderr.splitlines() == ([b"provision"] if check_exit == 0 else [])

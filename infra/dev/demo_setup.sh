@@ -71,6 +71,16 @@ case "$installed" in
     *) printf '%s\n' 'Không xác định được trạng thái cài đặt Moodle.' >&2; exit 1 ;;
 esac
 compose exec -T --user www-data moodle php /var/www/html/admin/cli/upgrade.php --non-interactive
+# A reused moodledata volume may still cache the list from before vi was installed.
+compose exec -T --user www-data moodle php /var/www/html/admin/cli/purge_caches.php
+compose exec -T --user www-data moodle php -r '
+    define("CLI_SCRIPT", true);
+    require "/var/www/html/config.php";
+    if (clean_param("vi", PARAM_LANG) !== "vi" || !get_string_manager()->translation_exists("vi")) {
+        fwrite(STDERR, "Moodle chưa nhận diện gói tiếng Việt (vi) sau khi xoá cache.\n");
+        exit(1);
+    }
+'
 compose exec -T --user www-data moodle php < infra/dev/provision_moodle.php > "$work_dir/provision"
 course_id=$("$python_bin" infra/dev/demo_files.py save-token "$work_dir/provision")
 rm -- "$work_dir/provision"

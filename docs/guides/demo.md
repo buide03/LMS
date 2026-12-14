@@ -72,3 +72,15 @@ bước build kiểm tra thêm SHA-256 của chính gói đã tải.
   giữ nguyên, và ingest báo không thêm chunk khi export giống lần đầu.
 - Dùng `make logs` để xem lỗi và `make down` để dừng dịch vụ. Volume giữ dữ liệu
   Moodle, PostgreSQL và cache mô hình qua các lần khởi động lại.
+
+## Khắc phục sự cố
+
+Nếu trang `/login/index.php` bật hộp thoại `invalidparameter`, volume `moodledata`
+cũ có thể còn lưu danh sách ngôn ngữ từ trước khi có gói `vi`. Chạy lại `make demo`.
+Sau khi nâng cấp, script xoá cache Moodle bằng tài khoản `www-data` và kiểm tra
+Moodle nhận diện `vi` trước khi cấu hình và nhập khoá học.
+
+Nếu `make demo` báo «Moodle chưa nhận diện gói tiếng Việt (vi) sau khi xoá cache»,
+kiểm tra `www-data` có quyền đọc `/opt/moodle-lang/vi/langconfig.php` trong container
+Moodle và `$CFG->langotherroot` trỏ tới `/opt/moodle-lang`. Sau khi sửa, chạy lại
+`make demo`.
