@@ -543,7 +543,7 @@ final class course_importer_test extends \advanced_testcase {
             $this->assertSame($modulesbefore, $DB->count_records('course_modules', ['course' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_lesson_map', ['courseid' => $course->id]));
             $this->assertFalse($DB->record_exists('local_aitutor_kc', ['courseid' => $course->id]));
-            $this->assertFalse($DB->record_exists('local_aitutor_question_src'));
+            $this->assertSame(0, $DB->count_records('local_aitutor_question_src'));
             $this->assertFileDoesNotExist($directory . '/moodle_map.json');
         }
     }
