@@ -198,13 +198,29 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 - Cuối phiên: `writer.py` gọi Claude effort `low`, structured output `{summary ≤ 80 từ, proposed_memories[]}` → qua cùng validator.
 - Hằng tuần: `consolidator.py` gộp trùng; `preference` hết hạn 90 ngày; `session_summary` > 30 ngày → `archived`; misconception `open` không thấy lại 60 ngày → `archived`.
 
+### 4.2b Bản ghi phiên có cấu trúc `tutor_session` (bổ sung 2026-12-14)
+Tutor phải **nhớ những gì học sinh đã trao đổi**, và agent của giáo viên phải **tổng hợp được theo từng học sinh**. Một đoạn tóm tắt văn xuôi không đủ cho việc này, nên cuối mỗi phiên `writer.py` ghi một dòng vào `aitutor.tutor_session`:
+
+| Nhóm | Cột | Nguồn |
+|---|---|---|
+| Khoá | `session_id` (PK, cùng hash với `TurnAudit`), `userid`, `courseid`, `started_at`, `ended_at` | code |
+| Phạm vi | `cmids[]`, `lesson_ids[]`, `trace_ids[]` | code, từ `agent_trace` (08) |
+| Số đếm | `turns`, `duration_s`, `max_hint_level`, `answer_seeking_blocked`, `escalations`, `off_topic_turns` | **code**, tổng hợp từ `agent_trace` (không qua LLM) |
+| Diễn giải | `summary` (≤ 80 từ, trung tính), `topics[{kc_code, asked_about ≤ 120 ký tự, understanding: understood\|partial\|not_yet\|unknown}]`, `needs_teacher_attention{flag, reason_code: persistent_struggle\|wellbeing\|content_error\|disengaged\|none}` | LLM (`memory_writer`, effort `low`, structured output strict) |
+
+- Đầu vào của writer là các lượt chat của phiên **đã redact PII**, không có tên học sinh. Writer cũng đề xuất `misconception` / `preference` / `goal`, và các đề xuất này đi qua **validator** (4.2) trước khi vào `student_memory`.
+- Validator của bản ghi phiên: `kc_code` phải thuộc course, nếu không thì bỏ topic đó; độ dài đúng giới hạn; không có PII. Writer lỗi hoặc refusal thì **vẫn ghi phần số đếm** do code tính, còn `summary = null` và `writer_status = failed`.
+- Idempotent theo `session_id`: chạy lại thì cập nhật, không nhân đôi. Phiên kết thúc khi không hoạt động 20 phút hoặc vượt 40 lượt (4.2).
+
 ### 4.3 Đọc
-- Đầu phiên: `context_builder` dựng `<student_profile>` (mục 1.2).
+- Đầu phiên: `context_builder` dựng `<student_profile>` (mục 1.2), gồm hiểu lầm đang `open`, **tóm tắt 3 phiên gần nhất** (`tutor_session.summary` + `topics` có `understanding ≠ understood`), mastery các KC của bài hiện tại, sở thích học. Tổng ≤ ~800 token, cắt theo độ mới. Nhờ vậy Tutor nhớ học sinh đã hỏi gì và còn vướng ở đâu.
 - Khi cần thêm: tool `recall_student_memory`.
 
 ### 4.4 Quyền & minh bạch
 - Giáo viên (capability `local/aitutor:managememory`) xem/sửa/xoá memory của học sinh trong lớp.
 - Học sinh xem trang "AI nhớ gì về em" (tóm tắt, không hiển thị evidence nội bộ) và yêu cầu xoá.
+- **Minh bạch:** widget hiển thị một dòng cố định "Trợ giảng AI ghi nhớ những gì bạn đã hỏi để hỗ trợ tốt hơn; thầy cô xem được bản tóm tắt."
+- **Giáo viên** mặc định xem `tutor_session` (tóm tắt, topic, số đếm) và memory. Chỉ xem **chat thô** trong 2 trường hợp: mẫu duyệt ngẫu nhiên 5% (G5) hoặc ca có `escalate_to_teacher`.
 
 ## 5. Guardrails
 

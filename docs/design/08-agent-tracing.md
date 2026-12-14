@@ -35,6 +35,10 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `input_tokens`, `output_tokens`, `cache_read_tokens` | bigint | tổng của mọi lời gọi LLM trong lượt |
 | `cost_usd_est` | numeric(18,9) | tổng |
 | `guard_flags` | jsonb | danh sách rule đã kích hoạt |
+| `kc_codes` | jsonb | KC của lượt, **do code suy ra**: KC của bài hiện tại ∪ `kc_codes` của chunk RAG đã dùng ∪ tham số `kc_code` của tool. Dùng để gom theo học sinh × KC |
+| `hint_level` | int null | bậc gợi ý của lượt (exercise) |
+| `answer_seeking_blocked` | bool | lượt bị chặn đưa đáp án (tool trả `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, leak_judge chặn hoặc output_guard fallback vì lộ đáp án) |
+| `escalated` | bool | có gọi `escalate_to_teacher` |
 
 ### `agent_span`: mỗi bước một dòng
 | Cột | Kiểu | Ghi chú |
@@ -90,6 +94,11 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 - `prune --older-than 90d [--dry-run]`.
 
 Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùng chung bảng này.
+
+## 5b. Tổng hợp theo học sinh (đầu vào cho agent của giáo viên, 04)
+- View SQL `aitutor.v_student_tutor_daily(userid, courseid, day, sessions, turns, kc_codes, answer_seeking_blocked, escalations, off_topic_turns, p95_duration_ms, cost_usd_est)`, dựng từ `agent_trace`.
+- `memory.writer` (03 §4.2b) đọc `agent_trace` theo `session_id` để tính phần số đếm của `tutor_session`.
+- Agent thống kê **chỉ đọc** view này, `tutor_session`, `student_memory` và `kc_mastery`. Nó không đọc `agent_span` và không đọc chat thô.
 
 ## 6. Eval dùng trace
 `evals` lưu `trace_id` của từng ca. Báo cáo eval có cột `trace_id` cho ca fail, để mở bằng `trace show` (ví dụ: ca gọi đúng tool nhưng judge chấm sai nội dung).

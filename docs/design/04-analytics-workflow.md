@@ -23,7 +23,7 @@ Code: `src/lms/agent/analytics/`, `src/lms/agent/notify/`. Eval: [06-evals.md](0
 | 1 | `acquire_lock` | Khoá Redis + bản ghi `analytics_run(course, run_date, run_type)` unique | Không có run trùng đang chạy/đã `completed` |
 | 2 | `snapshot_data` | Chốt cửa sổ thời gian; đọc log Moodle, quiz attempts, completion, Book views, chat Tutor vào bảng snapshot của run | Đủ mọi nguồn; log mới nhất < 2 giờ |
 | 3 | `validate_data_quality` | So số HS enrol vs có dữ liệu; attempt mồ côi; mốc thời gian lệch | Thiếu > 5% → dừng + báo admin |
-| 4 | `compute_metrics` | Theo HS: % bài đã đọc/hoàn thành, số lượt luyện, độ chính xác & mastery theo KC, ngày không hoạt động, xu hướng 7 ngày, số lần nhờ Tutor, số escalate | Bất biến: 0 ≤ % ≤ 100; tổng khớp; không NaN |
+| 4 | `compute_metrics` | Theo HS: % bài đã đọc/hoàn thành, số lượt luyện, độ chính xác & mastery theo KC, ngày không hoạt động, xu hướng 7 ngày, **chỉ số tương tác Trợ giảng AI (§4b)**, số escalate | Bất biến: 0 ≤ % ≤ 100; tổng khớp; không NaN |
 | 5 | `apply_rules` | Chạy `rules.yaml` → alert ứng viên `{alert_key, student, rule, severity, metrics_used}` | HS có < `min_data_points` → không alert, ghi "chưa đủ dữ liệu" |
 | 6 | `dedupe_with_memory` | So `alert_history` | Cùng `alert_key` trong cooldown (mặc định 3 ngày) và không xấu đi → bỏ |
 | 7 | `resolve_recipients` | GV từ role `editingteacher`/`teacher` của course (Moodle WS) + kênh đã liên kết + `teacher_preferences` | Mỗi alert ≥ 1 GV hợp lệ; HS thuộc course của GV; không có → dừng |
@@ -66,6 +66,52 @@ rules:
     severity: warning
 ```
 Ngưỡng theo course có thể ghi đè trong `teacher_preferences` (chỉ khi GV đồng ý).
+
+## 4b. Tương tác với Trợ giảng AI theo từng học sinh (bổ sung 2026-12-14)
+**Nguồn** (bước 2 `snapshot_data`): `v_student_tutor_daily` và `agent_trace` (08 §5b), `tutor_session` (03 §4.2b), `student_memory` (misconception `open`), `kc_mastery`. Không đọc chat thô.
+
+**Chỉ số theo học sinh**, đều tính bằng code, cửa sổ 7 ngày:
+
+| `metric_key` | Ý nghĩa |
+|---|---|
+| `tutor_sessions_7d`, `tutor_turns_7d`, `tutor_active_days_7d` | mức dùng Trợ giảng AI |
+| `tutor_top_kcs` | 3 KC được hỏi nhiều nhất (theo số lượt) |
+| `tutor_not_yet_kcs` | KC có `understanding = not_yet` ở ≥ 1 phiên và chưa có phiên sau `understood` |
+| `open_misconceptions` | danh sách `{kc_code, description}` đang `open` (đã qua validator, không PII) |
+| `answer_seeking_blocked_7d` | số lượt bị chặn vì đòi đáp án khi đang làm bài |
+| `max_hint_level_7d` | bậc gợi ý cao nhất đã phải dùng |
+| `help_then_correct_rate` | tỉ lệ câu làm đúng ở lần thử ngay sau khi được Tutor giảng lại |
+| `tutor_needs_attention` | phiên có `needs_teacher_attention.flag = true` (kèm `reason_code`) |
+
+**Luật bổ sung** (`rules.yaml`):
+```yaml
+  - id: stuck_with_tutor
+    when: kc in tutor_not_yet_kcs and kc.p_mastery < 0.5 and kc.tutor_sessions_7d >= 2
+    severity: warning
+    group_by: kc
+  - id: persistent_misconception
+    when: misconception.open_days >= 7 and misconception.seen_again
+    severity: warning
+  - id: answer_seeking
+    when: answer_seeking_blocked_7d >= 3
+    severity: info
+  - id: tutor_flagged_attention
+    when: tutor_needs_attention and reason_code != wellbeing   # wellbeing đã đi realtime_alert
+    severity: warning
+```
+
+**Báo cáo:**
+- `ClassReport.students_needing_attention[].evidence` được dùng các `metric_key` ở trên.
+- Thêm `common_misconceptions` tổng hợp từ `open_misconceptions` của cả lớp.
+- LLM nhận `topics` và `description` đã ẩn danh. Grounding (§6) kiểm mọi KC và hiểu lầm được nhắc tới phải có trong đầu vào.
+
+**Tổng hợp từng học sinh theo yêu cầu**, run_type `student_digest`: `lms-analytics student --course <id> --student <userid> [--days 30]`. Lệnh sinh 1 email cho giáo viên phụ trách, đi qua đúng workflow 14 bước (fail-closed, grounding, shadow/live). Nội dung email:
+- tóm tắt tiến bộ;
+- các KC đã hỏi Tutor và mức hiểu;
+- hiểu lầm đang mở;
+- mastery;
+- gợi ý can thiệp;
+- link Moodle.
 
 ## 5. Bước `generate_report`
 
@@ -134,7 +180,8 @@ Vòng phản hồi: nút Telegram/Email `✅ Đã xử lý` → `acknowledged` +
 ## 8. Kênh thông báo (`notify/`)
 - **Outbox pattern**: `notification_outbox(id, run_id, teacher_id, channel, alert_key, payload, idempotency_key UNIQUE, status: queued|sent|failed|suppressed, attempts, last_error, sent_at)`.
 - **Email**: SMTP (TLS); digest HTML; link về trang báo cáo Moodle.
-- **Telegram**: bot; GV liên kết bằng `/start <mã 1 lần>` sinh trong Moodle (hết hạn 15 phút) → lưu `chat_id`; tin có inline keyboard phản hồi.
+- **Telegram**: *hoãn* — người dùng chọn **chỉ Email** (2026-12-14). Giữ interface `Channel` để thêm sau.
+- **Email khi chưa cấu hình SMTP**: backend `file` ghi `.eml` ra thư mục local (demo/test); test không gửi mail thật.
 - **Zalo**: Official Account + ZNS template đã duyệt (P2, issue #31).
 - Nội dung trên Telegram/Zalo chỉ là **tóm tắt + link Moodle** (chi tiết cần đăng nhập).
 
