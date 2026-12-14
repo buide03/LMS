@@ -302,12 +302,14 @@ final class escalation {
                 'escapedurl' => $url->out(true),
             ];
             // Moodle cast the old moodle_url object to an HTML-escaped string before storing it.
-            if ($DB->record_exists_select(
-                'notifications',
-                'component = :component AND eventtype = :eventtype AND useridto = :useridto
+            if (
+                $DB->record_exists_select(
+                    'notifications',
+                    'component = :component AND eventtype = :eventtype AND useridto = :useridto
                  AND contexturl IN (:url, :escapedurl)',
-                $match,
-            )) {
+                    $match,
+                )
+            ) {
                 continue;
             }
 
