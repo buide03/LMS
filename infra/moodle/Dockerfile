@@ -9,4 +9,20 @@ RUN set -eux; \
     rm /tmp/moodle.tgz; \
     echo 'max_input_vars=5000' > "$PHP_INI_DIR/conf.d/moodle.ini"
 
+ARG MOODLE_VI_SHA256
+# Check the rolling language pack against Moodle's manifest before extraction.
+RUN set -eu; \
+    curl -fsSL --retry 3 https://download.moodle.org/langpack/4.5/languages.md5 -o /tmp/languages.md5; \
+    md5="$(awk -F, '$1 == "vi" { sub(/\r$/, "", $2); print $2; exit }' /tmp/languages.md5)"; \
+    curl -fsSL --retry 3 https://download.moodle.org/download.php/direct/langpack/4.5/vi.zip -o /tmp/vi.zip; \
+    printf '%s  %s\n' "$md5" /tmp/vi.zip | md5sum -c -; \
+    if [ -n "${MOODLE_VI_SHA256:-}" ]; then \
+        printf '%s  %s\n' "$MOODLE_VI_SHA256" /tmp/vi.zip | sha256sum -c -; \
+    fi; \
+    mkdir -p /opt/moodle-lang; \
+    php -r '$zip = new ZipArchive(); exit($zip->open("/tmp/vi.zip") === true && $zip->extractTo("/opt/moodle-lang") ? 0 : 1);'; \
+    test -r /opt/moodle-lang/vi/langconfig.php; \
+    chmod -R a+rX /opt/moodle-lang; \
+    rm /tmp/vi.zip /tmp/languages.md5
+
 COPY config.php /var/www/html/config.php

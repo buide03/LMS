@@ -1,4 +1,11 @@
 <?php
+/**
+ * Moodle configuration for the Compose stack.
+ *
+ * @package    core
+ * @copyright  2026 LMS
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
 
 unset($CFG);
 $CFG = new stdClass();
@@ -15,5 +22,8 @@ $CFG->dboptions = [];
 $CFG->wwwroot = getenv('MOODLE_URL');
 $CFG->dataroot = '/var/www/moodledata';
 $CFG->directorypermissions = 0700;
+$CFG->langotherroot = '/opt/moodle-lang';
+$CFG->lang = 'vi';
+$CFG->autolang = false;
 
 require_once __DIR__ . '/lib/setup.php';

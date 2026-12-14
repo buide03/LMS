@@ -33,6 +33,9 @@ Hệ thống học tập Toán THCS xây trên Moodle, gồm:
 
 ## Chạy local
 
+Để dựng Moodle tiếng Việt với khoá Toán THCS – Ôn tập tổng hợp và Trợ giảng AI, xem
+[hướng dẫn `make demo`](docs/guides/demo.md).
+
 Cần Python 3.12, `uv` và GNU make. Để chạy đủ 5 dịch vụ, cần thêm Docker với plugin Docker Compose.
 Chạy từ thư mục gốc của repo. Dùng `cp .env.example .env` trên Linux hoặc Git Bash, hoặc
 `Copy-Item .env.example .env` trên PowerShell. Đổi các giá trị mẫu trong `.env` nếu cần.
