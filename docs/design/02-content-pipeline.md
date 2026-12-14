@@ -21,6 +21,7 @@ uv run lms-content kc        --book <book_id> [--lesson <id>] [--sync]  # B6
 uv run lms-content questions --book <book_id> [--lesson <id>] [--sync] [--cross-check]  # B7
 uv run lms-content repair-latex --book <book_id>      # sửa JSON đã lưu của B6 và B7
 uv run --group review lms-content review              # B8: mở Streamlit
+uv run lms-content review-backfill --book <book_id> [--dry-run]  # B8: gắn hash cho bản duyệt cũ
 uv run lms-content export    --book <book_id> [--lesson <id>]           # B9
 uv run lms-content status    --book <book_id>          # tiến độ từng bước, chi phí
 ```
@@ -164,6 +165,8 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - Màn **Câu hỏi** có cột “Kiểm chéo”, hiển thị đáp án lần hai và có bộ lọc chỉ lấy `agree=false`. Kiểm chéo so hai kết quả AI ban đầu. Giáo viên có thể sửa hoặc xác nhận lời giải AI để ghi nguồn `teacher_review` và đánh dấu đã kiểm đáp án khi duyệt.
 - `review/loader.py` đọc đầu ra đã sinh theo schema, gồm các mã câu có hậu tố tách ý như `Q001a`. `review/store.py` lưu bản sửa, quyết định `draft | approved | rejected` và `source_hash` vào `review_item` trong `review/review.sqlite`. `source_hash` là SHA-256 của JSON UTF-8 đã sắp xếp khóa từ payload sinh tự động tại thời điểm lưu, hoặc của `null` cho bộ KC do giáo viên tạo khi chưa có đề xuất. Store thêm cột này vào SQLite cũ khi mở. Mỗi quyết định lưu cùng hash vào `review_history` trong cùng giao dịch.
 - Khi hash nguồn hiện tại khác hash đã lưu hoặc bản ghi cũ chưa có hash, trạng thái hiệu lực là `stale` và không còn xác nhận đã kiểm đáp án. `effective()` trả dữ liệu sinh hiện tại, giao diện hiển thị “Nội dung nguồn đã thay đổi – cần duyệt lại” và lịch sử giữ quyết định cũ. Readiness chỉ tính các phê duyệt có hash còn khớp. Các tệp trong `work/` chỉ đọc.
+- `review-backfill --book <book_id>` gắn hash của nguồn sinh hiện tại cho các bản duyệt trước #56 còn `source_hash IS NULL` của sách đã chọn. Lệnh giữ nguyên trạng thái, nội dung đã sửa, người duyệt và xác nhận đáp án. Mỗi dòng cập nhật có thêm một mục lịch sử với người ghi `system:backfill` và ghi chú “Gắn hash nguồn cho bản duyệt trước #56”.
+- Lệnh đếm số dòng cập nhật theo loại, số dòng thiếu nguồn và số dòng đã có hash. Các dòng thiếu nguồn giữ nguyên. Cập nhật và ghi lịch sử cùng một giao dịch `BEGIN IMMEDIATE`, hoàn tác toàn bộ khi có lỗi. Chạy lại trên cùng dữ liệu cập nhật 0 dòng. `--dry-run` chỉ đọc và in thống kê dự kiến.
 - Mã mục duyệt là `<book_id>:pNNNN` cho `page`, mã bài cho `lesson_tree` và `kc_set`, mã câu cho `question`. Store yêu cầu tên người duyệt cho mọi phê duyệt và yêu cầu `answer_checked=true` cho câu `ai_generated` hoặc `needs_verification=true`.
 - Màn **Tổng quan** hiển thị tiến độ từng chương và bài cùng lý do còn chờ. `review/readiness.py` dùng ranh giới hiệu lực của bài. Bài sẵn sàng export khi mọi trang trong khoảng, cấu trúc bài và bộ KC đã duyệt và có ít nhất một câu được duyệt. `practice` và `chapter_review` được miễn duyệt bộ KC. Độ tin cậy của từng lời giải được kiểm tra khi xuất.
 

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -60,12 +61,39 @@ class ReviewItem:
         return SCHEMAS[self.item_type].model_validate_json(self.payload_json)
 
 
+@dataclass(frozen=True)
+class BackfillResult:
+    by_type: Counter[ItemType]
+    missing_source: int
+    already_hashed: int
+
+
 def requires_answer_check(question: QuestionItem) -> bool:
     return question.answer_source == "ai_generated" or question.needs_verification
 
 
 def _item_from_row(row: tuple) -> ReviewItem:
     return ReviewItem(*row[:-2], bool(row[-2]), row[-1])
+
+
+def _source_hash(source: Payload | None) -> str:
+    value = source.model_dump(mode="json") if source is not None else None
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _has_source_hash(db: sqlite3.Connection, table: str) -> bool:
+    return any(
+        row[1] == "source_hash" for row in db.execute(f"PRAGMA table_info({table})")
+    )
+
+
+def _ensure_source_hash_columns(db: sqlite3.Connection) -> None:
+    for table in ("review_item", "review_history"):
+        if not _has_source_hash(db, table):
+            db.execute(f"ALTER TABLE {table} ADD COLUMN source_hash TEXT")
 
 
 class ReviewStore:
@@ -83,10 +111,7 @@ class ReviewStore:
                 f"CREATE TABLE IF NOT EXISTS review_history ({REVIEW_COLUMNS},"
                 " id INTEGER PRIMARY KEY)"
             )
-            for table in ("review_item", "review_history"):
-                columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-                if "source_hash" not in columns:
-                    db.execute(f"ALTER TABLE {table} ADD COLUMN source_hash TEXT")
+            _ensure_source_hash_columns(db)
             db.execute(
                 "CREATE INDEX IF NOT EXISTS review_history_item"
                 " ON review_history (item_type, item_id)"
@@ -113,12 +138,69 @@ class ReviewStore:
         return self._current_decision(item) if item else None
 
     def source_hash(self, item_type: ItemType, item_id: str) -> str:
-        source = self.sources.generated.get((item_type, item_id))
-        value = source.model_dump(mode="json") if source is not None else None
-        encoded = json.dumps(
-            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        )
-        return sha256(encoded.encode("utf-8")).hexdigest()
+        return _source_hash(self.sources.generated.get((item_type, item_id)))
+
+    @staticmethod
+    def backfill_source_hashes(
+        path: Path, sources: ReviewSources, *, dry_run: bool = False
+    ) -> BackfillResult:
+        """Attach current source hashes to legacy decisions and audit each change."""
+        book_id = sources.book_id
+        mode = "ro" if dry_run else "rw"
+        by_type: Counter[ItemType] = Counter()
+        missing_source = already_hashed = 0
+        candidates: list[tuple[ItemType, str]] = []
+        with (
+            closing(
+                sqlite3.connect(f"{path.absolute().as_uri()}?mode={mode}", uri=True)
+            ) as db,
+            db,
+        ):
+            db.execute("BEGIN" if dry_run else "BEGIN IMMEDIATE")
+            has_hash = (
+                "source_hash IS NOT NULL"
+                if _has_source_hash(db, "review_item")
+                else "0"
+            )
+            rows = db.execute(
+                f"SELECT item_type, item_id, {has_hash} FROM review_item"
+                " WHERE substr(item_id, 1, ?) = ? ||"
+                " CASE WHEN item_type = 'page' THEN ':' ELSE '.' END",
+                (len(book_id) + 1, book_id),
+            )
+            for item_type, item_id, already_set in rows:
+                key = (item_type, item_id)
+                if already_set:
+                    already_hashed += 1
+                elif key not in sources.generated:
+                    missing_source += 1
+                else:
+                    candidates.append(key)
+                    by_type[item_type] += 1
+
+            if candidates and not dry_run:
+                _ensure_source_hash_columns(db)
+                timestamp = datetime.now(UTC).isoformat()
+                for key in candidates:
+                    db.execute(
+                        "UPDATE review_item SET source_hash = ?"
+                        " WHERE item_type = ? AND item_id = ?",
+                        (_source_hash(sources.generated[key]), *key),
+                    )
+                    db.execute(
+                        f"INSERT INTO review_history ({FIELDS})"
+                        " SELECT item_type, item_id, status, payload_json, ?, ?, ?,"
+                        " answer_checked, source_hash FROM review_item"
+                        " WHERE item_type = ? AND item_id = ?",
+                        (
+                            "system:backfill",
+                            timestamp,
+                            "Gắn hash nguồn cho bản duyệt trước #56",
+                            *key,
+                        ),
+                    )
+
+        return BackfillResult(by_type, missing_source, already_hashed)
 
     def _current_decision(self, item: ReviewItem) -> ReviewItem:
         if item.source_hash == self.source_hash(item.item_type, item.item_id):

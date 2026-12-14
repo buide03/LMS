@@ -3,8 +3,10 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -12,6 +14,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from lms.content import cli
+from lms.content.export.lesson_pack import run_export
 from lms.content.review.editing import (
     SectionEdit,
     edit_kcs,
@@ -219,6 +222,160 @@ def test_legacy_approval_is_stale_after_sqlite_migration(review_store):
     assert legacy.source_hash is None
     assert legacy.payload == edited
     assert current == approved
+
+
+@pytest.fixture
+def backfill_cli(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli, "get_settings", lambda: SimpleNamespace(lms_data_dir=tmp_path)
+    )
+
+    def invoke(*options):
+        return CliRunner().invoke(
+            cli.app, ["review-backfill", "--book", BOOK_ID, *options]
+        )
+
+    return invoke
+
+
+def test_backfill_restores_legacy_review_and_export(
+    review_store, tmp_path, backfill_cli
+):
+    store = review_store
+    for page in (1, 2):
+        store.approve("page", page_id(BOOK_ID, page), reviewer=REVIEWER)
+    store.approve("lesson_tree", LESSON_ID, reviewer=REVIEWER)
+    store.approve("kc_set", LESSON_ID, reviewer=REVIEWER)
+    question = store.sources.questions[LESSON_ID][0]
+    ref = question.question_id
+    edited = question.model_copy(update={"stem_md": "Đề bài đã được giáo viên sửa."})
+    approved = store.approve(
+        "question",
+        ref,
+        reviewer=REVIEWER,
+        payload=edited,
+        answer_checked=True,
+        note="Đã đối chiếu",
+    )
+    markdown = store.sources.work / "lessons" / LESSON_ID / "lesson.md"
+    markdown.parent.mkdir(parents=True)
+    markdown.write_text(
+        f"# Bài 1\n\n## Hệ phương trình {{#{SECTION}}}\n\nNội dung.", encoding="utf-8"
+    )
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("UPDATE review_item SET source_hash = NULL")
+        db.execute("UPDATE review_history SET source_hash = NULL")
+
+    assert store.get("question", ref).status == "stale"
+    assert store.effective("question", ref) == question
+    assert LESSON_ID in run_export(tmp_path, BOOK_ID, lesson_id=LESSON_ID).skipped
+
+    result = backfill_cli()
+    assert result.exit_code == 0, result.output
+    assert (
+        "Đã gắn hash cho 5 dòng (page=2, lesson_tree=1, kc_set=1, question=1)"
+        in result.output
+    )
+    assert store.get("question", ref) == approved
+    assert store.effective("question", ref) == edited
+    legacy, audit = store.history("question", ref)
+    assert legacy == replace(approved, source_hash=None)
+    assert audit == replace(
+        approved,
+        reviewer="system:backfill",
+        updated_at=audit.updated_at,
+        note="Gắn hash nguồn cho bản duyệt trước #56",
+    )
+    assert run_export(tmp_path, BOOK_ID, lesson_id=LESSON_ID).exported == [LESSON_ID]
+    xml_path = tmp_path / "export" / BOOK_ID / "moodle" / f"{LESSON_ID}.xml"
+    assert edited.stem_md in xml_path.read_text(encoding="utf-8")
+
+    before = store.path.read_bytes()
+    rerun = backfill_cli()
+    assert rerun.exit_code == 0, rerun.output
+    assert "Đã gắn hash cho 0 dòng" in rerun.output
+    assert "Bỏ qua 5 dòng đã có hash" in rerun.output
+    assert store.path.read_bytes() == before
+
+
+def test_backfill_limits_changes_to_legacy_rows_with_sources(
+    review_store, tmp_path, backfill_cli
+):
+    store = review_store
+    recovered = store.save("page", page_id(BOOK_ID, 1), "rejected", reviewer=REVIEWER)
+    missing = store.approve("page", page_id(BOOK_ID, 2), reviewer=REVIEWER)
+    hashed = store.approve("page", page_id(BOOK_ID, 3), reviewer=REVIEWER)
+    other_book = f"{BOOK_ID}-extra"
+    other_work = tmp_path / "work" / other_book
+    (other_work / "ocr").mkdir(parents=True)
+    (other_work / "ocr" / "p0001.json").write_bytes(
+        (store.sources.work / "ocr" / "p0001.json").read_bytes()
+    )
+    other_store = ReviewStore(store.path, ReviewSources(other_work))
+    other = other_store.approve("page", page_id(other_book, 1), reviewer=REVIEWER)
+    (store.sources.work / "ocr" / "p0002.json").unlink()
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute(
+            "UPDATE review_item SET source_hash = NULL WHERE item_id != ?",
+            (hashed.item_id,),
+        )
+
+    result = backfill_cli()
+    assert result.exit_code == 0, result.output
+    assert "Đã gắn hash cho 1 dòng" in result.output
+    assert "Thiếu nguồn 1 dòng. Bỏ qua 1 dòng đã có hash" in result.output
+    assert store.get("page", recovered.item_id) == recovered
+    assert store.get("page", hashed.item_id) == hashed
+    assert store.history("page", hashed.item_id) == [hashed]
+    for untouched in (missing, other):
+        assert store.get("page", untouched.item_id) == replace(
+            untouched, status="stale", source_hash=None
+        )
+        assert store.history("page", untouched.item_id) == [untouched]
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_backfill_against_unmigrated_db(review_store, backfill_cli, dry_run):
+    store = review_store
+    ref = page_id(BOOK_ID, 1)
+    approved = store.approve("page", ref, reviewer=REVIEWER)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("ALTER TABLE review_item DROP COLUMN source_hash")
+        db.execute("ALTER TABLE review_history DROP COLUMN source_hash")
+    before = store.path.read_bytes()
+
+    result = backfill_cli(*(["--dry-run"] if dry_run else []))
+    assert result.exit_code == 0, result.output
+    if dry_run:
+        assert "Chạy thử, sẽ gắn hash cho 1 dòng" in result.output
+        assert store.path.read_bytes() == before
+    else:
+        assert "Đã gắn hash cho 1 dòng" in result.output
+        assert store.get("page", ref) == approved
+        assert len(store.history("page", ref)) == 2
+
+
+def test_backfill_rolls_back_updates_and_history_on_write_failure(
+    review_store, backfill_cli
+):
+    store = review_store
+    for page in (1, 2):
+        store.approve("page", page_id(BOOK_ID, page), reviewer=REVIEWER)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("ALTER TABLE review_item DROP COLUMN source_hash")
+        db.execute("ALTER TABLE review_history DROP COLUMN source_hash")
+        db.execute(
+            "CREATE TRIGGER block_second_history BEFORE INSERT ON review_history"
+            " WHEN EXISTS (SELECT 1 FROM review_history WHERE reviewer = 'system:backfill')"
+            " BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END"
+        )
+    before = store.path.read_bytes()
+
+    result = backfill_cli()
+
+    assert result.exit_code == 1
+    assert "Không thể đọc hoặc ghi cơ sở dữ liệu duyệt" in result.stderr
+    assert store.path.read_bytes() == before
 
 
 def test_store_rejects_bad_status_identity_and_payload(review_store):
