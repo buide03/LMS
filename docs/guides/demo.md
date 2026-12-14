@@ -42,9 +42,9 @@ Script lưu token REST và mật khẩu học sinh trong `.env` (UTF-8, không B
 `moodle_map.json` trong `data/export/<DEMO_BOOK>/`. Ở lần chạy lại với cùng export, khoá học,
 tài khoản và token được dùng lại, và ingest giữ lại các chunk có nội dung giống nhau.
 
-Image tải gói `vi` cho Moodle 4.5 và đối chiếu SHA-256 với bản gói chuẩn từ
-Moodle đã được kiểm bằng manifest upstream. Để cố định gói dùng khi build,
-điền SHA-256 của bản gói đã xác minh vào `MOODLE_VI_SHA256` trong `.env`.
+Khi build image, Moodle tải gói `vi` cho Moodle 4.5 qua URL tải trực tiếp và đối chiếu
+MD5 với dòng `vi` trong `languages.md5`. Nếu đặt `MOODLE_VI_SHA256` trong `.env`,
+bước build kiểm tra thêm SHA-256 của chính gói đã tải.
 
 ## Đăng nhập và thử trợ giảng
 

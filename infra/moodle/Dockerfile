@@ -10,25 +10,19 @@ RUN set -eux; \
     echo 'max_input_vars=5000' > "$PHP_INI_DIR/conf.d/moodle.ini"
 
 ARG MOODLE_VI_SHA256
-# Moodle publishes a rolling pack and an MD5 manifest at its canonical location.
+# Check the rolling language pack against Moodle's manifest before extraction.
 RUN set -eu; \
-    pack_url=https://download.moodle.org/langpack/4.5; \
-    digest="${MOODLE_VI_SHA256:-}"; \
-    if [ -z "$digest" ]; then \
-        curl -fsSL --retry 3 "$pack_url/languages.md5" -o /tmp/languages.md5; \
-        md5="$(awk -F, '$1 == "vi" { print $2; exit }' /tmp/languages.md5 | tr -d '\r')"; \
-        curl -fsSL --retry 3 "$pack_url/vi.zip" -o /tmp/reference-vi.zip; \
-        printf '%s  %s\n' "$md5" /tmp/reference-vi.zip | md5sum -c -; \
-        digest="$(sha256sum /tmp/reference-vi.zip)"; \
-        digest="${digest%% *}"; \
-        rm /tmp/reference-vi.zip /tmp/languages.md5; \
-    fi; \
+    curl -fsSL --retry 3 https://download.moodle.org/langpack/4.5/languages.md5 -o /tmp/languages.md5; \
+    md5="$(awk -F, '$1 == "vi" { sub(/\r$/, "", $2); print $2; exit }' /tmp/languages.md5)"; \
     curl -fsSL --retry 3 https://download.moodle.org/download.php/direct/langpack/4.5/vi.zip -o /tmp/vi.zip; \
-    printf '%s  %s\n' "$digest" /tmp/vi.zip | sha256sum -c -; \
+    printf '%s  %s\n' "$md5" /tmp/vi.zip | md5sum -c -; \
+    if [ -n "${MOODLE_VI_SHA256:-}" ]; then \
+        printf '%s  %s\n' "$MOODLE_VI_SHA256" /tmp/vi.zip | sha256sum -c -; \
+    fi; \
     mkdir -p /opt/moodle-lang; \
     php -r '$zip = new ZipArchive(); exit($zip->open("/tmp/vi.zip") === true && $zip->extractTo("/opt/moodle-lang") ? 0 : 1);'; \
     test -r /opt/moodle-lang/vi/langconfig.php; \
     chmod -R a+rX /opt/moodle-lang; \
-    rm /tmp/vi.zip
+    rm /tmp/vi.zip /tmp/languages.md5
 
 COPY config.php /var/www/html/config.php
