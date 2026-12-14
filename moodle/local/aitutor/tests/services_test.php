@@ -12,7 +12,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * Tests for the web service definitions.
@@ -26,7 +26,7 @@
 namespace local_aitutor;
 
 /**
- * Checks db/services.php and db/access.php are consistent and read-only.
+ * Checks db/services.php and db/access.php are consistent.
  *
  * @package    local_aitutor
  * @category   test
@@ -49,9 +49,9 @@ final class services_test extends \advanced_testcase {
     }
 
     /**
-     * The restricted agent service contains only its read-only functions.
+     * The restricted agent service contains the approved agent functions.
      */
-    public function test_functions_are_read_only_and_in_service(): void {
+    public function test_functions_are_restricted_to_the_agent_service(): void {
         [$functions, $services] = $this->load_services();
 
         $expected = [
@@ -59,6 +59,7 @@ final class services_test extends \advanced_testcase {
             'local_aitutor_get_attempt_detail',
             'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
+            'local_aitutor_notify_teachers',
         ];
         $this->assertEqualsCanonicalizing([...$expected, 'local_aitutor_get_token'], array_keys($functions));
 
@@ -75,7 +76,7 @@ final class services_test extends \advanced_testcase {
 
         foreach ($service['functions'] as $name) {
             $definition = $functions[$name];
-            $this->assertSame('read', $definition['type'], $name);
+            $this->assertSame($name === 'local_aitutor_notify_teachers' ? 'write' : 'read', $definition['type'], $name);
             $this->assertFalse($definition['ajax'], $name);
             $this->assertTrue(class_exists($definition['classname']), $name);
             $info = \core_external\external_api::external_function_info($name);
@@ -100,10 +101,10 @@ final class services_test extends \advanced_testcase {
     }
 
     /**
-     * The three capabilities exist.
+     * All plugin capabilities exist.
      */
     public function test_capabilities_exist(): void {
-        foreach (['use', 'viewreports', 'manage'] as $cap) {
+        foreach (['use', 'viewreports', 'viewescalations', 'manage'] as $cap) {
             $this->assertNotNull(get_capability_info('local/aitutor:' . $cap), $cap);
         }
     }

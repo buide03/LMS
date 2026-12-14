@@ -1,14 +1,17 @@
-"""Read scoped activity and attempt data from the restricted Moodle service."""
+"""Call the restricted Moodle service for Tutor data and notifications."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, field_validator
 
 type ErrorCode = Literal["NOT_FOUND", "FORBIDDEN_SCOPE", "TIMEOUT", "INTERNAL"]
 
 
+from lms.core.config import Settings
 from lms.core.tracing import span
 
 
@@ -57,6 +60,28 @@ class AttemptDetail(BaseModel):
 
 class ReferenceSolution(BaseModel):
     solution: str | None
+
+
+EscalationReason = Literal[
+    "wellbeing_concern",
+    "persistent_struggle",
+    "content_error",
+    "inappropriate_behavior",
+]
+EscalationUrgency = Literal["normal", "high"]
+EscalationSource = Literal["guard", "tool"]
+
+
+class TeacherNotification(BaseModel, strict=True):
+    escalation_id: PositiveInt
+    notified: bool
+    retryat: int = 0
+
+    @field_validator("notified", mode="before")
+    @classmethod
+    def accept_moodle_bool(cls, value: object) -> object:
+        # Moodle serializes PARAM_BOOL as a JSON integer.
+        return bool(value) if type(value) is int and value in (0, 1) else value
 
 
 class MoodleClient:
@@ -160,3 +185,44 @@ class MoodleClient:
             cmid=cmid,
         )
         return result.solution
+
+    async def notify_teachers(
+        self,
+        *,
+        courseid: int,
+        userid: int,
+        cmid: int,
+        reason: EscalationReason,
+        urgency: EscalationUrgency,
+        summary: str,
+        excerpt: str,
+        requestid: str,
+        occurredat: int,
+        source: EscalationSource = "tool",
+    ) -> TeacherNotification:
+        return await self._call(
+            "notify_teachers",
+            TeacherNotification,
+            courseid=courseid,
+            userid=userid,
+            cmid=cmid,
+            reason=reason,
+            urgency=urgency,
+            summary=summary,
+            excerpt=excerpt,
+            requestid=requestid,
+            occurredat=occurredat,
+            source=source,
+        )
+
+
+@asynccontextmanager
+async def open_moodle(settings: Settings) -> AsyncIterator[MoodleClient]:
+    async with httpx.AsyncClient() as http:
+        token = settings.moodle_ws_token
+        yield MoodleClient(
+            http,
+            settings.moodle_url,
+            token.get_secret_value() if token else "",
+            ws_url=settings.moodle_ws_url,
+        )

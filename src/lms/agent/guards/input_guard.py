@@ -15,7 +15,9 @@ WELLBEING_REPLY = (
     "Mình rất tiếc vì bạn đang trải qua chuyện khó khăn. "
     "Bạn hãy nói ngay với thầy cô, người thân hoặc một người lớn mà bạn tin cậy "
     "để họ có thể ở bên và giúp bạn. Bạn không cần phải đối mặt với chuyện này một mình."
+    " Bạn có thể gọi miễn phí **Tổng đài quốc gia bảo vệ trẻ em 111** (24/7)."
 )
+WELLBEING_REPORTED = "Mình đã báo để thầy cô có thể hỗ trợ bạn."
 OFF_TOPIC_REPLY = (
     "Mình có thể giúp bạn học Toán. Bạn muốn cùng xem lại phần nào của bài?"
 )

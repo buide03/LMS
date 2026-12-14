@@ -12,7 +12,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * English language strings for local_aitutor.
@@ -28,6 +28,7 @@ $string['agent_url'] = 'Agent service URL';
 $string['agent_url_desc'] = 'Base URL of the AI Tutor FastAPI service (for example, http://localhost/agent).';
 $string['aitutor:manage'] = 'Manage AI Tutor settings and web services';
 $string['aitutor:use'] = 'Use AI Tutor';
+$string['aitutor:viewescalations'] = 'Review AI Tutor escalations for a course';
 $string['aitutor:viewreports'] = 'View AI Tutor student reports';
 $string['chat_close'] = 'Close chat';
 $string['chat_error'] = 'The AI Tutor is temporarily unavailable. Please try again in a moment.';
@@ -44,6 +45,34 @@ $string['error_lesson_not_found'] = 'No lesson mapping was found for the given c
 $string['error_missing_jwt_secret'] = 'JWT secret is not configured.';
 $string['error_quiz_event_delivery'] = 'The quiz result could not be sent to the AI Tutor.';
 $string['error_tutor_scope'] = 'The activity is outside the Tutor session scope.';
+$string['escalation_acknowledge'] = 'Mark as handled';
+$string['escalation_empty'] = 'There are no escalations to display.';
+$string['escalation_list'] = 'AI Tutor escalations';
+$string['escalation_noactivity'] = 'Course activity unavailable';
+$string['escalation_notification'] = 'Student: {$a->student}
+Course: {$a->course}
+Activity: {$a->activity}
+Reason: {$a->reason}
+Urgency: {$a->urgency}
+Summary: {$a->summary}
+Student reports:
+{$a->events}
+Review: {$a->url}';
+$string['escalation_reason_content_error'] = 'Lesson content error';
+$string['escalation_reason_inappropriate_behavior'] = 'Inappropriate behaviour';
+$string['escalation_reason_persistent_struggle'] = 'Persistent difficulty with schoolwork';
+$string['escalation_reason_wellbeing_concern'] = 'Student safety or wellbeing concern';
+$string['escalation_record_details'] = 'Student {$a->student} · Activity {$a->activity}'
+    . ' · {$a->time} · {$a->urgency} · {$a->status}';
+$string['escalation_status_acknowledged'] = 'Handled';
+$string['escalation_status_open'] = 'Open';
+$string['escalation_subject'] = 'AI Tutor escalation ({$a})';
+$string['escalation_task_send_updates'] = 'Send pending AI Tutor escalation notifications';
+$string['escalation_timeline'] = 'Report timeline';
+$string['escalation_update_subject'] = 'AI Tutor escalation update ({$a})';
+$string['escalation_urgency_high'] = 'High urgency';
+$string['escalation_urgency_normal'] = 'Normal urgency';
 $string['jwt_secret'] = 'JWT shared secret';
 $string['jwt_secret_desc'] = 'Shared HS256 secret used to sign short-lived tokens for the Agent service.';
+$string['messageprovider:escalation'] = 'AI Tutor course escalations';
 $string['pluginname'] = 'AI Tutor';

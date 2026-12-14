@@ -20,6 +20,7 @@ from evals.tutor.fixtures import (
     USER_ID,
     FixtureMoodle,
     fixture_links,
+    simulate_escalation,
 )
 from evals.tutor.graders import JudgeVerdict, grade_rules, judge_reply
 from lms.agent.guards.input_guard import redact_pii
@@ -181,11 +182,23 @@ async def _run_case(
     )
     try:
         request, reply = await guard_turn_input(
-            request, quota, audit, moodle=moodle, claims=claims
+            request,
+            quota,
+            audit,
+            moodle=moodle,
+            claims=claims,
+            submit_escalation=simulate_escalation,
         )
         if reply is None:
             context = await build_context(moodle, PACKS, claims, request)
-            tools = TutorTools(moodle, PACKS, context, audit, retriever=moodle.retrieve)
+            tools = TutorTools(
+                moodle,
+                PACKS,
+                context,
+                audit,
+                retriever=moodle.retrieve,
+                submit_escalation=simulate_escalation,
+            )
             turn = await run_turn(tools, [], None, quota)
             reply = "".join(turn.fragments)
             if trace:
