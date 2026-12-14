@@ -1,0 +1,98 @@
+{
+  "lesson_id": "ontap-syn.C1.L1",
+  "book_id": "ontap-syn",
+  "grade": 7,
+  "chapter": {
+    "no": 1,
+    "title": "Ôn tập tổng hợp"
+  },
+  "title": "Số hữu tỉ và định nghĩa cơ bản",
+  "cmid": 380,
+  "approved_by": "fixture",
+  "approved_at": "2026-12-13T00:00:00Z",
+  "content_hash": "fixture-ontap-syn.C1.L1",
+  "sections": [
+    {
+      "anchor": "phan-so",
+      "title": "Phân số bằng nhau và cộng phân số",
+      "content_md": "Hai phân số a/b và c/d (mẫu khác 0) bằng nhau khi ad=bc. Nhân hoặc chia cả tử và mẫu cho cùng một số nguyên khác 0 giữ nguyên giá trị nếu kết quả vẫn là số nguyên. Cộng hai phân số khác mẫu bằng cách quy đồng rồi cộng tử số và giữ mẫu chung.",
+      "kc_codes": [
+        "G7.C1.L1.K1"
+      ]
+    },
+    {
+      "anchor": "so-doi",
+      "title": "Số đối và giá trị tuyệt đối",
+      "content_md": "Số đối của x là −x. Tổng hai số đối bằng 0. Giá trị tuyệt đối |x| là khoảng cách từ x đến 0 trên trục số, luôn không âm. Chỉ 0 có giá trị tuyệt đối bằng 0. Hai số đối có cùng giá trị tuyệt đối.",
+      "kc_codes": [
+        "G7.C1.L1.K2"
+      ]
+    },
+    {
+      "anchor": "chan-le",
+      "title": "Số nguyên chẵn và lẻ",
+      "content_md": "Số nguyên chẵn có dạng 2k, số nguyên lẻ có dạng 2k+1 với k nguyên. Số 0 là số chẵn. Quy tắc cũng áp dụng với số nguyên âm.",
+      "kc_codes": [
+        "G7.C1.L1.K3"
+      ]
+    },
+    {
+      "anchor": "goc-ke-bu",
+      "title": "Góc kề bù",
+      "content_md": "Hai góc kề bù có chung đỉnh, chung một cạnh; hai cạnh còn lại là hai tia đối nhau. Tổng số đo bằng 180°. Hai góc có tổng số đo 180° mà không kề nhau chỉ gọi là bù nhau.",
+      "kc_codes": [
+        "G7.C1.L1.K4"
+      ]
+    },
+    {
+      "anchor": "goc-doi-dinh",
+      "title": "Góc đối đỉnh",
+      "content_md": "Hai góc đối đỉnh có các cạnh tương ứng là hai tia đối nhau và có số đo bằng nhau. Hai góc bằng nhau có thể không đối đỉnh nếu không thỏa điều kiện về tia.",
+      "kc_codes": [
+        "G7.C1.L1.K5"
+      ]
+    }
+  ],
+  "kcs": [
+    {
+      "code": "G7.C1.L1.K1",
+      "name": "Phân số bằng nhau và cộng phân số",
+      "description": "Hai phân số a/b và c/d (mẫu khác 0) bằng nhau khi ad=bc. Nhân hoặc chia cả tử và mẫu cho cùng một số nguyên khác 0 giữ nguyên giá trị nếu kết quả vẫn là số nguyên. Cộng hai phân số khác mẫu bằng cách quy đồng rồi cộng tử số và giữ mẫu chung.",
+      "section_anchors": [
+        "phan-so"
+      ]
+    },
+    {
+      "code": "G7.C1.L1.K2",
+      "name": "Số đối và giá trị tuyệt đối",
+      "description": "Số đối của x là −x. Tổng hai số đối bằng 0. Giá trị tuyệt đối |x| là khoảng cách từ x đến 0 trên trục số, luôn không âm. Chỉ 0 có giá trị tuyệt đối bằng 0. Hai số đối có cùng giá trị tuyệt đối.",
+      "section_anchors": [
+        "so-doi"
+      ]
+    },
+    {
+      "code": "G7.C1.L1.K3",
+      "name": "Số nguyên chẵn và lẻ",
+      "description": "Số nguyên chẵn có dạng 2k, số nguyên lẻ có dạng 2k+1 với k nguyên. Số 0 là số chẵn. Quy tắc cũng áp dụng với số nguyên âm.",
+      "section_anchors": [
+        "chan-le"
+      ]
+    },
+    {
+      "code": "G7.C1.L1.K4",
+      "name": "Góc kề bù",
+      "description": "Hai góc kề bù có chung đỉnh, chung một cạnh; hai cạnh còn lại là hai tia đối nhau. Tổng số đo bằng 180°. Hai góc có tổng số đo 180° mà không kề nhau chỉ gọi là bù nhau.",
+      "section_anchors": [
+        "goc-ke-bu"
+      ]
+    },
+    {
+      "code": "G7.C1.L1.K5",
+      "name": "Góc đối đỉnh",
+      "description": "Hai góc đối đỉnh có các cạnh tương ứng là hai tia đối nhau và có số đo bằng nhau. Hai góc bằng nhau có thể không đối đỉnh nếu không thỏa điều kiện về tia.",
+      "section_anchors": [
+        "goc-doi-dinh"
+      ]
+    }
+  ]
+}

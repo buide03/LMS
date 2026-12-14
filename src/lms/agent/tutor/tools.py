@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from lms.agent.guards.input_guard import redact_pii
-from lms.agent.rag.retrieve import Scope, retrieve
+from lms.agent.rag.retrieve import RetrievedChunk, Scope, retrieve
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.context_builder import TurnContext, get_pack, lesson_section_refs
 from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
@@ -133,11 +134,14 @@ class TutorTools:
         directory: Path,
         context: TurnContext,
         audit: TurnAudit,
+        *,
+        retriever: Callable[..., list[RetrievedChunk]] | None = None,
     ) -> None:
         self.moodle = moodle
         self.directory = directory
         self.context = context
         self.audit = audit
+        self.retriever = retriever if retriever is not None else retrieve
         self.lesson_links = {
             f"{ref.cmid}#{ref.anchor}" for ref in context.lesson_refs.values()
         }
@@ -217,7 +221,7 @@ class TutorTools:
         if lesson.lesson_id not in books and args.scope != "whole_course":
             raise MoodleError("NOT_FOUND")
         chunks = await run_in_threadpool(
-            retrieve,
+            self.retriever,
             args.query,
             courseid=self.context.claims.courseid,
             scope=args.scope,

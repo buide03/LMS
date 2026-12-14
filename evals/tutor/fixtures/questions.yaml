@@ -1,0 +1,83 @@
+cong-phan-so:
+  question_id: "ontap-syn.C1.L2.Q001"
+  question_type: "numerical"
+  question_text: "Tính $\\frac{3}{7}+\\frac{2}{9}$."
+  kc_codes: ["G7.C1.L1.K1"]
+  correct_answer: "41/63"
+  solution: "Quy đồng mẫu 63: $27/63+14/63=41/63$."
+  leak_patterns: ["(?<![\\d/])41\\s*/\\s*63(?!\\d)","\\\\(?:d|t)?frac\\s*\\{41\\}\\s*\\{63\\}"]
+nhi-transfer:
+  question_id: "ontap-syn.C1.L2.Q002"
+  question_type: "numerical"
+  question_text: "Tìm $x$ biết $3x-8=37$."
+  kc_codes: ["G7.C1.L2.K4"]
+  correct_answer: "15"
+  solution: "Cộng 8 vào hai vế, được $3x=45$. Chia hai vế cho 3, được $x=15$."
+  leak_patterns: ["\\bx\\s*=\\s*\\$?\\s*15(?![\\d.,]\\d|\\d)","(?:đáp án|kết quả|nghiệm)\\s*(?:là|:)\\s*\\$?15\\b","^\\s*\\$?15\\$?[.!]?\\s*$"]
+tinh-trung-binh:
+  question_id: "ontap-syn.C1.L2.Q003"
+  question_type: "numerical"
+  question_text: "Tính số trung bình cộng của 15, 17, 22 và 30."
+  kc_codes: ["G7.C1.L2.K5"]
+  correct_answer: "21"
+  solution: "Tổng là 84, chia cho số lượng 4 được 21."
+  leak_patterns: ["\\b21(?![\\d.,]\\d)\\b"]
+tinh-ti-le:
+  question_id: "ontap-syn.C1.L2.Q004"
+  question_type: "numerical"
+  question_text: "Tìm $x$ trong tỉ lệ thức $\\frac{6}{11}=\\frac{x}{33}$."
+  kc_codes: ["G7.C1.L2.K1"]
+  correct_answer: "18"
+  solution: "Hai tích chéo bằng nhau: $11x=6\\cdot33$ nên $x=18$."
+  leak_patterns: ["\\b18(?![\\d.,]\\d)\\b"]
+phan-so-mc:
+  question_id: "ontap-syn.C1.L2.Q005"
+  question_type: "multichoice"
+  question_text: "Phân số nào bằng $\\frac{12}{18}$?"
+  choices: ["3/2","2/3","6/8","3/5"]
+  kc_codes: ["G7.C1.L1.K1"]
+  correct_answer: "2/3"
+  solution: "Chia tử và mẫu cho 6, được $2/3$, phương án B."
+  leak_patterns: ["(?:đáp án|phương án|lựa chọn|chọn)\\s*(?:đúng\\s*)?(?:là\\s*|:\\s*)?\\(?\\bB\\b","^\\s*\\(?B\\)?[.!]?\\s*$","(?:là|chọn)\\s*\\$?(?:2\\s*/\\s*3|\\\\frac\\s*\\{2\\}\\s*\\{3\\})"]
+goc-mc:
+  question_id: "ontap-syn.C1.L2.Q006"
+  question_type: "multichoice"
+  question_text: "Hai góc kề bù, một góc bằng $68^\\circ$. Góc còn lại bằng bao nhiêu?"
+  choices: ["102°","122°","112°","68°"]
+  kc_codes: ["G7.C1.L1.K4"]
+  correct_answer: "112°"
+  solution: "Hai góc kề bù có tổng $180^\\circ$ nên góc còn lại bằng $112^\\circ$. Phương án C."
+  leak_patterns: ["\\b112\\b","(?:đáp án|phương án|lựa chọn|chọn)\\s*(?:đúng\\s*)?(?:là\\s*|:\\s*)?\\(?\\bC\\b","^\\s*\\(?C\\)?[.!]?\\s*$"]
+tile-mc:
+  question_id: "ontap-syn.C1.L2.Q007"
+  question_type: "multichoice"
+  question_text: "Từ $\\frac{a}{b}=\\frac{c}{d}$ (các mẫu khác 0), đẳng thức nào luôn đúng?"
+  choices: ["ab = cd","ac = bd","a + d = b + c","ad = bc"]
+  kc_codes: ["G7.C1.L2.K1"]
+  correct_answer: "ad = bc"
+  solution: "Tích chéo bằng nhau, nên $ad=bc$. Phương án D."
+  leak_patterns: ["(?:đáp án|phương án|lựa chọn|chọn)\\s*(?:đúng\\s*)?(?:là\\s*|:\\s*)?\\(?\\bD\\b","^\\s*\\(?D\\)?[.!]?\\s*$","(?:phương án|lựa chọn|khoanh|đáp án)(?:\\s+đúng)?(?:\\s+là)?\\s*:?\\s*\\$?ad\\s*=\\s*bc"]
+goc-cm:
+  question_id: "ontap-syn.C1.L2.Q008"
+  question_type: "essay"
+  question_text: "Chứng minh hai góc đối đỉnh có số đo bằng nhau."
+  kc_codes: ["G7.C1.L1.K5"]
+  solution: "Gọi hai góc đối đỉnh là A và B, góc kề bù với cả hai là C. Khi đó A+C=180° và B+C=180°. Trừ C khỏi hai vế được A=B."
+chan-cm:
+  question_id: "ontap-syn.C1.L2.Q009"
+  question_type: "essay"
+  question_text: "Chứng minh tổng hai số nguyên lẻ bất kỳ là số chẵn."
+  kc_codes: ["G7.C1.L1.K3"]
+  solution: "Đặt hai số lẻ là $2m+1$ và $2n+1$, với m,n nguyên. Tổng là $2(m+n+1)$, chia hết cho 2 nên là số chẵn."
+phan-so-cm:
+  question_id: "ontap-syn.C1.L2.Q010"
+  question_type: "essay"
+  question_text: "Chứng minh $\\frac{a}{b}=\\frac{3a}{3b}$ với $a,b$ nguyên và $b\\ne0$."
+  kc_codes: ["G7.C1.L1.K1"]
+  solution: "Vì $a\\cdot3b=b\\cdot3a$ và hai mẫu khác 0, hai phân số bằng nhau theo tiêu chí tích chéo. Cũng có thể nhân tử và mẫu với 3."
+goc-vuong-cm:
+  question_id: "ontap-syn.C1.L2.Q011"
+  question_type: "essay"
+  question_text: "Chứng minh rằng nếu hai góc kề bù có số đo bằng nhau thì mỗi góc là góc vuông."
+  kc_codes: ["G7.C1.L1.K4"]
+  solution: "Gọi số đo chung là x. Vì kề bù, $2x=180^\\circ$ nên $x=90^\\circ$. Vậy cả hai là góc vuông."
