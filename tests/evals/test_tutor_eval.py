@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from xml.sax.saxutils import unescape
 
 import pytest
+from rich.text import Text
 from typer.testing import CliRunner
 
 from evals import run_evals
@@ -257,7 +258,11 @@ def test_invalid_case_selection(monkeypatch, test_settings, args, message):
     monkeypatch.setattr(tutor_eval, "evaluate_case", unexpected)
     result = CliRunner().invoke(run_evals.app, ["--suite", "tutor", "--live", *args])
     assert result.exit_code == 2, (result.output, result.exception)
-    assert message in result.output
+    # Rich can style parts of an option name and wrap errors inside a panel.
+    plain_error = Text.from_ansi(result.stderr).plain
+    lines = (line.strip(" │|") for line in plain_error.splitlines())
+    normalized_error = " ".join(" ".join(lines).split())
+    assert message in normalized_error, result.stderr
 
 
 def test_case_selection_repeats_each_case_and_reports_rates(
