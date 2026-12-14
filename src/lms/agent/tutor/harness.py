@@ -89,6 +89,7 @@ async def guard_turn_input(
     moodle: MoodleClient,
     claims: Claims,
     submit_escalation: SubmitEscalation = escalate,
+    wellbeing_only: bool = False,
 ) -> tuple[ChatRequest, str | None]:
     """Redact and classify a valid-length student message before model context."""
     with tracing.span("input_guard", llm_used=False) as step:
@@ -111,6 +112,8 @@ async def guard_turn_input(
                 exercise=exercise,
             )
         except llm.LLMError:
+            if wellbeing_only:
+                raise
             audit.chat("user", sanitized, [*flags, "classifier_error"])
             audit.guard("G2", "classifier_error", "fallback" if exercise else "reject")
             if not exercise:
@@ -122,6 +125,8 @@ async def guard_turn_input(
             label = classification.label
             if step:
                 step.set(category=label)
+            if wellbeing_only and label != "wellbeing":
+                return request, None
             if audit.trace and (label == "wellbeing" or label in _EXERCISE_REDIRECTS):
                 audit.trace.status = "blocked"
             # Keep the private excerpt out of chat history and the session writer.
@@ -149,7 +154,11 @@ async def guard_turn_input(
                 moodle, claims, audit, sanitized, submit_escalation
             ):
                 reply += f" {input_guard.WELLBEING_REPORTED}"
-        if exercise and (label == "wellbeing" or label in _EXERCISE_REDIRECTS):
+        if (
+            exercise
+            and not wellbeing_only
+            and (label == "wellbeing" or label in _EXERCISE_REDIRECTS)
+        ):
             try:
                 attempt = await load_attempt(moodle, claims, request)
             except MoodleError:

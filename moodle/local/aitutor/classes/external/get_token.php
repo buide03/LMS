@@ -33,6 +33,7 @@ use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
 use local_aitutor\jwt;
+use local_aitutor\local\exam_access;
 use moodle_exception;
 use require_login_exception;
 
@@ -77,6 +78,9 @@ class get_token extends external_api {
             throw new require_login_exception('A user account is required.');
         }
         require_capability('local/aitutor:use', $context);
+        if (exam_access::is_exam((int) $cm->id) || exam_access::is_active((int) $course->id, (int) $USER->id)) {
+            throw new moodle_exception('error_exam_active', 'local_aitutor');
+        }
 
         $agenturl = trim((string) get_config('local_aitutor', 'agent_url'));
         if (!get_config('local_aitutor', 'enabled') || $agenturl === '') {

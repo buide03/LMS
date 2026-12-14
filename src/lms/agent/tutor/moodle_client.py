@@ -38,10 +38,11 @@ class LessonContext(BaseModel):
     title: str
     sections: list[Section]
     course_name: str
-    module: Literal["book", "quiz"]
+    module: str
     books: list[CourseBook]
     grade_level: Literal["6", "7", "8", "9"] | None = None
     finished_question_ids: list[str] = Field(default_factory=list)
+    exam_active: bool = False
 
 
 class AttemptDetail(BaseModel):

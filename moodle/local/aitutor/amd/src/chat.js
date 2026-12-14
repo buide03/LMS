@@ -279,6 +279,7 @@ export const init = async(context) => {
     const input = form.elements.message;
     const send = form.querySelector('[type="submit"]');
     const status = form.querySelector('[data-region="status"]');
+    const examLock = widget.querySelector('[data-region="exam-lock"]');
     const [waitingText, errorText] = await getStrings([
         {key: 'chat_waiting', component: 'local_aitutor'},
         {key: 'chat_error', component: 'local_aitutor'},
@@ -293,7 +294,34 @@ export const init = async(context) => {
         open.setAttribute('aria-expanded', String(visible));
         (visible ? input : open).focus();
     };
-    open.addEventListener('click', () => setPanel(true));
+    const getToken = () => call([{methodname: 'local_aitutor_get_token', args: {cmid: context.cmid}}],
+        true, true, true, 15000)[0];
+    const showFailure = error => {
+        if (error?.errorcode === 'error_exam_active') {
+            credentials = null;
+            examLock.hidden = false;
+            status.textContent = '';
+        } else {
+            status.textContent = errorText;
+        }
+    };
+
+    open.addEventListener('click', async() => {
+        setPanel(true);
+        if (send.disabled) {
+            return;
+        }
+        send.disabled = true;
+        try {
+            credentials = await getToken();
+            examLock.hidden = true;
+            status.textContent = '';
+        } catch (error) {
+            showFailure(error);
+        } finally {
+            send.disabled = false;
+        }
+    });
     close.addEventListener('click', () => setPanel(false));
     panel.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
@@ -307,9 +335,6 @@ export const init = async(context) => {
             document.getElementById(link.dataset.lessonAnchor)?.scrollIntoView();
         }
     });
-
-    const getToken = () => call([{methodname: 'local_aitutor_get_token', args: {cmid: context.cmid}}],
-        true, true, true, 15000)[0];
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
@@ -345,12 +370,20 @@ export const init = async(context) => {
                 credentials = await getToken();
                 response = await requestChat(credentials, payload, controller.signal);
             }
+            if (response.status === 403) {
+                const failure = await response.json();
+                if (failure.code === 'exam_active') {
+                    throw Object.assign(new Error('Tutor exam lock'), {errorcode: 'error_exam_active'});
+                }
+                throw new Error('Invalid Tutor response');
+            }
             const mediaType = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
             if (!response.ok || mediaType !== 'text/event-stream' || !response.body) {
                 await response.body?.cancel();
                 throw new Error('Invalid Tutor response');
             }
 
+            examLock.hidden = true;
             const headerTraceId = response.headers.get('X-Trace-Id');
             if (headerTraceId) {
                 reply.dataset.traceId = headerTraceId;
@@ -366,14 +399,14 @@ export const init = async(context) => {
             notifyFilterContentUpdated([reply]);
             messages.scrollTop = messages.scrollHeight;
             status.textContent = '';
-        } catch {
+        } catch (error) {
             if (!answer) {
                 reply.remove();
                 if (input.value === '') {
                     input.value = text;
                 }
             }
-            status.textContent = errorText;
+            showFailure(error);
         } finally {
             window.clearTimeout(timer);
             send.disabled = false;

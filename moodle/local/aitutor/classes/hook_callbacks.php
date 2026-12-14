@@ -26,6 +26,7 @@ namespace local_aitutor;
 
 use context_module;
 use core\hook\output\before_footer_html_generation;
+use local_aitutor\local\exam_access;
 use moodle_url;
 
 /**
@@ -42,7 +43,7 @@ class hook_callbacks {
      * @param before_footer_html_generation $hook Footer output hook.
      */
     public static function before_footer(before_footer_html_generation $hook): void {
-        global $DB;
+        global $DB, $USER;
 
         if (
             !get_config('local_aitutor', 'enabled')
@@ -61,6 +62,10 @@ class hook_callbacks {
         if ($mode === null || !$page->cm || !has_capability('local/aitutor:use', context_module::instance($page->cm->id))) {
             return;
         }
+        if (exam_access::is_exam((int) $page->cm->id)) {
+            return;
+        }
+        $examlocked = exam_access::is_active((int) $page->course->id, (int) $USER->id);
 
         $bookurl = new moodle_url('/mod/book/view.php');
         $sql = "SELECT lm.id, lm.cmid, lm.anchor, lm.chapterid, bc.hidden
@@ -89,6 +94,6 @@ class hook_callbacks {
             'bookUrl' => $bookurl->out(false),
             'chapterIds' => $chapterids,
         ]]);
-        $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', []));
+        $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', ['examlocked' => $examlocked]));
     }
 }

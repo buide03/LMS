@@ -29,6 +29,7 @@ use context_module;
 use core_question\category_manager;
 use core_question\local\bank\question_version_status;
 use core_tag_tag;
+use local_aitutor\local\exam_question_pool;
 use mod_quiz\quiz_settings;
 use qformat_xml;
 use question_bank;
@@ -121,12 +122,19 @@ class question_importer {
                 } else if ($entry) {
                     // Keep the old entry and its versions available to other references and attempts.
                     $DB->set_field('question_bank_entries', 'idnumber', null, ['id' => $entry->entryid]);
+                    foreach (exam_question_pool::tags((int) $course->id, (string) $entry->qtype) as $tag) {
+                        core_tag_tag::remove_item_tag('core_question', 'question', $entry->questionid, $tag);
+                    }
                     $replacedentryid = (int) $entry->entryid;
                 }
 
                 $form->category = (string) $category->id;
                 $saved = question_bank::get_qtype($form->qtype)->save_question($question, $form);
-                $tags = array_merge($form->coursetags ?? [], $form->tags ?? []);
+                $tags = array_merge(
+                    $form->coursetags ?? [],
+                    $form->tags ?? [],
+                    exam_question_pool::tags((int) $course->id, $form->qtype),
+                );
                 if ($tags) {
                     core_tag_tag::set_item_tags('core_question', 'question', $saved->id, $context, $tags);
                 }
