@@ -126,7 +126,7 @@ const renderMarkdown = (message, text, context) => {
  *
  * @param {ReadableStream} stream Agent response body
  * @param {function(string): void} onText Callback for response fragments
- * @returns {Promise<void>}
+ * @returns {Promise<string|null>} Trace ID from the completion event
  */
 const readEventStream = async(stream, onText) => {
     const reader = stream.getReader();
@@ -151,7 +151,12 @@ const readEventStream = async(stream, onText) => {
                         throw new Error('Tutor stream error');
                     }
                     if (eventType === 'done') {
-                        return;
+                        try {
+                            const traceId = JSON.parse(data.join('\n'))?.trace_id;
+                            return typeof traceId === 'string' ? traceId : null;
+                        } catch {
+                            return null;
+                        }
                     }
                     if (data.length && (eventType === 'message' || eventType === 'delta')) {
                         const payload = data.join('\n');
@@ -346,11 +351,18 @@ export const init = async(context) => {
                 throw new Error('Invalid Tutor response');
             }
 
-            await readEventStream(response.body, fragment => {
+            const headerTraceId = response.headers.get('X-Trace-Id');
+            if (headerTraceId) {
+                reply.dataset.traceId = headerTraceId;
+            }
+            const traceId = await readEventStream(response.body, fragment => {
                 answer += fragment;
                 renderMarkdown(reply, answer, context);
                 messages.scrollTop = messages.scrollHeight;
             });
+            if (traceId) {
+                reply.dataset.traceId = traceId;
+            }
             notifyFilterContentUpdated([reply]);
             messages.scrollTop = messages.scrollHeight;
             status.textContent = '';

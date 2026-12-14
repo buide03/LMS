@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from typing import Protocol
 
+from lms.core.tracing import current_span
+
 DEFAULT_BGE_RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
 
 
@@ -40,6 +42,9 @@ class BgeRerankerV2M3:
     def score(self, query: str, passages: Sequence[str]) -> list[float]:
         if not passages:
             return []
+        step = current_span()
+        if step and step.name == "rag.rerank":
+            step.set(model_loaded=self._model is not None)
         if self._model is None:
             try:
                 from sentence_transformers import CrossEncoder

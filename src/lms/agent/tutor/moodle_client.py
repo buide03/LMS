@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field, PositiveInt
 type ErrorCode = Literal["NOT_FOUND", "FORBIDDEN_SCOPE", "TIMEOUT", "INTERNAL"]
 
 
+from lms.core.tracing import span
+
+
 class MoodleError(Exception):
     def __init__(self, code: ErrorCode) -> None:
         self.code = code
@@ -73,37 +76,52 @@ class MoodleClient:
     async def _call[Result: BaseModel](
         self, name: str, model: type[Result], **params: str | int
     ) -> Result:
-        if not self.token:
-            raise MoodleError("INTERNAL")
-        try:
-            response = await self.http.post(
-                self.endpoint,
-                data={
-                    "wstoken": self.token,
-                    "wsfunction": f"local_aitutor_{name}",
-                    "moodlewsrestformat": "json",
-                    **params,
-                },
-                headers={"Host": self.host},
-                timeout=5.0,
-            )
-            response.raise_for_status()
-            payload = response.json()
-            if isinstance(payload, dict) and "exception" in payload:
-                match payload.get("errorcode"):
-                    case "error_attempt_not_owned" | "error_tutor_scope":
-                        raise MoodleError("FORBIDDEN_SCOPE")
-                    case (
-                        "error_lesson_not_found" | "invalidrecord" | "invalidparameter"
-                    ):
-                        raise MoodleError("NOT_FOUND")
-                    case _:
-                        raise MoodleError("INTERNAL")
-            return model.model_validate(payload)
-        except httpx.TimeoutException as exc:
-            raise MoodleError("TIMEOUT") from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            raise MoodleError("INTERNAL") from exc
+        with span("moodle.ws", function=f"local_aitutor_{name}") as step:
+            if not self.token:
+                if step:
+                    step.set(error_code="INTERNAL")
+                raise MoodleError("INTERNAL")
+            try:
+                response = await self.http.post(
+                    self.endpoint,
+                    data={
+                        "wstoken": self.token,
+                        "wsfunction": f"local_aitutor_{name}",
+                        "moodlewsrestformat": "json",
+                        **params,
+                    },
+                    headers={"Host": self.host},
+                    timeout=5.0,
+                )
+                if step:
+                    step.set(http_status=response.status_code)
+                response.raise_for_status()
+                payload = response.json()
+                if isinstance(payload, dict) and "exception" in payload:
+                    match payload.get("errorcode"):
+                        case "error_attempt_not_owned" | "error_tutor_scope":
+                            raise MoodleError("FORBIDDEN_SCOPE")
+                        case (
+                            "error_lesson_not_found"
+                            | "invalidrecord"
+                            | "invalidparameter"
+                        ):
+                            raise MoodleError("NOT_FOUND")
+                        case _:
+                            raise MoodleError("INTERNAL")
+                return model.model_validate(payload)
+            except MoodleError as exc:
+                if step:
+                    step.set(error_code=exc.code)
+                raise
+            except httpx.TimeoutException as exc:
+                if step:
+                    step.set(error_code="TIMEOUT")
+                raise MoodleError("TIMEOUT") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                if step:
+                    step.set(error_code="INTERNAL")
+                raise MoodleError("INTERNAL") from exc
 
     async def lesson_context(self, cmid: int, userid: int) -> LessonContext:
         return await self._call(

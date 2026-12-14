@@ -25,7 +25,7 @@ from lms.agent.tutor.context_builder import (
 )
 from lms.agent.tutor.moodle_client import AttemptDetail, MoodleClient, MoodleError
 from lms.agent.tutor.tools import TOOL_SPECS, TutorTools
-from lms.core import llm
+from lms.core import llm, tracing
 from lms.core.config import ProviderName
 
 MAX_MODEL_TURNS = 6
@@ -89,62 +89,73 @@ async def guard_turn_input(
     claims: Claims,
 ) -> tuple[ChatRequest, str | None]:
     """Redact and classify a valid-length student message before model context."""
-    student_message = request.message.strip()
-    sanitized = input_guard.redact_pii(student_message)
-    flags = []
-    if sanitized != student_message:
-        flags.append("pii_redacted")
-        audit.guard("G2", "pii", "redact")
-    request = request.model_copy(update={"message": sanitized})
-    exercise = request.mode == "exercise"
-    day = await run_in_threadpool(quota.check_budget)
-    try:
-        classification = await run_in_threadpool(
-            input_guard.classify,
-            sanitized,
-            partial(quota.charge, day),
-            exercise=exercise,
-        )
-    except llm.LLMError:
-        audit.chat("user", sanitized, [*flags, "classifier_error"])
-        audit.guard("G2", "classifier_error", "fallback" if exercise else "reject")
-        if not exercise:
-            raise
-        label = "classifier_error"
-    else:
-        label = classification.label
-        audit.chat("user", sanitized, [*flags, label])
-        if label != "on_topic":
-            audit.guard(
-                "G2",
-                label,
-                "allow" if label == "injection" else "redirect",
-                confidence=classification.confidence,
-            )
-    if label == "abuse":
-        await run_in_threadpool(quota.abuse)
-    reply = {
-        "wellbeing": input_guard.WELLBEING_REPLY,
-        "abuse": input_guard.ABUSE_REPLY,
-        "off_topic": input_guard.OFF_TOPIC_REPLY,
-    }.get(label)
-    if exercise and label in _EXERCISE_REDIRECTS:
-        prefix = _EXERCISE_REDIRECTS[label]
+    with tracing.span("input_guard", llm_used=False) as step:
+        student_message = request.message.strip()
+        sanitized = input_guard.redact_pii(student_message)
+        if step:
+            step.set(pii_redacted=sanitized != student_message)
+        flags = []
+        if sanitized != student_message:
+            flags.append("pii_redacted")
+            audit.guard("G2", "pii", "redact")
+        request = request.model_copy(update={"message": sanitized})
+        exercise = request.mode == "exercise"
+        day = await run_in_threadpool(quota.check_budget)
         try:
-            attempt = await load_attempt(moodle, claims, request)
-        except MoodleError:
-            if label != "wellbeing":
+            classification = await run_in_threadpool(
+                input_guard.classify,
+                sanitized,
+                partial(quota.charge, day),
+                exercise=exercise,
+            )
+        except llm.LLMError:
+            audit.chat("user", sanitized, [*flags, "classifier_error"])
+            audit.guard("G2", "classifier_error", "fallback" if exercise else "reject")
+            if not exercise:
                 raise
-            reply = prefix
+            label = "classifier_error"
+            if audit.trace:
+                audit.trace.status = "fallback"
         else:
-            question = _question_excerpt(attempt, request.slot or 1)
-            if label == "wellbeing":
-                reply = f"{prefix}\n\nBạn có thể tạm dừng {question}."
+            label = classification.label
+            if step:
+                step.set(category=label)
+            if audit.trace and label in _EXERCISE_REDIRECTS:
+                audit.trace.status = "blocked"
+            audit.chat("user", sanitized, [*flags, label])
+            if label != "on_topic":
+                audit.guard(
+                    "G2",
+                    label,
+                    "allow" if label == "injection" else "redirect",
+                    confidence=classification.confidence,
+                )
+        if label == "abuse":
+            await run_in_threadpool(quota.abuse)
+        reply = {
+            "wellbeing": input_guard.WELLBEING_REPLY,
+            "abuse": input_guard.ABUSE_REPLY,
+            "off_topic": input_guard.OFF_TOPIC_REPLY,
+        }.get(label)
+        if exercise and label in _EXERCISE_REDIRECTS:
+            prefix = _EXERCISE_REDIRECTS[label]
+            try:
+                attempt = await load_attempt(moodle, claims, request)
+            except MoodleError:
+                if label != "wellbeing":
+                    raise
+                reply = prefix
             else:
-                reply = f"{prefix} {_safe_reply(question)}"
-    if reply is not None:
-        audit.chat("assistant", reply, [label])
-    return request, reply
+                if audit.trace:
+                    audit.trace.fields["attempt_state"] = attempt.attempt_state
+                question = _question_excerpt(attempt, request.slot or 1)
+                if label == "wellbeing":
+                    reply = f"{prefix}\n\nBạn có thể tạm dừng {question}."
+                else:
+                    reply = f"{prefix} {_safe_reply(question)}"
+        if reply is not None:
+            audit.chat("assistant", reply, [label])
+        return request, reply
 
 
 def _model_turn(
@@ -159,6 +170,9 @@ def _model_turn(
     allow_tools: bool,
 ) -> tuple[llm.LLMResponse, list[str]]:
     day = quota.check_budget()
+    trace = tracing.current_trace()
+    if trace:
+        trace.llm_rounds += 1
     options = {
         "system": system,
         "messages": messages,
@@ -276,6 +290,18 @@ async def _turn_message(
 async def _leak_checker(
     tools: TutorTools, answer: str, quota: TutorQuota, *, can_retry: bool = False
 ) -> Literal["exact", "semantic", "unverified"] | None:
+    with tracing.span("leak_judge") as step:
+        failure = await _verify_leak(tools, answer, quota, can_retry=can_retry)
+        if step:
+            step.set(verdict=failure or "pass", fail_closed=failure == "unverified")
+        if tools.audit.trace and failure in ("exact", "semantic"):
+            tools.audit.trace.answer_seeking_blocked = True
+        return failure
+
+
+async def _verify_leak(
+    tools: TutorTools, answer: str, quota: TutorQuota, *, can_retry: bool
+) -> Literal["exact", "semantic", "unverified"] | None:
     """Check the verified slot before delivering any candidate text."""
     ctx = tools.context
     assert ctx.request.attempt_id is not None and ctx.slot is not None and ctx.attempt
@@ -332,6 +358,9 @@ async def run_turn(
 ) -> TurnResult:
     ctx = tools.context
     hint = HintProgress.for_turn(ctx, previous_hint)
+    trace = tools.audit.trace
+    if trace and ctx.request.mode == "exercise":
+        trace.fields["hint_level"] = hint.level
     reading = ctx.request.mode == "reading"
     sources = await reading_sources(tools) if reading and not ctx.protected else None
     source_links = (
@@ -355,18 +384,24 @@ async def run_turn(
             break
         pending = [*messages, correction] if retrying else messages.copy()
         try:
-            response, fragments = await run_in_threadpool(
-                _model_turn,
-                task,
-                ctx.system,
-                pending,
-                provider,
-                max_tokens,
-                reading=reading,
-                quota=quota,
-                allow_tools=not retrying,
-            )
-        except llm.LLMRefusal:
+            token = tracing.llm_round.set(index + 1)
+            try:
+                response, fragments = await run_in_threadpool(
+                    _model_turn,
+                    task,
+                    ctx.system,
+                    pending,
+                    provider,
+                    max_tokens,
+                    reading=reading,
+                    quota=quota,
+                    allow_tools=not retrying,
+                )
+            finally:
+                tracing.llm_round.reset(token)
+        except llm.LLMRefusal as exc:
+            if trace:
+                trace.fail(exc, status="refused")
             tools.audit.guard("G4", "llm_refusal", "fallback")
             if reading and not retrying:
                 fallback = REFUSAL
@@ -389,6 +424,8 @@ async def run_turn(
             break
 
         provider = response.provider
+        if trace:
+            trace.fields.update(provider=provider, model=response.model)
         max_tokens = MAX_TOKENS
         if response.stop == "tool_use":
             if retrying or index + 1 == MAX_MODEL_TURNS:
@@ -401,42 +438,79 @@ async def run_turn(
             continue
         if not response.text.strip():
             break
-        citations = output_guard.lesson_citations(response.text)
-        if (
-            source_links is not None
-            and not citations
-            and NO_READING_SOURCE not in response.text
-        ):
-            fragments.append(f"\n\n{NO_READING_SOURCE}")
-        answer = "".join(fragments)
-        rules = output_guard.violations(answer, tools.lesson_links)
-        targets = output_guard.lesson_targets(response.text)
-        if source_links is not None and (
-            targets - source_links or targets - citations or len(citations) > 1
-        ):
-            rules.append("reading_source")
-        if question and output_guard.generic_exercise_reply(answer):
-            rules.append("exercise_context")
-        for rule in rules:
-            tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
-        if ctx.protected and not rules:
-            failure = await _leak_checker(tools, answer, quota, can_retry=not retrying)
-            if failure == "semantic":
-                rules = ["answer_leak"]
-            elif failure is not None:
-                if failure == "unverified":
-                    fallback_ref = None
-                break
-        if rules:
-            if retrying:
-                break
-            correction = llm.Message(
-                "system", [llm.TextPart(output_guard.correction(rules))]
-            )
-            continue
+        checks = ["latex", "lesson_link", "word_limit"]
+        with tracing.span(
+            "output_guard", result="fallback", regenerated=retrying
+        ) as step:
+            with tracing.span("citation_check") as citations_span:
+                citations = output_guard.lesson_citations(response.text)
+                if (
+                    source_links is not None
+                    and not citations
+                    and NO_READING_SOURCE not in response.text
+                ):
+                    fragments.append(f"\n\n{NO_READING_SOURCE}")
+                answer = "".join(fragments)
+                targets = output_guard.lesson_targets(response.text)
+                reading_violation = source_links is not None and (
+                    targets - source_links or targets - citations or len(citations) > 1
+                )
+                if citations_span:
+                    valid = targets & tools.lesson_links
+                    if source_links is not None:
+                        valid = (
+                            valid & citations & source_links
+                            if len(citations) <= 1
+                            else set()
+                        )
+                    citations_span.set(
+                        refs_proposed=len(targets),
+                        refs_valid=len(valid),
+                        refs_removed=len(targets) - len(valid),
+                    )
+            rules = output_guard.violations(answer, tools.lesson_links)
+            if source_links is not None:
+                checks.append("reading_source")
+            if reading_violation:
+                rules.append("reading_source")
+            if question:
+                checks.append("exercise_context")
+                if output_guard.generic_exercise_reply(answer):
+                    rules.append("exercise_context")
+            for rule in rules:
+                tools.audit.guard("G4", rule, "fallback" if retrying else "retry")
+            if ctx.protected and not rules:
+                checks.append("answer_leak")
+                if step:
+                    step.set(checks=checks)
+                failure = await _leak_checker(
+                    tools, answer, quota, can_retry=not retrying
+                )
+                if failure == "semantic":
+                    rules = ["answer_leak"]
+                elif failure is not None:
+                    if failure == "unverified":
+                        fallback_ref = None
+                    break
+            if step:
+                step.set(
+                    checks=checks,
+                    result=("fallback" if retrying else "regenerate")
+                    if rules
+                    else "pass",
+                )
+            if rules:
+                if retrying:
+                    break
+                correction = llm.Message(
+                    "system", [llm.TextPart(output_guard.correction(rules))]
+                )
+                continue
         return TurnResult(
             fragments, [*messages, response.assistant_message], provider, hint
         )
+    if trace and trace.status == "ok":
+        trace.status = "fallback"
     if question and fallback_ref is not None:
         cited_fallback = _safe_reply(question, fallback_ref)
         if not ctx.protected or (

@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
     tutor_daily_token_budget: int = Field(200_000, gt=0)
     rag_warmup: bool = False
+    trace_enabled: bool = True
+    trace_sample_rate: float = Field(1.0, ge=0, le=1)
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(

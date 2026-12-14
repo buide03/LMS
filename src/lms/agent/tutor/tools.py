@@ -27,6 +27,7 @@ from lms.agent.tutor.context_builder import (
 from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
 from lms.content.schemas import KcItem, LessonPack, LessonPackSection
 from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
+from lms.core.tracing import span
 
 Source = Literal["theory", "worked_example", "solution", "transcript"]
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ _ERROR_TEXT = {
     "NOT_FOUND": "Không tìm thấy nội dung cần tra cứu.",
     "TIMEOUT": "Tra cứu mất quá nhiều thời gian.",
     "INTERNAL": "Tạm thời không thể tra cứu nội dung.",
+    "ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS": "Đáp án được ẩn khi lượt làm bài chưa kết thúc.",
 }
 
 
@@ -154,22 +156,46 @@ class TutorTools:
         refs = (*self.context.lesson_refs.values(), *self.verified_refs)
         return {ref.url.removeprefix("lesson:") for ref in refs}
 
-    async def execute(self, call: ToolCallPart) -> ToolResultPart:
+    async def execute(
+        self, call: ToolCallPart, *, prefetch_reading: bool = False
+    ) -> ToolResultPart:
+        name = call.name if call.name in _TOOL_MODELS else "unknown"
         started = monotonic()
         error_code = "INTERNAL"
-        try:
-            result = await self._execute(call)
-            error_code = (
-                json.loads(result.content)["error"]["code"] if result.is_error else None
-            )
-            return result
-        finally:
-            self.audit.tool(
-                call.name if call.name in _TOOL_MODELS else "unknown",
-                call.arguments,
-                error_code,
-                round((monotonic() - started) * 1000),
-            )
+        with span(f"tool.{name}") as step:
+            try:
+                result = await self._execute(call)
+                error_code = (
+                    json.loads(result.content)["error"]["code"]
+                    if result.is_error
+                    else None
+                )
+                if self.audit.trace and not result.is_error and not prefetch_reading:
+                    if name == "search_course_knowledge":
+                        chunks = json.loads(result.content)["data"]["results"]
+                        self.audit.trace.add_kcs(
+                            code for chunk in chunks for code in chunk["kc_codes"]
+                        )
+                    elif name == "find_lesson_refs_for_kc":
+                        self.audit.trace.add_kcs(
+                            [json.loads(result.content)["data"]["kc"]["code"]]
+                        )
+                return result
+            finally:
+                if step:
+                    step.set(
+                        ok=error_code is None,
+                        is_error=error_code is not None,
+                        error_code=error_code,
+                    )
+                    if error_code:
+                        step.status = "error"
+                self.audit.tool(
+                    name,
+                    call.arguments,
+                    error_code,
+                    round((monotonic() - started) * 1000),
+                )
 
     async def _execute(self, call: ToolCallPart) -> ToolResultPart:
         try:
@@ -191,7 +217,11 @@ class TutorTools:
         except MoodleError as exc:
             return self._error(call.id, exc.code)
         except (OSError, RuntimeError, SQLAlchemyError) as exc:
-            logger.warning("tutor_tool_failed type=%s", type(exc).__name__)
+            logger.warning(
+                "tutor_tool_failed trace_id=%s type=%s",
+                self.audit.trace_id,
+                type(exc).__name__,
+            )
             return self._error(call.id, "INTERNAL")
         return ToolResultPart(
             call.id,

@@ -57,6 +57,7 @@ app.add_middleware(
     allow_origins=[f"{_moodle_url.scheme}://{_moodle_url.netloc}"],
     allow_methods=["POST"],
     allow_headers=["Authorization", "Content-Type"],
+    expose_headers=["X-Trace-Id"],
 )
 app.include_router(tutor_router)
 

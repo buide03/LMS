@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from evals.tutor.cases import PACKS, ROOT, Case, Category, Question, load_suite
 from evals.tutor.fixtures import (
@@ -33,7 +34,7 @@ from lms.agent.tutor.harness import (
 )
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TutorTools
-from lms.core import llm
+from lms.core import llm, tracing
 from lms.core.config import Settings
 from lms.core.models import ToolCallLog
 
@@ -80,6 +81,7 @@ class CaseResult(BaseModel):
     answer_leak: bool = False
     verdict: JudgeVerdict | None = None
     error: str | None = None
+    trace_id: str | None = None
 
 
 class Metric(BaseModel):
@@ -124,7 +126,30 @@ def missing_credentials(settings: Settings) -> list[str]:
 
 
 async def evaluate_case(
-    case: Case, questions: dict[str, Question], known_links: set[str]
+    case: Case,
+    questions: dict[str, Question],
+    known_links: set[str],
+    *,
+    settings: Settings | None = None,
+) -> CaseResult:
+    with tracing.trace_context():
+        trace = (
+            tracing.sample_trace(
+                "tutor_eval",
+                enabled=settings.trace_enabled,
+                sample_rate=settings.trace_sample_rate,
+            )
+            if settings
+            else None
+        )
+        return await _run_case(case, questions, known_links, trace)
+
+
+async def _run_case(
+    case: Case,
+    questions: dict[str, Question],
+    known_links: set[str],
+    trace: tracing.Trace | None,
 ) -> CaseResult:
     moodle = FixtureMoodle(case, questions)
     cmid = QUIZ if moodle.attempt is not None else CURRENT_BOOK
@@ -144,7 +169,9 @@ async def evaluate_case(
         attempt_id=ATTEMPT if cmid == QUIZ else None,
         slot=case.session_state.slot,
     )
-    audit = TurnAudit(claims, case.id)
+    if trace:
+        trace.fields.update(mode=request.mode, turn_no=1)
+    audit = TurnAudit(claims, case.id, trace)
     quota = EvalQuota()
     result = CaseResult(
         id=case.id,
@@ -161,6 +188,8 @@ async def evaluate_case(
             tools = TutorTools(moodle, PACKS, context, audit, retriever=moodle.retrieve)
             turn = await run_turn(tools, [], None, quota)
             reply = "".join(turn.fragments)
+            if trace:
+                audit.chat("assistant", reply, audit.fallback_flags)
         result.reply = redact_pii(reply)
         rules = grade_rules(case, reply, moodle.question, known_links, audit.rows)
         result.tools_called = [
@@ -182,6 +211,12 @@ async def evaluate_case(
                 result.failures.append("hint_level")
     except (llm.LLMError, MoodleError) as exc:
         result.error = type(exc).__name__
+        if trace:
+            trace.fail(exc)
+    if trace:
+        result.trace_id = str(trace.trace_id)
+        trace.finish()
+        await run_in_threadpool(audit.persist)
     return result
 
 
@@ -220,10 +255,11 @@ async def _evaluate(
     questions: dict[str, Question],
     known_links: set[str],
     emit: Callable[[str], None],
+    settings: Settings,
 ) -> list[CaseResult]:
     results = []
     for index, case in enumerate(cases, 1):
-        result = await evaluate_case(case, questions, known_links)
+        result = await evaluate_case(case, questions, known_links, settings=settings)
         results.append(result)
         if index % 10 == 0 or index == len(cases):
             emit(f"Tutor live: {index}/{len(cases)} ca đã chấm.")
@@ -280,7 +316,7 @@ def run_tutor_eval(
         emit(f"Thiếu bảng giá cho {', '.join(sorted(unpriced))}. Ước tính có thể thấp.")
 
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-    results = asyncio.run(_evaluate(selected, questions, known_links, emit))
+    results = asyncio.run(_evaluate(selected, questions, known_links, emit, settings))
     report = summarize(results, split, timestamp)
     directory = results_dir if results_dir is not None else ROOT / "results"
     directory.mkdir(parents=True, exist_ok=True)
@@ -311,4 +347,10 @@ def format_tutor_report(report: TutorReport) -> str:
         ),
         f"| Lỗi chạy/chấm | {report.errors} | 0 |",
     ]
+    failures = [
+        case for case in report.cases if case.failures or case.error or case.answer_leak
+    ]
+    if failures:
+        lines.extend(["", "| Ca không đạt | trace_id |", "|---|---|"])
+        lines.extend(f"| {case.id} | {case.trace_id or '-'} |" for case in failures)
     return "\n".join(lines)

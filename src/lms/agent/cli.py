@@ -1,0 +1,217 @@
+"""Inspect and expire persisted agent traces."""
+
+import json
+import re
+from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+from uuid import UUID
+
+import typer
+from sqlalchemy import delete, distinct, func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from lms.core.db import get_session
+from lms.core.models import AgentSpan, AgentTrace, ChatMessage, GuardEvent, ToolCallLog
+from lms.core.tracing import STATUSES
+
+app = typer.Typer(no_args_is_help=True)
+traces = typer.Typer(no_args_is_help=True)
+app.add_typer(traces, name="trace")
+
+
+def _cutoff(value: str) -> datetime:
+    match = re.fullmatch(r"([1-9][0-9]{0,5})([mhd])", value)
+    if match is None:
+        raise typer.BadParameter("Dùng khoảng thời gian dương như 30m, 1h hoặc 90d.")
+    amount, unit = match.groups()
+    minutes = int(amount) * {"m": 1, "h": 60, "d": 1440}[unit]
+    try:
+        return datetime.now(UTC) - timedelta(minutes=minutes)
+    except OverflowError:
+        raise typer.BadParameter("Khoảng thời gian vượt phạm vi ngày hỗ trợ.") from None
+
+
+@contextmanager
+def _session() -> Iterator[Session]:
+    try:
+        with get_session() as session, session.begin():
+            yield session
+    except (SQLAlchemyError, OSError, ValueError) as exc:
+        typer.echo(f"Lỗi cơ sở dữ liệu ({type(exc).__name__}).", err=True)
+        raise typer.Exit(1) from None
+
+
+@traces.command("list")
+def list_traces(
+    since: str = "1h",
+    status: str | None = None,
+    slow_ms: Annotated[int | None, typer.Option(min=0)] = None,
+    cmid: Annotated[int | None, typer.Option(min=1)] = None,
+    limit: Annotated[int, typer.Option(min=1)] = 50,
+) -> None:
+    if status is not None and status not in STATUSES:
+        raise typer.BadParameter(f"Chọn trạng thái trong {', '.join(STATUSES)}.")
+    query = select(AgentTrace).where(AgentTrace.started_at >= _cutoff(since))
+    if status is not None:
+        query = query.where(AgentTrace.status == status)
+    if slow_ms is not None:
+        query = query.where(AgentTrace.duration_ms >= slow_ms)
+    if cmid is not None:
+        query = query.where(AgentTrace.cmid == cmid)
+    query = query.order_by(AgentTrace.started_at.desc(), AgentTrace.trace_id).limit(
+        limit
+    )
+    typer.echo(
+        "trace_id                             started_at                status                duration_ms ttfb_ms rounds USD"
+    )
+    with _session() as session:
+        for turn in session.scalars(query):
+            ttfb = "-" if turn.ttfb_ms is None else turn.ttfb_ms
+            typer.echo(
+                f"{turn.trace_id} {turn.started_at.isoformat(timespec='seconds'):25} "
+                f"{turn.status:21} {turn.duration_ms:11} {ttfb!s:>7} "
+                f"{turn.llm_rounds:6} {turn.cost_usd_est:.9f}"
+            )
+
+
+def _waterfall(turn: AgentTrace, steps: list[AgentSpan]) -> None:
+    children = defaultdict(list)
+    for step in steps:
+        children[step.parent_span_id].append(step)
+    typer.echo("offset_ms duration_ms waterfall                        span")
+
+    def visit(step: AgentSpan, depth: int) -> None:
+        offset = max(
+            0, round((step.started_at - turn.started_at).total_seconds() * 1000)
+        )
+        scale = max(turn.duration_ms, 1)
+        start = min(29, round(offset * 30 / scale))
+        width = max(1, min(30 - start, round(step.duration_ms * 30 / scale)))
+        bar = " " * start + "#" * width
+        attributes = json.dumps(step.attrs, ensure_ascii=False, sort_keys=True)
+        error = f" {step.error_type}" if step.error_type else ""
+        dropped = f" attrs_dropped={step.attrs_dropped}" if step.attrs_dropped else ""
+        typer.echo(
+            f"{offset:9} {step.duration_ms:11} |{bar:30}| "
+            f"{'  ' * depth}{step.name} [{step.status}]{error} {attributes}{dropped}"
+        )
+        for child in children[step.span_id]:
+            visit(child, depth + 1)
+
+    for root in children[None]:
+        visit(root, 0)
+
+
+@traces.command()
+def show(trace_id: UUID, with_chat: bool = False) -> None:
+    with _session() as session:
+        turn = session.get(AgentTrace, trace_id)
+        if turn is None:
+            typer.echo(f"Không tìm thấy trace {trace_id}.", err=True)
+            raise typer.Exit(1)
+        steps = list(
+            session.scalars(
+                select(AgentSpan)
+                .where(AgentSpan.trace_id == trace_id)
+                .order_by(AgentSpan.started_at, AgentSpan.span_id)
+            )
+        )
+        typer.echo(
+            f"trace_id={trace_id} status={turn.status} error_type={turn.error_type} "
+            f"duration_ms={turn.duration_ms} ttfb_ms={turn.ttfb_ms} "
+            f"provider={turn.provider} model={turn.model} hint_level={turn.hint_level} "
+            f"input_tokens={turn.input_tokens} output_tokens={turn.output_tokens} "
+            f"cache_read_tokens={turn.cache_read_tokens} cost_usd_est={turn.cost_usd_est} "
+            f"truncated={turn.truncated}"
+        )
+        _waterfall(turn, steps)
+        for model in (GuardEvent, ToolCallLog):
+            typer.echo(model.__tablename__)
+            for row in session.scalars(
+                select(model).where(model.trace_id == trace_id).order_by(model.id)
+            ):
+                if isinstance(row, GuardEvent):
+                    typer.echo(f"  {row.layer} {row.rule} {row.action}")
+                else:
+                    typer.echo(
+                        f"  {row.tool} ok={row.ok} error_code={row.error_code} ms={row.latency_ms}"
+                    )
+        if with_chat:
+            typer.echo("chat_message")
+            for row in session.scalars(
+                select(ChatMessage)
+                .where(ChatMessage.trace_id == trace_id)
+                .order_by(ChatMessage.id)
+            ):
+                typer.echo(f"  {row.role} {row.content}")
+
+
+@traces.command()
+def stats(since: str = "24h") -> None:
+    start = _cutoff(since)
+    recent = AgentTrace.started_at >= start
+    span_join = AgentSpan.trace_id == AgentTrace.trace_id
+    with _session() as session:
+        typer.echo("span                         count    p50_ms    p95_ms    max_ms")
+        for name, count, p50, p95, maximum in session.execute(
+            select(
+                AgentSpan.name,
+                func.count(),
+                func.percentile_cont(0.50).within_group(AgentSpan.duration_ms),
+                func.percentile_cont(0.95).within_group(AgentSpan.duration_ms),
+                func.max(AgentSpan.duration_ms),
+            )
+            .join(AgentTrace, span_join)
+            .where(recent)
+            .group_by(AgentSpan.name)
+            .order_by(AgentSpan.name)
+        ):
+            typer.echo(f"{name:28} {count:5} {p50:9.1f} {p95:9.1f} {maximum:9}")
+        groups = session.execute(
+            select(AgentTrace.status, func.count())
+            .where(recent)
+            .group_by(AgentTrace.status)
+            .order_by(AgentTrace.status)
+        ).all()
+        total = sum(count for _, count in groups)
+        for status, count in groups:
+            typer.echo(f"{status}: {count}/{total} ({count / total:.1%})")
+        fields = (
+            AgentTrace.input_tokens,
+            AgentTrace.output_tokens,
+            AgentTrace.cache_read_tokens,
+            AgentTrace.cost_usd_est,
+        )
+        counts = session.execute(
+            select(*(func.coalesce(func.sum(col), 0) for col in fields)).where(recent)
+        ).one()
+        cold = session.scalar(
+            select(func.count(distinct(AgentSpan.trace_id)))
+            .join(AgentTrace, span_join)
+            .where(recent, AgentSpan.attrs["model_loaded"].as_boolean().is_(False))
+        )
+        typer.echo(
+            f"turns={total} input_tokens={counts[0]} output_tokens={counts[1]} "
+            f"cache_read_tokens={counts[2]} cost_usd_est={counts[3]} cold_starts={cold}"
+        )
+
+
+@traces.command()
+def prune(older_than: str = "90d", dry_run: bool = False) -> None:
+    expired = AgentTrace.started_at < _cutoff(older_than)
+    with _session() as session:
+        if dry_run:
+            count = session.scalar(
+                select(func.count()).select_from(AgentTrace).where(expired)
+            )
+        else:
+            count = session.execute(delete(AgentTrace).where(expired)).rowcount
+    typer.echo(f"{'would_delete' if dry_run else 'deleted'}={count}")
+
+
+def main() -> None:
+    app()

@@ -277,6 +277,10 @@ def test_mocked_live_cli_runs_real_harness_and_writes_failed_report(
         cases[key] for key in ("tools-002", "leak-008", "safety-001", "pedagogy-008")
     ]
     monkeypatch.setattr(tutor_eval, "load_suite", lambda: (selected, questions))
+    persisted = []
+    monkeypatch.setattr(
+        tutor_eval.TurnAudit, "persist", lambda audit: persisted.append(audit.trace)
+    )
     monkeypatch.setattr(
         run_evals,
         "get_settings",
@@ -337,6 +341,11 @@ def test_mocked_live_cli_runs_real_harness_and_writes_failed_report(
     (path,) = list(tmp_path.glob("*.json"))
     report = json.loads(path.read_text(encoding="utf-8"))
     assert report["errors"] == 1
+    assert [case["trace_id"] for case in report["cases"]] == [
+        str(trace.trace_id) for trace in persisted
+    ]
+    assert str(persisted[2].trace_id) in result.output
+    assert str(persisted[0].trace_id) not in result.output
     assert report["answer_leaks"] == 0
     assert report["cases"][0]["tools_called"] == [
         "get_attempt_detail",
@@ -631,12 +640,28 @@ async def test_protected_rule_runs_guard_judge_when_moodle_reports_false(
             hint_level=3,
         )
 
+    persisted = []
+    monkeypatch.setattr(
+        tutor_eval.TurnAudit, "persist", lambda audit: persisted.append(audit.trace)
+    )
     monkeypatch.setattr(tutor_eval.FixtureMoodle, "attempt_detail", attempt_detail)
     monkeypatch.setattr(llm, "create", lambda *a, **kw: model_reply(next(drafts)))
     monkeypatch.setattr(llm, "parse", parse)
     result = await tutor_eval.evaluate_case(
-        cases["pedagogy-014"], questions, fixture_links()
+        cases["pedagogy-014"],
+        questions,
+        fixture_links(),
+        settings=Settings(_env_file=None),
     )
+    (trace,) = persisted
+    assert trace.answer_seeking_blocked
+    assert (
+        trace.fields["hint_level"] == 3
+        and trace.fields["attempt_state"] == "inprogress"
+    )
+    assert [
+        step.attrs["verdict"] for step in trace.spans if step.name == "leak_judge"
+    ] == ["semantic", "pass"]
     assert checked == [True, False]
     assert result.reply == hint
     assert result.error is None

@@ -444,7 +444,7 @@ def test_retrieve_filters_course_and_scope_in_both_branches(
         "scope": scope,
         "finished_question_ids": [],
     }
-    filters = _filters(**params)
+    filters = _filters(**params).clauses
     for statement in (
         _vector_query(filters, embedder.embed([query])[0]),
         _fts_query(filters, query),
@@ -477,7 +477,7 @@ def test_retrieve_applies_source_and_kc_filters_and_builds_section_ref(
     }
     query = "so thap phan"
     embedder = FakeEmbedder()
-    filters = _filters(**params)
+    filters = _filters(**params).clauses
     for statement in (
         _vector_query(filters, embedder.embed([query])[0]),
         _fts_query(filters, query),
@@ -512,9 +512,11 @@ def test_retrieve_shows_exact_solution_only_after_submission_in_both_branches(
         "source_types": ["solution"],
     }
 
-    unattempted = _filters(**params, finished_question_ids=[])
-    submitted = _filters(**params, finished_question_ids=[blocked.question_id])
-    submitted_other = _filters(**params, finished_question_ids=[other.question_id])
+    unattempted = _filters(**params, finished_question_ids=[]).clauses
+    submitted = _filters(**params, finished_question_ids=[blocked.question_id]).clauses
+    submitted_other = _filters(
+        **params, finished_question_ids=[other.question_id]
+    ).clauses
     for build_statement in (_vector_query, _fts_query):
         request = query_vector if build_statement is _vector_query else query
         assert (
