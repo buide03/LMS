@@ -1,6 +1,6 @@
 COMPOSE = docker compose --env-file .env -f infra/docker-compose.yml
 
-.PHONY: up down logs lint test eval fmt
+.PHONY: up down logs demo lint test eval fmt
 
 up:
 	$(COMPOSE) up --build --wait
@@ -10,6 +10,9 @@ down:
 
 logs:
 	$(COMPOSE) logs -f
+
+demo:
+	sh infra/dev/demo_setup.sh
 
 lint:
 	uv run --locked ruff check .

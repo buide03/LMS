@@ -25,14 +25,25 @@ services:
       retries: 12
 
   moodle:
-    build: ./moodle
+    build:
+      context: ./moodle
+      args:
+        MOODLE_VI_SHA256: ${MOODLE_VI_SHA256:-}
     environment:
       MOODLE_URL: ${MOODLE_URL:-http://localhost}
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      MOODLE_ADMIN_USER: ${MOODLE_ADMIN_USER:-}
+      MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD:-}
+      MOODLE_ADMIN_EMAIL: ${MOODLE_ADMIN_EMAIL:-}
+      AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:-}
+      DEMO_BOOK: ${DEMO_BOOK:-ontap-lt}
+      DEMO_COURSE_SHORTNAME: ${DEMO_COURSE_SHORTNAME:-TOAN-ONTAP}
+      DEMO_STUDENT_PASSWORD: ${DEMO_STUDENT_PASSWORD:-}
     volumes:
       - moodle_data:/var/www/moodledata
+      - ../moodle/local/aitutor:/var/www/html/local/aitutor:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,6 +52,8 @@ services:
     build:
       context: ..
       dockerfile: infra/agent.Dockerfile
+      args:
+        UV_GROUP: rag
     environment:
       DATABASE_URL: ${DATABASE_URL:-}
       POSTGRES_HOST: postgres
@@ -60,10 +73,17 @@ services:
       LLM_PRICING: ${LLM_PRICING:-}
       AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:-}
       MOODLE_URL: ${MOODLE_URL:-http://localhost}
-      MOODLE_WS_URL: ${MOODLE_WS_URL:-http://moodle}
+      # Use nginx via the host gateway so REST requests reach Moodle at its wwwroot.
+      MOODLE_WS_URL: ${MOODLE_WS_URL:-http://localhost}
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
-      TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-./lesson_packs}
+      TUTOR_LESSON_PACK_DIR: ${TUTOR_LESSON_PACK_DIR:-/var/lib/lms/export/${DEMO_BOOK:-ontap-lt}/lesson_packs}
       TUTOR_DAILY_TOKEN_BUDGET: ${TUTOR_DAILY_TOKEN_BUDGET:-200000}
+      HF_HOME: /var/cache/huggingface
+    extra_hosts:
+      - "localhost:host-gateway"
+    volumes:
+      - ../data/export:/var/lib/lms/export:ro
+      - rag_model_cache:/var/cache/huggingface
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,12 +98,16 @@ services:
   nginx:
     image: nginx:stable-alpine
     ports:
-      - "127.0.0.1:80:80"
+      - "127.0.0.1:${MOODLE_HTTP_PORT:-80}:80"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      - agent
-      - moodle
+      agent:
+        condition: service_healthy
+        restart: true
+      moodle:
+        condition: service_started
+        restart: true
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/agent/health"]
       interval: 5s
@@ -93,3 +117,4 @@ services:
 volumes:
   postgres_data:
   moodle_data:
+  rag_model_cache:

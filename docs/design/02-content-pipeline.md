@@ -306,5 +306,8 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
 
 - CLI `local/aitutor/cli/import_course.php` đọc `lesson_packs/`, `moodle/` và `assets/` từ export #12. Mỗi bài có một section, một Book và một Quiz tự luyện trong khoá học có sẵn. Section trong lesson pack tương ứng với chapter, có anchor và hình lưu trong file area của Book.
 - Importer dùng mã bài và mã câu hỏi để dùng lại các bản ghi. Quiz chứa cả câu tự luận và được xếp Cơ bản → Vận dụng → Thử thách, giữ thứ tự xuất hiện trong từng nhóm. XML cũ thiếu tag độ khó giữ thứ tự sẵn có. Khi nhập lại, importer đồng bộ thứ tự và nội dung chấm thay đổi nếu quiz chưa có lượt làm. Lời giải tự luận trong XML cũ được chuyển sang `graderinfo` khi nhập. Mỗi lời gọi xử lý một khoá học và một thư mục export. `moodle_map.json` có các mục `"<lesson_id>": {"book_cmid": ..., "quiz_cmid": ...}` và `"<question_id>": <questionid Moodle>`. Tệp chứa ID của khoá học đích và được ghi sau khi cập nhật Moodle thành công. RAG dùng ánh xạ này cùng lesson pack và `solutions.json`.
+- `make demo` nhập tất cả lesson pack và các tệp XML tương ứng từ export của `DEMO_BOOK`.
+  Script chép `moodle_map.json` về thư mục export và truyền ID khoá, lesson pack cùng
+  `solutions.json` cho `lms-rag ingest`. Khi trả lời, Tutor lấy ánh xạ hoạt động từ Moodle qua REST.
 - PHPUnit của plugin kiểm việc nhập bốn loại câu hỏi bằng `qformat_xml`, chạy lại importer và cập nhật chapter.
 

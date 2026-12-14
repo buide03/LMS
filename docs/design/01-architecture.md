@@ -60,7 +60,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 ```
 
 ## 5. Luồng dữ liệu chính
-1. **Xuất bản nội dung** đi từ PDF qua pipeline, review và export. Importer đưa bài đọc, quiz, câu hỏi và KC vào một khoá học Moodle có sẵn. RAG dùng lesson pack và `moodle_map.json` để gắn ID Moodle.
+1. **Xuất bản nội dung** đi từ PDF qua pipeline, review và export. Importer đưa bài đọc, quiz, câu hỏi và KC vào một khoá học Moodle có sẵn. Tutor lấy ánh xạ hoạt động qua REST. RAG lập chỉ mục lesson pack và lời giải theo ID khoá và mã bài.
 2. **Học sinh học**: mở trang đọc Book hoặc trang làm/xem lại Quiz → Moodle chèn widget nếu plugin đã bật, có URL agent và người dùng có `local/aitutor:use` ở hoạt động đó. Widget lấy JWT qua AJAX rồi gửi yêu cầu SSE đến `POST /tutor/chat`. Agent dùng Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
 3. **Sự kiện**: observer Moodle → webhook agent (`/events`) → cập nhật mastery, re-index RAG.
 4. **Thống kê**: worker chạy workflow theo lịch → đọc dữ liệu Moodle + agent → báo cáo → outbox → kênh thông báo.
@@ -106,4 +106,11 @@ mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi ti�
 ## 8. Triển khai
 - `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).
 - Backup: pg_dump hằng ngày + moodledata.
+- Stack demo dùng Moodle 4.5 với gói tiếng Việt trong image. `make demo` cài hoặc nâng cấp Moodle,
+  cấu hình tài khoản dịch vụ REST và nhập export của `DEMO_BOOK` vào khoá `DEMO_COURSE_SHORTNAME`.
+  Mặc định là export `ontap-lt` của cặp lý thuyết và bài tập, với khoá `TOAN-ONTAP`.
+- Image agent cài nhóm phụ thuộc `rag`. Ingest và truy xuất dùng cùng volume cache Hugging Face.
+  Agent đọc lesson pack của `DEMO_BOOK` từ mount chỉ đọc của `data/export`. Mặc định, agent gọi REST qua nginx
+  tại `http://localhost` bằng ánh xạ `localhost:host-gateway` để giữ đúng `wwwroot` của Moodle.
+  Xem [hướng dẫn dựng demo](../guides/demo.md).
 

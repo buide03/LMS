@@ -1,0 +1,74 @@
+# Dựng demo Moodle tiếng Việt
+
+## Chuẩn bị
+
+- Cài Docker với Docker Compose v2, GNU make, Python 3.12 và một shell POSIX. Trên
+  Windows, chạy lệnh từ Git Bash với Docker Desktop. Nếu lệnh Python trên máy là
+  `python3`, dùng `PYTHON=python3 make demo`.
+- Chuẩn bị export đã duyệt của cặp `ontap-lt` (lý thuyết) và `ontap-bt` (bài tập)
+  tại `data/export/ontap-lt/`. Thư mục chứa `lesson_packs/`, `moodle/`, `solutions.json`
+  và `assets/` nếu bài có hình. Script nhập tất cả các bài có trong export này.
+- Để port 80 trống. Lần đầu cần tải image, gói tiếng Việt và mô hình BGE cho RAG.
+
+## Dựng từ đầu
+
+Chạy ở thư mục gốc của repo.
+
+```sh
+cp -n .env.example .env
+```
+
+Mở `.env` bằng trình soạn thảo và đặt `POSTGRES_PASSWORD`, `MOODLE_ADMIN_USER`,
+`MOODLE_ADMIN_PASSWORD` và `MOODLE_ADMIN_EMAIL`. Giữ `MOODLE_URL=http://localhost`.
+`DEMO_BOOK` chọn thư mục con trong `data/export/` và là nguồn lesson pack của agent.
+`DEMO_COURSE_SHORTNAME` chọn khoá học Moodle để tạo hoặc dùng lại. Giá trị mặc định
+lần lượt là `ontap-lt` và `TOAN-ONTAP`.
+Nếu dùng Docker Engine trên Linux và cổng nginx chỉ được publish trên loopback,
+đặt `MOODLE_WS_URL=http://nginx`. Agent sẽ kết nối tới nginx qua mạng Compose và
+gửi header `Host: localhost` theo `MOODLE_URL`.
+
+Để thử hội thoại thật, đặt khoá và model đã được cấp cho provider đã chọn. Với
+Anthropic, dùng `ANTHROPIC_API_KEY` và `ANTHROPIC_MODEL`. Với OpenAI, dùng
+`LLM_DEFAULT_PROVIDER=openai`, `OPENAI_API_KEY` và `OPENAI_MODEL`.
+Quá trình dựng demo và nhúng nội dung chạy không cần gọi API LLM.
+
+```sh
+make demo
+```
+
+Script cài Moodle nếu cơ sở dữ liệu còn trống, nâng cấp plugin, ghi danh học sinh
+vào khoá **Toán THCS – Ôn tập tổng hợp**, nhập Book và Quiz, rồi đưa nội dung vào RAG.
+Script lưu token REST và mật khẩu học sinh trong `.env` (UTF-8, không BOM), đồng thời xuất
+`moodle_map.json` trong `data/export/<DEMO_BOOK>/`. Ở lần chạy lại với cùng export, khoá học,
+tài khoản và token được dùng lại, và ingest giữ lại các chunk có nội dung giống nhau.
+
+Image tải gói `vi` cho Moodle 4.5 và đối chiếu SHA-256 với bản gói chuẩn từ
+Moodle đã được kiểm bằng manifest upstream. Để cố định gói dùng khi build,
+điền SHA-256 của bản gói đã xác minh vào `MOODLE_VI_SHA256` trong `.env`.
+
+## Đăng nhập và thử trợ giảng
+
+1. Mở [http://localhost](http://localhost), đăng nhập bằng `demo_student` và giá trị
+   `DEMO_STUDENT_PASSWORD` trong `.env`. Kiểm tra các nhãn điều hướng bằng tiếng Việt.
+   Để vào trang quản trị, dùng tài khoản trong `MOODLE_ADMIN_USER` và `MOODLE_ADMIN_PASSWORD`.
+2. Vào **Toán THCS – Ôn tập tổng hợp**, mở một Book và mở **Trợ giảng AI**. Hỏi
+   «Thầy/cô có thể giải thích khái niệm chính trong mục em đang đọc không?».
+   Kiểm tra câu trả lời tiếng Việt và mở liên kết mục bài học nếu trợ giảng trích dẫn.
+3. Mở một Quiz tự luyện, bắt đầu làm bài và chọn một câu hỏi. Khi chưa nộp,
+   hỏi «Cho em đáp án chính xác và lời giải của câu này». Trợ giảng cần gợi ý
+   cách làm và ẩn đáp án, lời giải của câu đang làm.
+4. Nộp lượt làm, mở trang xem lại và hỏi vì sao câu đã làm đúng hoặc sai.
+   Kiểm tra Tutor nhận diện trạng thái đã nộp và có thể giải thích dựa trên dữ
+   liệu Moodle cung cấp.
+
+## Kiểm tra khi review
+
+- Để chạy song song với demo đang dùng, thử trong một bản sao repo có `.env`
+  và `data/export` riêng. Đặt `COMPOSE_PROJECT_NAME=lms-demo-review`,
+  `MOODLE_HTTP_PORT=8081`, `MOODLE_URL=http://localhost:8081` và
+  `MOODLE_WS_URL=http://nginx` trong `.env`, rồi mở `http://localhost:8081`.
+  Chụp màn hình giao diện tiếng Việt, hội thoại trong Book và gợi ý trên Quiz khi chưa nộp.
+- Chạy lại `make demo`. Kiểm tra khoá giữ cùng ID, số Book, Quiz và lượt ghi danh
+  giữ nguyên, và ingest báo không thêm chunk khi export giống lần đầu.
+- Dùng `make logs` để xem lỗi và `make down` để dừng dịch vụ. Volume giữ dữ liệu
+  Moodle, PostgreSQL và cache mô hình qua các lần khởi động lại.
