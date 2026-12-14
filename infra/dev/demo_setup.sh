@@ -3,6 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/../.."
 umask 077
+# Keep container paths in Docker command arguments intact under Git Bash.
 export MSYS2_ARG_CONV_EXCL='*'
 unset MOODLE_ADMIN_USER MOODLE_ADMIN_PASSWORD MOODLE_ADMIN_EMAIL
 unset AITUTOR_JWT_SECRET DEMO_STUDENT_PASSWORD MOODLE_WS_TOKEN
@@ -43,7 +44,8 @@ demo_book=$(compose config --format json 2>/dev/null |
 env_file=.env
 export_dir="data/export/$demo_book"
 export DEMO_BOOK="$demo_book"
-export TUTOR_LESSON_PACK_DIR="/var/lib/lms/export/$demo_book/lesson_packs"
+# An empty value lets Compose build the demo path from DEMO_BOOK, even with an override in .env.
+export TUTOR_LESSON_PACK_DIR=
 
 compose up --build --wait moodle
 compose exec -T --user root moodle sh -ec '
@@ -96,6 +98,27 @@ compose cp "moodle:$moodle_stage/moodle_map.json" "$work_dir/moodle_map.json"
 
 # Reload Compose after saving the token so the agent starts with fresh credentials.
 compose up --build --wait agent nginx
+compose exec -T agent sh -c '
+    pack_dir=${TUTOR_LESSON_PACK_DIR:-}
+    case "$pack_dir" in
+        /*) ;;
+        *)
+            printf "TUTOR_LESSON_PACK_DIR phải là đường dẫn POSIX tuyệt đối trong container agent (giá trị hiện tại: %s).\n" "$pack_dir" >&2
+            exit 1
+            ;;
+    esac
+    if [ ! -d "$pack_dir" ]; then
+        printf "Không tìm thấy thư mục lesson pack trong container agent: %s\n" "$pack_dir" >&2
+        exit 1
+    fi
+    for pack in "$pack_dir"/*.json; do
+        if [ -f "$pack" ]; then
+            exit 0
+        fi
+    done
+    printf "Không tìm thấy tệp lesson pack .json trong thư mục: %s\n" "$pack_dir" >&2
+    exit 1
+'
 compose exec -T agent alembic upgrade head
 agent_stage=$(compose exec -T agent mktemp -d /tmp/lms-demo.XXXXXX)
 compose cp "$work_dir/export/lesson_packs" "agent:$agent_stage"

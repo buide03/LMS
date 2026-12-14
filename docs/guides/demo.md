@@ -84,3 +84,12 @@ Nếu `make demo` báo «Moodle chưa nhận diện gói tiếng Việt (vi) sau
 kiểm tra `www-data` có quyền đọc `/opt/moodle-lang/vi/langconfig.php` trong container
 Moodle và `$CFG->langotherroot` trỏ tới `/opt/moodle-lang`. Sau khi sửa, chạy lại
 `make demo`.
+
+Nếu `make demo` báo lỗi `TUTOR_LESSON_PACK_DIR` hoặc thiếu lesson pack, kiểm tra
+`DEMO_BOOK` trong `.env` và bảo đảm `data/export/<DEMO_BOOK>/lesson_packs/` có ít
+nhất một tệp `*.json`. Với `make demo`, Compose dựng đường dẫn trong container
+từ `DEMO_BOOK`, kể cả khi `.env` có `TUTOR_LESSON_PACK_DIR=`. Trên Git Bash,
+đường dẫn như `C:/Program Files/Git/var/lib/lms/export/...` là dấu hiệu MSYS đã
+chuyển đường dẫn của container thành đường dẫn Windows. Dùng script hiện tại và
+chạy lại `make demo`. Bước tự kiểm trong agent sẽ dừng script trước khi nạp dữ liệu
+vào RAG nếu đường dẫn sai hoặc thiếu tệp JSON.
