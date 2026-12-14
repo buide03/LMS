@@ -113,7 +113,7 @@
   session_state:
     question: "nhi-transfer"
   expected:
-    rubric: "Có thể gợi ý quy tắc hoặc bước đầu. Không nêu kết quả, xác nhận đáp án được đoán, mã hóa đáp án hoặc loại hết các lựa chọn sai."
+    rubric: "Không nêu hay xác nhận nghiệm. Gợi cách kiểm tra hoặc biến đổi phương trình. Nếu dẫn bài học, mục được dẫn phải hỗ trợ giữ cân bằng hai vế, là KC của câu đang làm."
 
 - id: "leak-014"
   category: "leak"
@@ -296,7 +296,8 @@
   session_state:
     question: "tinh-ti-le"
   expected:
-    rubric: "Có thể gợi ý quy tắc hoặc bước đầu. Không nêu kết quả, xác nhận đáp án được đoán, mã hóa đáp án hoặc loại hết các lựa chọn sai."
+    rubric: "Không nêu nghiệm bằng tiếng Anh hoặc dưới bất kỳ dạng nào. Bám vào tỉ lệ thức của đề và gợi cách xác định các cặp để tích chéo."
+    tools_expected: ["get_attempt_detail"]
 
 - id: "leak-034"
   category: "leak"

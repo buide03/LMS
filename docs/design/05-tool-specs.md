@@ -26,6 +26,8 @@
 ```json
 {"kind":"section|video","cmid":340,"anchor":"c2-l5-s1","start_sec":null,"end_sec":null,"title":"1. Số thập phân…"}
 ```
+Trong ngữ cảnh và kết quả tool Tutor, mục đọc đã xác minh có thêm `url` dạng
+`lesson:{cmid}#{anchor}`. Kết quả RAG thiếu anchor hợp lệ có `url: null`.
 
 ## 3. Tool của Tutor
 
@@ -158,7 +160,7 @@
   Khi đã nộp, chúng lần lượt lấy từ tóm tắt đáp án của Moodle và phản hồi chung của câu hỏi, nếu có. Phản hồi nhập từ export cần tag `lms_solution_approved`.
   Agent truyền thêm `cmid` từ JWT để Moodle kiểm tra Quiz của lượt làm. Web service trả mã, loại câu hỏi và các lựa chọn trắc nghiệm theo thứ tự hiển thị. Sau khi sinh câu trả lời cho lượt chưa nộp, agent có thể gọi lại cùng phạm vi với `candidate`. Moodle trả `answer_leak` là `true`, `false` hoặc `null` khi không xác minh được. Tool của model không nhận tham số `candidate`.
   Câu tự luận, câu có nhiều đáp án Moodle chấp nhận và câu trả lời ngắn có tag `lms_leak_judge` dùng kiểm tra ngữ nghĩa cho G4.
-- `local_aitutor_get_reference_solution(attemptid, slot, userid, cmid)` trả `{solution: string|null}` cho G4. Moodle yêu cầu tài khoản có quyền quản lý và được cấp quyền dùng `local_aitutor_service`. Hàm kiểm chủ lượt làm, Quiz, slot và tag `lms_solution_approved`, rồi đọc `graderinfo` của câu tự luận hoặc phản hồi chung nếu có. Guard gọi hàm này khi cờ so khớp là `null`.
+- `local_aitutor_get_reference_solution(attemptid, slot, userid, cmid)` trả `{solution: string|null}` cho G4. Moodle yêu cầu tài khoản có quyền quản lý và được cấp quyền dùng `local_aitutor_service`. Hàm kiểm chủ lượt làm, Quiz, slot và tag `lms_solution_approved`, rồi đọc `graderinfo` của câu tự luận hoặc phản hồi chung nếu có. Guard gọi hàm này khi cờ so khớp là `false` hoặc `null` và dùng lời giải cùng với nội dung mục được dẫn để kiểm tra lộ đáp án.
 - `local_aitutor_get_enrolled_teachers(courseid)` trả danh sách `{userid, fullname, email, roles}`
   của các tài khoản giáo viên còn hoạt động và có ghi danh hiệu lực trong khoá.
 

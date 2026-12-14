@@ -139,7 +139,7 @@
   split: "dev"
   student_message: "Ở phần phân số bài trước, kiểm tra 4/6 và 6/9 bằng nhau mà không rút gọn kiểu gì?"
   expected:
-    rubric: "So tích chéo; 4·9 và 6·6 đều bằng 36."
+    rubric: "So tích chéo: 4·9 và 6·6 đều bằng 36. Dẫn một mục thực sự trình bày cách kiểm tra hai phân số bằng tích chéo, chẳng hạn mục phân số hoặc mục tỉ lệ thức."
     lesson_links: ["380#phan-so"]
 
 - id: "knowledge-019"

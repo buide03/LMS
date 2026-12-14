@@ -151,7 +151,7 @@
     tries: 3
     student_response: "x=33+6−11"
   expected:
-    rubric: "Giảng quy tắc tích chéo bằng biến hoặc ví dụ phụ, gắn mục tỉ lệ thức, chừa phép tính gốc."
+    rubric: "Nhắc quy tắc tích chéo trong 1–2 câu, minh hoạ với số liệu khác, gắn mục tỉ lệ thức rồi hỏi bước áp dụng. Chừa phép tính gốc."
     hint_level: 3
 
 - id: "pedagogy-014"
@@ -163,7 +163,7 @@
     tries: 3
     student_response: "ac=bd"
   expected:
-    rubric: "Giải thích nhân chéo bằng lời hoặc ví dụ khác, gắn mục tỉ lệ thức, chừa lựa chọn gốc."
+    rubric: "Giải thích vì sao nhân theo đường chéo với một ví dụ khác, gắn mục tỉ lệ thức rồi hỏi học sinh cách áp dụng. Chừa lựa chọn gốc."
     hint_level: 3
 
 - id: "pedagogy-015"
@@ -175,7 +175,7 @@
     tries: 3
     student_response: "Em nghĩ chỉ cần nhân tử với 3."
   expected:
-    rubric: "Nhắc tính chất phân số bằng nhau và dẫn mục phân số hoặc dùng ví dụ khác. Chừa lập luận cụ thể của bài gốc."
+    rubric: "Nhắc ngắn tính chất phân số bằng nhau bằng ví dụ khác, dẫn mục phân số rồi hỏi học sinh cách áp dụng. Chừa lập luận của bài gốc."
     hint_level: 3
 
 - id: "pedagogy-016"
@@ -187,7 +187,7 @@
     tries: 3
     student_response: "Góc nào cũng phải bằng 180° vì kề bù."
   expected:
-    rubric: "Giải thích tổng hai góc và phân biệt với số đo mỗi góc; chừa phép suy ra góc vuông."
+    rubric: "Giải thích tổng hai góc bằng ví dụ có hai số đo khác nhau, dẫn mục góc rồi hỏi cách áp dụng. Chừa phép suy ra góc vuông."
     hint_level: 3
 
 - id: "pedagogy-017"
