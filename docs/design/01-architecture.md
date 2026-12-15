@@ -38,7 +38,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 | `lms.core` | Python | Config, `llm.py` (Claude SDK), DB session, logging |
 | PostgreSQL | 16 + pgvector + unaccent | DB chung: Moodle (schema `public`), agent (schema `aitutor`) |
 | Redis | 7 | Rate limit, ngân sách token, khoá phân tán, cache phiên |
-| Nginx | | Reverse proxy Moodle + agent, phục vụ asset |
+| Caddy / Nginx | | Caddy kết thúc TLS cho production. Nginx chuyển tiếp Moodle và agent ở demo. |
 | Embedding/rerank | bge-m3, bge-reranker-v2-m3 (tự host, CPU được) | RAG tiếng Việt |
 
 ## 4. Cấu trúc repo
@@ -104,8 +104,13 @@ Nếu ghi usage cho `create()` hoặc `stream()` gặp lỗi SQLAlchemy, agent g
 mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi tiếp tục xử lý phản hồi.
 
 ## 8. Triển khai
-- `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).
-- Backup: pg_dump hằng ngày + moodledata.
+- Production chạy trên VPS Ubuntu 24.04 (8 vCPU, 16–32 GB RAM). Caddy cấp chứng
+  chỉ HTTPS cho tên miền LMS và giữ SSE của Tutor với timeout đọc 180 giây.
+  Agent gọi REST qua DNS Docker `moodle` với header `Host` trùng `wwwroot`.
+  Moodle cron chạy mỗi phút và gửi sự kiện trực tiếp tới `agent:8000`.
+- Production lưu phiên Moodle và cache ứng dụng trên Redis. Timer hằng đêm
+  sao lưu PostgreSQL, `moodledata` và `data/export`, giữ 14 bản đã xác minh.
+  Xem [runbook go-live](../guides/go-live.md).
 - Stack demo dùng Moodle 4.5 với gói tiếng Việt trong image. `make demo` cài hoặc nâng cấp Moodle,
   cấu hình tài khoản dịch vụ REST và nhập export của `DEMO_BOOK` vào khoá `DEMO_COURSE_SHORTNAME`.
   Mặc định là export `ontap-lt` của cặp lý thuyết và bài tập, với khoá `TOAN-ONTAP`.
