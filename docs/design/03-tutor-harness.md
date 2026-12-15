@@ -181,10 +181,22 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 ### 3.2 Truy vấn
 1. Query = câu hỏi tool + tên KC hiện tại (nếu có).
 2. Song song: vector (bge-m3) top 30 + FTS top 30.
-3. Gộp **RRF** (k=60) → rerank 20 ứng viên đầu bằng **bge-reranker-v2-m3** → top_k (mặc định 5).
+   Khi truy vấn FTS đầy đủ không có kết quả được phép xem, thử OR giữa các từ khóa đã lọc từ đệm.
+3. Gộp **RRF** (k=60) → rerank `RAG_RERANK_CANDIDATES` ứng viên đầu (mặc định 20)
+   bằng **bge-reranker-v2-m3** trong một batch, giới hạn 512 token cho mỗi cặp câu hỏi và chunk.
+   Lấy top_k (mặc định 5). Nếu cần thêm kết quả ngoài batch, lấy các ứng viên tiếp theo theo RRF.
 4. Trả về `chunk_id`, `lesson_id`, `source_type`, `content_md`, điểm rerank và
    `lesson_ref` dạng `{kind:"section", cmid, anchor, title}`. Lấy `cmid` từ
    metadata nếu có. Chunk thiếu anchor dùng chuỗi rỗng để tham chiếu cấp bài.
+
+Embedding và rerank dùng chung semaphore theo tiến trình, mặc định 2 tác vụ
+(`RAG_MAX_CONCURRENCY`). PyTorch dùng 2 luồng CPU theo `RAG_TORCH_NUM_THREADS`.
+Embedding chờ đến lượt để giữ nhánh vector. Ngân sách chờ cộng dồn cho hai bước
+là `RAG_QUEUE_TIMEOUT_S` (mặc định 0,5 giây).
+Nếu hết ngân sách trước khi bắt đầu rerank, `rag.rerank` ghi `status=skipped` và
+kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Ngưỡng
+chọn nguồn đọc ở §1 dùng điểm rerank nên các chunk RRF không được đưa vào
+`<reading_sources>` qua ngưỡng này.
 
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.

@@ -87,6 +87,10 @@ Trong `llm.call`, dùng `total_input_tokens` để đối chiếu với kích th
 
 `excluded_scope` và `excluded_answer_bearing` đếm kết quả khớp FTS trước giới hạn ứng viên, sau khi áp dụng bộ lọc khoá, loại nguồn và KC. Kết quả ngoài phạm vi được tính trước. Bộ đếm đáp án chỉ xét kết quả còn lại trong phạm vi. Truy vấn đếm chỉ trả số lượng. Khi truy vấn này lỗi, vẫn giữ kết quả tra cứu chính.
 
+`rag.rerank` ghi `status=skipped` và `n_out=0` khi hết ngân sách chờ semaphore.
+Thời gian span bao gồm phần chờ ở bước rerank. So sánh thời gian chạy model
+dựa trên các span có `status=ok` và `model_loaded=true`.
+
 ## 4. Cách ghi (code)
 - Module mới `lms.core.tracing`. **Không thêm dependency** (không dùng OpenTelemetry ở giai đoạn này; có thể thêm exporter OTel về sau mà không đổi call site).
   - `start_trace(agent, **fields) -> Trace` đặt trace hiện tại vào `contextvars`.
