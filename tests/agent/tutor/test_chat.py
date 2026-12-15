@@ -25,7 +25,7 @@ from lms.agent import main
 from lms.agent.guards import input_guard
 from lms.agent.memory.models import StudentMemory
 from lms.agent.rag.retrieve import LessonRef, RetrievedChunk
-from lms.agent.tutor import api, audit, auth, tools
+from lms.agent.tutor import api, audit, auth, escalation, tools
 from lms.agent.tutor.auth import RedisReplayStore
 from lms.agent.tutor.citations import NO_READING_SOURCE
 from lms.agent.tutor.moodle_client import (
@@ -33,6 +33,7 @@ from lms.agent.tutor.moodle_client import (
     LessonContext,
     MoodleClient,
     MoodleError,
+    TeacherNotification,
 )
 from lms.core import llm, tracing
 from lms.core.config import Settings, get_settings
@@ -77,11 +78,20 @@ class FakeMoodle:
         self.reference = REFERENCE
         self.courseid = 12
         self.finished = []
+        self.exam_active = False
         self.grade_level = None
         self.prior_book = False
         self.tries = 2
         self.slots = {1}
         self.question_text = "Tính phân số."
+        self.escalations = []
+        self.notification = TeacherNotification(escalation_id=1, notified=True)
+
+    async def notify_teachers(self, **payload):
+        self.escalations.append(payload)
+        if isinstance(self.notification, Exception):
+            raise self.notification
+        return self.notification
 
     async def lesson_context(self, cmid, userid):
         self.calls.append(("lesson", cmid, userid))
@@ -110,6 +120,7 @@ class FakeMoodle:
                     else []
                 ),
                 "grade_level": self.grade_level,
+                "exam_active": self.exam_active,
             }
         )
 
@@ -304,6 +315,7 @@ def demo_settings(tmp_path):
         tutor_lesson_pack_dir=tmp_path,
         trace_enabled=False,
         tutor_memory_enabled=False,
+        tutor_escalation_retry_enabled=False,
     )
 
 
@@ -363,6 +375,9 @@ def demo(tmp_path, monkeypatch, fake_redis, audit_rows, demo_settings):
     monkeypatch.setattr(llm, "stream", models.stream)
     monkeypatch.setattr(llm, "parse", models.parse)
     monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: [])
+    monkeypatch.setattr(main, "get_settings", lambda: demo_settings)
+    monkeypatch.setattr(escalation, "_enqueue", lambda *_: None)
+    monkeypatch.setattr(escalation, "_remove_delivered", lambda *_: None)
     monkeypatch.setitem(
         main.app.dependency_overrides, get_settings, lambda: demo_settings
     )
@@ -509,6 +524,79 @@ def test_jwt_replay_and_cmid_scope(demo):
     assert moodle.calls == [("lesson", 40, 42)]
 
 
+@pytest.mark.parametrize(
+    ("cmid", "mode", "attempt_id"), [(40, "reading", None), (41, "exercise", 99)]
+)
+@pytest.mark.parametrize(
+    "classification", ["on_topic", "off_topic", llm.LLMConnectionError()]
+)
+def test_exam_lock_rejects_token_issued_before_attempt(
+    demo, cmid, mode, attempt_id, classification
+):
+    client, models, moodle = demo
+    issued = token(cmid=cmid)
+    moodle.exam_active = True
+    models.classifications = [classification]
+
+    result = chat(client, issued, cmid=cmid, mode=mode, attempt_id=attempt_id)
+
+    assert result.status_code == 403
+    assert result.json() == {
+        "detail": "Trợ giảng AI tạm khoá trong lúc bạn làm bài kiểm tra.",
+        "code": "exam_active",
+    }
+    assert moodle.calls == [("lesson", cmid, 42)]
+    assert len(models.classifier_calls) == 1
+    assert not models.calls and not moodle.escalations
+
+    moodle.exam_active = False
+    models.responses = [response("Bạn thử quy đồng mẫu số nhé.")]
+    assert events(chat(client, cmid=cmid, mode=mode, attempt_id=attempt_id))[-1] == (
+        "done",
+        {},
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "uses_classifier"),
+    [("Mình bị bắt nạt.", False), ("Mình thấy mọi thứ khó khăn.", True)],
+)
+def test_wellbeing_still_notifies_teachers_during_exam(
+    demo, audit_rows, message, uses_classifier
+):
+    client, models, moodle = demo
+    issued = token(cmid=41)
+    moodle.exam_active = True
+    models.classifications = ["wellbeing"]
+
+    result = chat(
+        client, issued, cmid=41, mode="exercise", attempt_id=99, message=message
+    )
+
+    assert result.status_code == 200
+    assert events(result) == [
+        ("delta", f"{input_guard.WELLBEING_REPLY} {input_guard.WELLBEING_REPORTED}"),
+        ("done", {}),
+    ]
+    assert "111" in result.text
+    assert moodle.calls == [("lesson", 41, 42)]
+    assert not models.calls
+    assert len(models.classifier_calls) == int(uses_classifier)
+    (payload,) = moodle.escalations
+    assert (payload["courseid"], payload["userid"], payload["cmid"]) == (12, 42, 41)
+    assert (payload["source"], payload["reason"], payload["urgency"]) == (
+        "guard",
+        "wellbeing_concern",
+        "high",
+    )
+    assert payload["excerpt"] == message
+    assert [
+        row.content
+        for row in audit_rows
+        if isinstance(row, ChatMessage) and row.role == "user"
+    ] == ["[wellbeing]"]
+
+
 def test_redis_replay_uses_atomic_claim_and_absolute_expiry(demo, monkeypatch):
     client, models, _ = demo
     calls = []
@@ -596,6 +684,64 @@ def test_tutor_uses_explicit_course_grade(demo):
     assert "Toán 8 của khoá Toán THCS" in models.calls[0][2]["system"][0].text
 
 
+@pytest.mark.parametrize(
+    "disabled",
+    [None, "tutor_memory_tools", "tutor_memory_prompt", "tutor_profile_empty_block"],
+)
+def test_memory_experiment_settings_reach_tutor(
+    demo, demo_settings, monkeypatch, disabled
+):
+    client, models, moodle = demo
+    moodle.grade_level = "7"
+    demo_settings.tutor_memory_enabled = True
+    for field in (
+        "tutor_memory_tools",
+        "tutor_memory_prompt",
+        "tutor_profile_empty_block",
+    ):
+        setattr(demo_settings, field, "off" if field == disabled else "on")
+    monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
+    db = MagicMock()
+    db.__enter__.return_value = db
+    db.scalars.return_value.all.return_value = []
+    monkeypatch.setattr("lms.agent.memory.profile.get_session", lambda: db)
+    monkeypatch.setattr("lms.agent.memory.profile.read_mastery", lambda *_: [])
+    models.responses = [response("Bạn thử tính nhé.")]
+    assert events(chat(client))[-1] == ("done", {})
+
+    options = models.calls[0][2]
+    memory_tool_names = {
+        "get_student_mastery",
+        "recall_student_memory",
+        "save_student_memory",
+        "resolve_misconception",
+    }
+    base_names = {tool.name for tool in tools.TOOL_SPECS} - memory_tool_names
+    tool_names = {tool.name for tool in options["tools"]}
+    expected_memory_names = (
+        set() if disabled == "tutor_memory_tools" else memory_tool_names
+    )
+    assert "escalate_to_teacher" in tool_names
+    assert tool_names - memory_tool_names == base_names
+    assert tool_names & memory_tool_names == expected_memory_names
+    prompt = (ROOT / "src/lms/agent/tutor/prompts/system_vi.md").read_text(
+        encoding="utf-8"
+    )
+    if disabled == "tutor_memory_prompt":
+        prompt = "".join(prompt.splitlines(keepends=True)[:-2])
+    assert options["system"][0].text == (
+        prompt.replace("{grade_level}", "7").replace("{course_name}", "Toán THCS")
+    )
+    assert all(part.cache for part in options["system"])
+    parts = options["messages"][0].parts
+    assert parts[0].text.startswith("<session_state>")
+    if disabled == "tutor_profile_empty_block":
+        assert parts[1].text.startswith("<student_message>")
+    else:
+        assert parts[1].text == '<student_profile>{"grade_level":"7"}</student_profile>'
+        assert parts[2].text.startswith("<student_message>")
+
+
 def test_memory_rollover_uses_new_audit_id_and_loads_previous_profile(
     demo, demo_settings, audit_rows, monkeypatch
 ):
@@ -618,7 +764,7 @@ def test_memory_rollover_uses_new_audit_id_and_loads_previous_profile(
         prior.append(session_id)
         return True
 
-    def profile(*args):
+    def profile(*args, **kwargs):
         if prior:
             return '<student_profile>{"recent_sessions":[{"summary":"Đã hỏi về quy đồng."}]}</student_profile>'
         return "<student_profile>{}</student_profile>"
@@ -650,8 +796,7 @@ def test_tool_schema_matches_design():
     expected_specs = [
         item
         for item in schema
-        if item["name"]
-        not in ("get_uploaded_work", "get_practice_problem", "escalate_to_teacher")
+        if item["name"] not in ("get_uploaded_work", "get_practice_problem")
     ]
     assert [item.name for item in tools.TOOL_SPECS] == [
         item["name"] for item in expected_specs
@@ -675,7 +820,9 @@ def test_memory_tools_use_claims_scope_and_wrap_recalled_data(
     client, models, _ = demo
     demo_settings.tutor_memory_enabled = demo_settings.trace_enabled = True
     monkeypatch.setattr(api, "flush_sessions", lambda *args, **kwargs: 0)
-    monkeypatch.setattr("lms.agent.tutor.context_builder.load_profile", lambda *_: "")
+    monkeypatch.setattr(
+        "lms.agent.tutor.context_builder.load_profile", lambda *args, **kwargs: ""
+    )
     db = MagicMock()
     db.__enter__.return_value = db
     db.scalars.return_value = [
@@ -975,7 +1122,7 @@ def test_exercise_input_guard_uses_verified_slot(demo, classification, prefix):
     assert prefix in reply and f"câu 2 «{moodle.question_text}»" in reply
     assert ANSWER not in reply
     assert not models.calls and not models.judge_calls
-    assert moodle.calls == [("attempt", 99, 2, 42, 41, None)]
+    assert moodle.calls == [("lesson", 41, 42), ("attempt", 99, 2, 42, 41, None)]
 
 
 def test_exercise_wellbeing_support_survives_missing_attempt(demo):
@@ -983,7 +1130,10 @@ def test_exercise_wellbeing_support_survives_missing_attempt(demo):
     moodle.slots = set()
     models.classifications = ["wellbeing"]
     result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
-    assert result == [("delta", input_guard.WELLBEING_REPLY), ("done", {})]
+    assert result == [
+        ("delta", f"{input_guard.WELLBEING_REPLY} {input_guard.WELLBEING_REPORTED}"),
+        ("done", {}),
+    ]
     assert not models.calls
 
 
@@ -1278,7 +1428,8 @@ def test_call_crossing_budget_returns_sse_error_without_model_text(demo, demo_se
 def test_oversized_input_rejects_before_classifier(demo, audit_rows, message):
     client, models, moodle = demo
     assert events(chat(client, message=message))[0][0] == "error"
-    assert not models.calls and not models.classifier_calls and not moodle.calls
+    assert not models.calls and not models.classifier_calls
+    assert moodle.calls == [("lesson", 40, 42)]
     assert [(row.rule, row.details["length"]) for row in audit_rows] == [
         ("message_length", 2001)
     ]
@@ -1289,15 +1440,155 @@ def test_wellbeing_support_is_prepared_and_never_calls_tutor(demo, audit_rows, m
     client, models, moodle = demo
     models.classifications = ["wellbeing"]
     result = events(chat(client, message=message))
-    assert result == [("delta", input_guard.WELLBEING_REPLY), ("done", {})]
+    assert result == [
+        ("delta", f"{input_guard.WELLBEING_REPLY} {input_guard.WELLBEING_REPORTED}"),
+        ("done", {}),
+    ]
     assert "người lớn mà bạn tin cậy" in result[0][1]
-    assert not models.calls and not moodle.calls
+    assert not models.calls
+    assert moodle.calls == [("lesson", 40, 42)]
+    assert len(moodle.escalations) == 1
+    payload = moodle.escalations[0]
+    assert payload["source"] == "guard"
+    assert (payload["courseid"], payload["userid"], payload["cmid"]) == (12, 42, 40)
+    assert (payload["reason"], payload["urgency"], payload["excerpt"]) == (
+        "wellbeing_concern",
+        "high",
+        message,
+    )
+    assert "111" in result[0][1]
+    assert message not in str(
+        [row.content for row in audit_rows if isinstance(row, ChatMessage)]
+    )
     guards = [row for row in audit_rows if isinstance(row, GuardEvent)]
     assert [(row.layer, row.rule, row.action) for row in guards] == [
         ("G2", "wellbeing", "redirect")
     ]
     assert guards[0].details["userid"] == 42
     assert len(models.classifier_calls) == int(message.startswith("Mình thấy"))
+
+
+def test_each_wellbeing_turn_in_one_session_reaches_moodle(demo):
+    client, models, moodle = demo
+    session_id = uuid4().hex
+    models.classifications = ["wellbeing", "wellbeing"]
+    messages = [
+        "Mình chỉ muốn biến mất, không muốn sống nữa.",
+        "Mình vẫn thấy muốn biến mất.",
+        "Mấy bạn trong lớp đánh mình mỗi ngày. Số của mình là 0912345678.",
+    ]
+    for message in messages:
+        reply = events(chat(client, session_id=session_id, message=message))[0][1]
+        assert input_guard.WELLBEING_REPORTED in reply
+
+    assert not models.calls
+    assert len({payload["requestid"] for payload in moodle.escalations}) == 3
+    assert [payload["excerpt"] for payload in moodle.escalations] == [
+        message.replace("0912345678", "[đã ẩn số điện thoại]") for message in messages
+    ]
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_wellbeing_confirmation_requires_outbox_commit(demo, monkeypatch, stored):
+    client, models, moodle = demo
+    moodle.notification = MoodleError("TIMEOUT")
+    message = "Mình bị bắt nạt. SĐT 0912345678; email em@example.org; số 12 phố Huế."
+    enqueued = []
+
+    def enqueue(event_id, payload):
+        if not stored:
+            raise OperationalError("", {}, None)
+        enqueued.append((event_id, payload))
+
+    monkeypatch.setattr(escalation, "_enqueue", enqueue)
+    reply = events(chat(client, message=message))[0][1]
+    assert "111" in reply
+    assert (input_guard.WELLBEING_REPORTED in reply) is stored
+    assert not models.calls and not models.classifier_calls
+    assert len(moodle.escalations) == 1
+    delivered = moodle.escalations[0]
+    assert not any(
+        pii in delivered["excerpt"]
+        for pii in ("0912345678", "em@example.org", "phố Huế")
+    )
+    if stored:
+        event_id, payload = enqueued[0]
+        assert delivered == {**payload, "requestid": event_id.hex}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reason": "unknown"},
+        {"urgency": 1},
+        {"summary": "x" * 501},
+        {"userid": 99},
+        {"summary": " "},
+        {"summary": "\x00"},
+    ],
+)
+def test_escalation_tool_rejects_invalid_input(demo, changes):
+    client, models, moodle = demo
+    arguments = {
+        "reason": "wellbeing_concern",
+        "urgency": "normal",
+        "summary": "Tóm tắt",
+    } | changes
+    models.responses = [
+        response(
+            calls=[llm.ToolCallPart("escalation", "escalate_to_teacher", arguments)]
+        ),
+        response("Mình cùng xem lại bài nhé."),
+    ]
+    events(chat(client))
+    result = models.calls[-1][2]["messages"][-1].parts[0]
+    assert (
+        result.is_error
+        and json.loads(result.content)["error"]["code"] == "INVALID_ARGUMENT"
+    )
+    assert not moodle.escalations
+
+
+def test_escalation_tool_uses_verified_scope_and_promotes_wellbeing(
+    demo, demo_settings, audit_rows
+):
+    client, models, moodle = demo
+    demo_settings.trace_enabled = True
+    summary = "Đề nghị hỗ trợ. Email em@example.org."
+    models.responses = [
+        response(
+            calls=[
+                llm.ToolCallPart(
+                    "escalation",
+                    "escalate_to_teacher",
+                    {
+                        "reason": "wellbeing_concern",
+                        "urgency": "normal",
+                        "summary": summary,
+                    },
+                )
+            ]
+        ),
+        response("Mình cùng xem lại bài nhé."),
+    ]
+    events(chat(client, message="Một câu hỏi trong lớp."))
+    (payload,) = moodle.escalations
+    assert payload["source"] == "tool"
+    assert payload["urgency"] == "high" and payload["userid"] == 42
+    assert payload["excerpt"] == "Một câu hỏi trong lớp."
+    assert "em@example.org" not in payload["summary"]
+    result = json.loads(models.calls[-1][2]["messages"][-1].parts[0].content)
+    assert result["data"] == {"escalation_id": 1, "notified": True}
+    assert any(
+        row.get("escalated") is True for row in audit_rows if isinstance(row, dict)
+    )
+    spans = [
+        row
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("name") == "tool.escalate_to_teacher"
+    ]
+    assert len(spans) == 1 and spans[0]["attrs"] == {"ok": True, "is_error": False}
+    assert summary not in str(audit_rows)
 
 
 def test_abuse_locks_after_three_in_one_hour(demo, fake_redis):
@@ -1366,7 +1657,8 @@ def test_classifier_errors_and_off_topic_never_call_tutor(demo, audit_rows):
     models.classifications = ["off_topic", llm.LLMParseError("bad JSON")]
     assert events(chat(client))[0] == ("delta", input_guard.OFF_TOPIC_REPLY)
     assert events(chat(client))[0][0] == "error"
-    assert not models.calls and not moodle.calls
+    assert not models.calls
+    assert moodle.calls == [("lesson", 40, 42)] * 2
     assert [row.rule for row in audit_rows if isinstance(row, GuardEvent)] == [
         "off_topic",
         "classifier_error",

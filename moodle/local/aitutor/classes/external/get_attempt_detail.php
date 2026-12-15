@@ -34,6 +34,7 @@ use core_tag_tag;
 use core_text;
 use invalid_parameter_exception;
 use local_aitutor\local\attempt_access;
+use local_aitutor\local\exam_access;
 use local_aitutor\local\question_kcs;
 use mod_quiz\quiz_attempt;
 use question_attempt;
@@ -43,7 +44,7 @@ use question_utils;
  * Read-only web service returning a question slot inside a student's quiz attempt.
  *
  * Enforces a hard PHP-layer guardrail: correct_answer and solution are always null
- * whenever attempt_state is anything other than finished.
+ * until the attempt is finished and any exam review embargo has ended.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -131,7 +132,9 @@ class get_attempt_detail extends external_api {
 
         $correctanswer = null;
         $solution = null;
-        if ($attemptstate === quiz_attempt::FINISHED) {
+        $exampending = exam_access::is_exam((int) $attemptobj->get_cmid())
+            && !exam_access::is_closed((int) $attemptobj->get_quizid(), (int) $params['userid'], time());
+        if ($attemptstate === quiz_attempt::FINISHED && !$exampending) {
             $rightanswer = $qa->get_right_answer_summary();
             if ($rightanswer !== null && $rightanswer !== '') {
                 $correctanswer = (string) $rightanswer;
@@ -151,7 +154,8 @@ class get_attempt_detail extends external_api {
             'kc_codes' => $kccodes,
             'correct_answer' => $correctanswer,
             'solution' => $solution,
-            'answer_leak' => $params['candidate'] !== '' ? self::detect_answer_leak($qa, $params['candidate']) : null,
+            'answer_leak' => $params['candidate'] !== '' && !$exampending
+                ? self::detect_answer_leak($qa, $params['candidate']) : null,
         ];
     }
 

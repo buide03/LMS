@@ -10,7 +10,6 @@ from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
-import httpx
 from anyio import CancelScope
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -43,7 +42,12 @@ from lms.agent.tutor.auth import (
 )
 from lms.agent.tutor.context_builder import ChatRequest, build_context
 from lms.agent.tutor.harness import HintProgress, TurnResult, guard_turn_input, run_turn
-from lms.agent.tutor.moodle_client import MoodleClient, MoodleError
+from lms.agent.tutor.moodle_client import (
+    LessonContext,
+    MoodleClient,
+    MoodleError,
+    open_moodle,
+)
 from lms.agent.tutor.tools import TutorTools
 from lms.core import tracing
 from lms.core.config import ProviderName, Settings, get_settings
@@ -133,14 +137,8 @@ async def _finish_previous(
 async def get_moodle(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AsyncIterator[MoodleClient]:
-    async with httpx.AsyncClient() as http:
-        token = settings.moodle_ws_token
-        yield MoodleClient(
-            http,
-            settings.moodle_url,
-            token.get_secret_value() if token else "",
-            ws_url=settings.moodle_ws_url,
-        )
+    async with open_moodle(settings) as moodle:
+        yield moodle
 
 
 def get_tutor_redis() -> Redis:
@@ -273,18 +271,24 @@ def rejected(
     background: BackgroundTasks,
     *,
     headers: dict[str, str] | None = None,
+    code: str | None = None,
+    audit: TurnAudit | None = None,
 ) -> Response:
-    if trace is None:
+    if trace is None and code is None:
         raise HTTPException(status_code, detail, headers=headers)
-    if trace.status == "ok":
-        trace.status = "blocked"
-    trace.finish()
-    background.add_task(TurnAudit(None, "", trace).persist)
+    if trace is not None:
+        if trace.status == "ok":
+            trace.status = "blocked"
+        trace.finish()
+        headers = {**(headers or {}), "X-Trace-Id": str(trace.trace_id)}
+        audit = audit or TurnAudit(None, "", trace)
+    if audit is not None:
+        background.add_task(audit.persist)
     return JSONResponse(
-        {"detail": detail},
+        {"detail": detail, **({"code": code} if code is not None else {})},
         status_code=status_code,
         background=background,
-        headers={**(headers or {}), "X-Trace-Id": str(trace.trace_id)},
+        headers=headers,
     )
 
 
@@ -296,6 +300,7 @@ def _router() -> APIRouter:
         claims: Claims,
         settings: Settings,
         moodle: MoodleClient,
+        lesson: LessonContext,
         quota: TutorQuota,
         audit: TurnAudit,
         lease: TurnLease,
@@ -360,7 +365,7 @@ def _router() -> APIRouter:
                 if settings.tutor_memory_enabled and (previous or not session.messages):
                     await _finish_previous(settings, claims, previous)
                 result = await handle_turn(
-                    request, claims, settings, moodle, quota, audit, session
+                    request, claims, settings, moodle, lesson, quota, audit, session
                 )
                 for fragment in result.fragments:
                     yield _sse("delta", fragment)
@@ -408,6 +413,7 @@ def _router() -> APIRouter:
         claims: Claims,
         settings: Settings,
         moodle: MoodleClient,
+        lesson: LessonContext,
         quota: TutorQuota,
         audit: TurnAudit,
         session: ChatSession,
@@ -418,6 +424,9 @@ def _router() -> APIRouter:
             claims,
             request,
             include_profile=settings.tutor_memory_enabled and not session.messages,
+            include_memory_prompt=settings.tutor_memory_prompt == "on",
+            include_empty_profile=settings.tutor_profile_empty_block == "on",
+            lesson=lesson,
         )
         scope = (
             request.mode,
@@ -440,7 +449,9 @@ def _router() -> APIRouter:
             settings.tutor_lesson_pack_dir,
             context,
             audit,
-            memory_enabled=settings.tutor_memory_enabled,
+            memory_enabled=(
+                settings.tutor_memory_enabled and settings.tutor_memory_tools == "on"
+            ),
         )
         slot = context.slot
         previous_hint = session.hints_by_slot.get(slot) if slot is not None else None
@@ -531,6 +542,59 @@ def _router() -> APIRouter:
                     background,
                 )
 
+            try:
+                lesson = await moodle.lesson_context(claims.cmid, claims.userid)
+            except MoodleError as exc:
+                if trace:
+                    trace.fail(exc)
+                return rejected(
+                    503,
+                    "Tạm thời không lấy được dữ liệu bài học hoặc lượt làm bài.",
+                    trace,
+                    background,
+                )
+            if (lesson.courseid, lesson.cmid) != (claims.courseid, claims.cmid):
+                return rejected(
+                    403, "Mã truy cập không dành cho hoạt động này.", trace, background
+                )
+            quota = TutorQuota(redis, claims, settings.tutor_daily_token_budget)
+            if lesson.exam_active:
+                audit = TurnAudit(claims, request.session_id, trace)
+                reply = None
+                if len(request.message) <= input_guard.MAX_MESSAGE_LENGTH:
+                    try:
+                        await run_in_threadpool(quota.admit)
+                        _, reply = await guard_turn_input(
+                            request,
+                            quota,
+                            audit,
+                            moodle=moodle,
+                            claims=claims,
+                            wellbeing_only=True,
+                        )
+                    except (QuotaExceeded, LLMError, OSError, RedisError) as exc:
+                        if trace:
+                            trace.fail(exc, status="blocked")
+                if reply is not None:
+
+                    async def wellbeing_events() -> AsyncGenerator[str, None]:
+                        yield _sse("delta", reply)
+                        yield _sse(
+                            "done", {"trace_id": str(trace.trace_id)} if trace else {}
+                        )
+
+                    background.add_task(audit.persist)
+                    return ChatStream(wellbeing_events(), background, trace)
+
+                return rejected(
+                    403,
+                    "Trợ giảng AI tạm khoá trong lúc bạn làm bài kiểm tra.",
+                    trace,
+                    background,
+                    code="exam_active",
+                    audit=audit,
+                )
+
         if trace is None and settings.tutor_memory_enabled:
             trace = tracing.Trace("tutor", {"mode": request.mode}, collect_spans=False)
         audit = TurnAudit(claims, request.session_id, trace)
@@ -542,7 +606,8 @@ def _router() -> APIRouter:
                 claims,
                 settings,
                 moodle,
-                TutorQuota(redis, claims, settings.tutor_daily_token_budget),
+                lesson,
+                quota,
                 audit,
                 lease,
             ),

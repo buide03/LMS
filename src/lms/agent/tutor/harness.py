@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from functools import partial
 from textwrap import shorten
+from time import monotonic
 from typing import Literal
 from xml.sax.saxutils import escape
 
@@ -23,6 +24,7 @@ from lms.agent.tutor.context_builder import (
     json_data,
     load_attempt,
 )
+from lms.agent.tutor.escalation import SubmitEscalation, escalate
 from lms.agent.tutor.moodle_client import AttemptDetail, MoodleClient, MoodleError
 from lms.agent.tutor.tools import TutorTools
 from lms.core import llm, tracing
@@ -38,7 +40,6 @@ _EXERCISE_REDIRECTS = {
     "off_topic": "Mình chỉ hỗ trợ môn Toán của khoá.",
     "abuse": "Bạn hãy dùng lời lẽ tôn trọng nhé.",
     "classifier_error": "Mình chưa xử lý được tin nhắn này.",
-    "wellbeing": input_guard.WELLBEING_REPLY,
 }
 
 _STUCK = re.compile(
@@ -87,6 +88,8 @@ async def guard_turn_input(
     *,
     moodle: MoodleClient,
     claims: Claims,
+    submit_escalation: SubmitEscalation = escalate,
+    wellbeing_only: bool = False,
 ) -> tuple[ChatRequest, str | None]:
     """Redact and classify a valid-length student message before model context."""
     with tracing.span("input_guard", llm_used=False) as step:
@@ -109,6 +112,8 @@ async def guard_turn_input(
                 exercise=exercise,
             )
         except llm.LLMError:
+            if wellbeing_only:
+                raise
             audit.chat("user", sanitized, [*flags, "classifier_error"])
             audit.guard("G2", "classifier_error", "fallback" if exercise else "reject")
             if not exercise:
@@ -120,9 +125,16 @@ async def guard_turn_input(
             label = classification.label
             if step:
                 step.set(category=label)
-            if audit.trace and label in _EXERCISE_REDIRECTS:
+            if wellbeing_only and label != "wellbeing":
+                return request, None
+            if audit.trace and (label == "wellbeing" or label in _EXERCISE_REDIRECTS):
                 audit.trace.status = "blocked"
-            audit.chat("user", sanitized, [*flags, label])
+            # Keep the private excerpt out of chat history and the session writer.
+            audit.chat(
+                "user",
+                "[wellbeing]" if label == "wellbeing" else sanitized,
+                [*flags, label],
+            )
             if label != "on_topic":
                 audit.guard(
                     "G2",
@@ -133,29 +145,68 @@ async def guard_turn_input(
         if label == "abuse":
             await run_in_threadpool(quota.abuse)
         reply = {
-            "wellbeing": input_guard.WELLBEING_REPLY,
             "abuse": input_guard.ABUSE_REPLY,
             "off_topic": input_guard.OFF_TOPIC_REPLY,
         }.get(label)
-        if exercise and label in _EXERCISE_REDIRECTS:
-            prefix = _EXERCISE_REDIRECTS[label]
+        if label == "wellbeing":
+            reply = input_guard.WELLBEING_REPLY
+            if await _report_wellbeing(
+                moodle, claims, audit, sanitized, submit_escalation
+            ):
+                reply += f" {input_guard.WELLBEING_REPORTED}"
+        if (
+            exercise
+            and not wellbeing_only
+            and (label == "wellbeing" or label in _EXERCISE_REDIRECTS)
+        ):
             try:
                 attempt = await load_attempt(moodle, claims, request)
             except MoodleError:
                 if label != "wellbeing":
                     raise
-                reply = prefix
             else:
                 if audit.trace:
                     audit.trace.fields["attempt_state"] = attempt.attempt_state
                 question = _question_excerpt(attempt, request.slot or 1)
                 if label == "wellbeing":
-                    reply = f"{prefix}\n\nBạn có thể tạm dừng {question}."
+                    reply = f"{reply}\n\nBạn có thể tạm dừng {question}."
                 else:
-                    reply = f"{prefix} {_safe_reply(question)}"
+                    reply = f"{_EXERCISE_REDIRECTS[label]} {_safe_reply(question)}"
         if reply is not None:
             audit.chat("assistant", reply, [label])
         return request, reply
+
+
+async def _report_wellbeing(
+    moodle: MoodleClient,
+    claims: Claims,
+    audit: TurnAudit,
+    excerpt: str,
+    submit_escalation: SubmitEscalation,
+) -> bool:
+    started = monotonic()
+    with tracing.span("tool.escalate_to_teacher") as step:
+        result = await submit_escalation(
+            moodle,
+            claims,
+            reason="wellbeing_concern",
+            urgency="high",
+            summary="Trợ giảng ghi nhận dấu hiệu học sinh cần hỗ trợ về tâm lý hoặc an toàn.",
+            excerpt=excerpt,
+            source="guard",
+        )
+        error = "INTERNAL" if result is None else None
+        if step:
+            step.set(ok=error is None, error_code=error, is_error=error is not None)
+            if error:
+                step.status = "error"
+        audit.tool(
+            "escalate_to_teacher",
+            {"reason": "wellbeing_concern", "urgency": "high"},
+            error,
+            round((monotonic() - started) * 1000),
+        )
+    return result is not None
 
 
 def _model_turn(
