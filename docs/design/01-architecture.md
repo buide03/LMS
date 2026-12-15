@@ -71,7 +71,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 - `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget giữ JWT trong bộ nhớ của trang, lấy mới trước lượt gửi khi đã hết hạn và thử lấy lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
 - Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
   Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service công bố bốn hàm đọc và hàm báo giáo viên `local_aitutor_notify_teachers`.
-- Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
+- Giáo viên xem trang thống kê kết quả từng học sinh (`/local/aitutor/reports.php`, xuất CSV) trong Moodle theo capability `local/aitutor:viewreports` (context course). Moodle đọc thêm số liệu tổng hợp Trợ giảng AI và KC mastery từ endpoint nội bộ `POST /reports/course_summary` của agent, ký HMAC-SHA256 bằng `AITUTOR_JWT_SECRET`.
 
 ## 7. Mô hình LLM
 > Hệ thống hỗ trợ **Claude và OpenAI**, chọn provider theo task — xem [07-llm-providers.md](07-llm-providers.md). Bảng dưới là effort mặc định (dùng chung cho cả hai provider).

@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.analytics.course_summary import router as course_summary_router
 from lms.agent.memory.consolidator import consolidate_weekly
 from lms.agent.memory.events import router as memory_events_router
 from lms.agent.memory.writer import sweep_sessions
@@ -81,6 +82,7 @@ app.add_middleware(
 )
 app.include_router(tutor_router)
 app.include_router(memory_events_router)
+app.include_router(course_summary_router)
 
 
 @lru_cache

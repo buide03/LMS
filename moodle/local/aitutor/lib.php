@@ -19,17 +19,27 @@
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
- * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
 /**
- * Expose the escalation list in the navigation of an authorised course.
+ * Expose teacher reports and escalations in the navigation of an authorised course.
  *
  * @param navigation_node $navigation Course navigation.
  * @param stdClass $course Moodle course.
  * @param context_course $context Course context.
  */
-function local_aitutor_extend_navigation_course(navigation_node $navigation, stdClass $course, context_course $context): void {
+function local_aitutor_extend_navigation_course(
+    navigation_node $navigation,
+    stdClass $course,
+    context_course $context
+): void {
+    if (\local_aitutor\local\course_report::can_view($context)) {
+        $navigation->add(
+            get_string('report_title', 'local_aitutor'),
+            new moodle_url('/local/aitutor/reports.php', ['id' => $course->id]),
+        );
+    }
     if (\local_aitutor\local\escalation::can_review($context)) {
         $navigation->add(
             get_string('escalation_list', 'local_aitutor'),

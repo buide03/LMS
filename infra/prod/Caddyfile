@@ -9,7 +9,7 @@
 {$LMS_DOMAIN} {
 	header Strict-Transport-Security "max-age=31536000"
 
-	@internal path /agent/events /agent/events/* /webservice /webservice/* /login/token.php
+	@internal path /agent/events /agent/events/* /agent/reports /agent/reports/* /webservice /webservice/* /login/token.php
 	handle @internal {
 		respond 404
 	}
