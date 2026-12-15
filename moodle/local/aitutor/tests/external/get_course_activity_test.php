@@ -131,6 +131,7 @@ final class get_course_activity_test extends \advanced_testcase {
      * Reject an invalid time bound.
      */
     public function test_rejects_negative_since(): void {
+        $this->resetAfterTest();
         $this->setAdminUser();
         $this->expectException(\invalid_parameter_exception::class);
         get_course_activity::execute(2, -1);
