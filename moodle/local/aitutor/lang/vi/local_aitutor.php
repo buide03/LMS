@@ -37,6 +37,7 @@ $string['chat_send'] = 'Gửi';
 $string['chat_waiting'] = 'Trợ giảng AI đang trả lời…';
 $string['enabled'] = 'Bật Trợ giảng AI';
 $string['enabled_desc'] = 'Bật tích hợp Trợ giảng AI cho các khoá học và hoạt động được hỗ trợ.';
+$string['error_analytics_log_unavailable'] = 'Không đọc được nhật ký chuẩn của Moodle để thống kê.';
 $string['error_attempt_not_owned'] = 'Người dùng được chỉ định không phải chủ của lượt làm bài này.';
 $string['error_invalid_jwt'] = 'Token JWT không hợp lệ.';
 $string['error_jwt_expired'] = 'Token JWT đã hết hạn.';

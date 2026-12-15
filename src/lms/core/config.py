@@ -25,6 +25,7 @@ DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "memory_summary": "low",
     "memory_writer": "low",
     "teacher_report": "medium",
+    "analytics_report": "medium",
     "eval_judge": "medium",
 }
 
@@ -79,6 +80,15 @@ class Settings(BaseSettings):
     moodle_url: str = "http://localhost"
     moodle_ws_url: str | None = None
     moodle_ws_token: SecretStr | None = None
+    analytics_admin_email: str | None = None
+    analytics_email_dir: Path = Path("data/analytics-mail")
+    analytics_require_critical_approval: bool = False
+    smtp_host: str | None = None
+    smtp_port: int = Field(587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from: str = "analytics@example.invalid"
+    smtp_starttls: bool = True
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
     tutor_daily_token_budget: int = Field(200_000, gt=0)
     tutor_memory_enabled: bool = True

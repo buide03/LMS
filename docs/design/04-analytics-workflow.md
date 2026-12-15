@@ -12,24 +12,25 @@ Code: `src/lms/agent/analytics/`, `src/lms/agent/notify/`. Eval: [06-evals.md](0
 ## 2. Loại run & lịch
 | run_type | Lịch | Phạm vi | LLM |
 |---|---|---|---|
-| `daily_digest` | 06:00 hằng ngày | mỗi course | Batches API |
-| `weekly_report` | 07:00 thứ Hai | mỗi course | Batches API |
-| `realtime_alert` | sự kiện (escalate từ Tutor, luật real-time) | 1 học sinh | đồng bộ |
+| `daily_digest` | 06:00 hằng ngày | mỗi course | `llm.parse` |
+| `weekly_report` | 07:00 thứ Hai | mỗi course | `llm.parse` |
+| `student_digest` | theo yêu cầu | 1 học sinh | `llm.parse` |
+| `realtime_alert` | sự kiện (escalate từ Tutor, luật real-time) | 1 học sinh | ngoài phạm vi #45 |
 
 ## 3. Workflow 14 bước
 
 | # | Bước | Làm gì | Cổng (gate) — không qua → dừng |
 |---|---|---|---|
 | 1 | `acquire_lock` | Khoá Redis + bản ghi `analytics_run(course, run_date, run_type)` unique | Không có run trùng đang chạy/đã `completed` |
-| 2 | `snapshot_data` | Chốt cửa sổ thời gian; đọc log Moodle, quiz attempts, completion, Book views, chat Tutor vào bảng snapshot của run | Đủ mọi nguồn; log mới nhất < 2 giờ |
+| 2 | `snapshot_data` | Chốt cửa sổ thời gian; lưu enrolment, Quiz, Book, completion từ Moodle và dữ liệu Tutor có cấu trúc (§4b) | Đủ mọi nguồn; log Moodle mới nhất < 2 giờ |
 | 3 | `validate_data_quality` | So số HS enrol vs có dữ liệu; attempt mồ côi; mốc thời gian lệch | Thiếu > 5% → dừng + báo admin |
 | 4 | `compute_metrics` | Theo HS: % bài đã đọc/hoàn thành, số lượt luyện, độ chính xác & mastery theo KC, ngày không hoạt động, xu hướng 7 ngày, **chỉ số tương tác Trợ giảng AI (§4b)**, số escalate | Bất biến: 0 ≤ % ≤ 100; tổng khớp; không NaN |
 | 5 | `apply_rules` | Chạy `rules.yaml` → alert ứng viên `{alert_key, student, rule, severity, metrics_used}` | HS có < `min_data_points` → không alert, ghi "chưa đủ dữ liệu" |
 | 6 | `dedupe_with_memory` | So `alert_history` | Cùng `alert_key` trong cooldown (mặc định 3 ngày) và không xấu đi → bỏ |
 | 7 | `resolve_recipients` | GV từ role `editingteacher`/`teacher` của course (Moodle WS) + kênh đã liên kết + `teacher_preferences` | Mỗi alert ≥ 1 GV hợp lệ; HS thuộc course của GV; không có → dừng |
-| 8 | `generate_report` | Claude, structured output `ClassReport` (mục 5), effort `medium` | Đúng schema; xử lý refusal/max_tokens |
+| 8 | `generate_report` | `lms.core.llm.parse`, task `analytics_report`, structured output `ClassReport` (mục 5), effort `medium` | Đúng schema; xử lý refusal/max_tokens |
 | 9 | `validate_grounding` | Kiểm báo cáo (mục 6) | Sai → tạo lại 1 lần kèm lỗi; vẫn sai → **fallback template** (chỉ số liệu) |
-| 10 | `render` | Gắn lại tên thật; render theo kênh (email HTML, Telegram Markdown, ZNS template) | Độ dài theo kênh; ZNS khớp template đã duyệt |
+| 10 | `render` | Gắn lại tên thật cho giáo viên ở chế độ `live`, xuất email tiếng Việt dạng HTML và văn bản | Độ dài email trong giới hạn |
 | 11 | `approve` | `shadow` → chỉ gửi admin; `live` → gửi GV; `critical` có thể cần duyệt tay theo cấu hình | Chế độ hợp lệ |
 | 12 | `enqueue_outbox` | Ghi `notification_outbox` | Unique `(run_id, teacher_id, channel, alert_key)` |
 | 13 | `deliver` | Worker gửi, retry backoff (1, 5, 15 phút) | ≤ N tin/GV/ngày (mặc định 5); giờ yên lặng 21:00–06:00 trừ `critical` |
@@ -38,6 +39,8 @@ Code: `src/lms/agent/analytics/`, `src/lms/agent/notify/`. Eval: [06-evals.md](0
 Bảng: `analytics_run(id, courseid, run_type, run_date, mode, status, started_at, finished_at, error)`, `analytics_run_step(run_id, step_no, name, status: pending|running|done|failed|skipped, started_at, finished_at, output_ref, error)`.
 
 CLI: `uv run lms-analytics run --course <id> --type daily_digest [--mode shadow|live] [--date YYYY-MM-DD]`, `... resume --run <id>`, `... status --run <id>`.
+
+Thiết lập và lịch chạy nằm trong [hướng dẫn vận hành Analytics](../analytics-operations.md).
 
 ## 4. Luật cảnh báo (`analytics/rules.yaml`)
 ```yaml
@@ -66,6 +69,7 @@ rules:
     severity: warning
 ```
 Ngưỡng theo course có thể ghi đè trong `teacher_preferences` (chỉ khi GV đồng ý).
+Ngưỡng `min_data_points` dùng dữ liệu trong 14 ngày để phát hiện được học sinh từng hoạt động nhưng đã vắng từ 7 ngày trở lên.
 
 ## 4b. Tương tác với Trợ giảng AI theo từng học sinh (bổ sung 2026-12-14)
 **Nguồn** (bước 2 `snapshot_data`): `v_student_tutor_daily` và `agent_trace` (08 §5b), `tutor_session` (03 §4.2b), `student_memory` (misconception `open`), `kc_mastery`. Không đọc chat thô.

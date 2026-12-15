@@ -37,6 +37,7 @@ $string['chat_send'] = 'Send';
 $string['chat_waiting'] = 'The AI Tutor is responding…';
 $string['enabled'] = 'Enable AI Tutor';
 $string['enabled_desc'] = 'Enable AI Tutor integration across supported courses and activities.';
+$string['error_analytics_log_unavailable'] = 'The standard Moodle log is unavailable for analytics.';
 $string['error_attempt_not_owned'] = 'The specified user does not own this quiz attempt.';
 $string['error_invalid_jwt'] = 'Invalid JWT token.';
 $string['error_jwt_expired'] = 'JWT token has expired.';

@@ -1,0 +1,47 @@
+min_data_points: 3
+cooldown_days: 3
+rules:
+  - id: inactive
+    severity: warning
+    when: [{metric: days_inactive, op: ge, threshold: 3}]
+    escalate: {metric: days_inactive, op: ge, threshold: 7}
+  - id: low_mastery_after_practice
+    severity: warning
+    group_by: kc
+    when:
+      - {metric: p_mastery, op: lt, threshold: 0.5}
+      - {metric: attempts, op: ge, threshold: 3}
+  - id: skipped_reading_then_failed
+    severity: info
+    group_by: lesson
+    when:
+      - {metric: read_pct, op: lt, threshold: 30}
+      - {metric: quiz_accuracy_pct, op: lt, threshold: 50}
+  - id: repeated_help_same_kc
+    severity: info
+    group_by: kc
+    when: [{metric: tutor_help_count_7d, op: ge, threshold: 5}]
+  - id: tutor_escalation
+    severity: critical
+    when: [{metric: escalations_24h, op: ge, threshold: 1}]
+  - id: declining_trend
+    severity: warning
+    when: [{metric: accuracy_trend_7d, op: le, threshold: -20}]
+  - id: stuck_with_tutor
+    severity: warning
+    group_by: kc
+    when:
+      - {metric: not_yet, op: ge, threshold: 1}
+      - {metric: p_mastery, op: lt, threshold: 0.5}
+      - {metric: tutor_sessions_7d, op: ge, threshold: 2}
+  - id: persistent_misconception
+    severity: warning
+    group_by: kc
+    when: [{metric: misconception_repeat_days, op: ge, threshold: 7}]
+  - id: answer_seeking
+    severity: info
+    # TODO(#75): use the intent signal for answer_seeking_7d.
+    when: [{metric: answer_seeking_7d, op: ge, threshold: 3}]
+  - id: tutor_flagged_attention
+    severity: warning
+    when: [{metric: tutor_non_wellbeing_flags, op: ge, threshold: 1}]

@@ -1,4 +1,4 @@
-# 08 — Trace cho agent (Tutor, sau này cả agent thống kê)
+# 08 — Trace cho Tutor và Analytics
 
 ## 1. Vì sao cần
 Tutor là một **agent**. Mỗi lượt chat đi qua nhiều bước, và mỗi bước có thể chậm, lỗi hoặc ra quyết định sai:
@@ -20,7 +20,7 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | Cột | Kiểu | Ghi chú |
 |---|---|---|
 | `trace_id` | uuid PK | sinh ở đầu lượt |
-| `agent` | text | `tutor` (sau này thêm `analytics`) |
+| `agent` | text | `tutor`, `analytics`, `memory_writer` hoặc `tutor_eval` |
 | `session_id` | text, index | cùng hash với `TurnAudit.session_id` |
 | `turn_no` | int | số thứ tự lượt trong phiên |
 | `userid`, `courseid`, `cmid` | bigint | id nội bộ Moodle (không phải PII thô) |
@@ -109,7 +109,12 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 - `day` là ngày bắt đầu lượt theo múi giờ Việt Nam. View lấy lượt Tutor có định danh học sinh và khoá đã xác thực. Mỗi nhóm đếm số phiên phân biệt và hợp các mã KC. Trace từ bộ eval có `agent=tutor_eval`.
 - `memory.writer` (03 §4.2b) đọc `agent_trace` theo `session_id` để tính phần số đếm của `tutor_session`.
 - Khi bật memory, lượt đã vào phiên luôn có dòng trace tối thiểu để tính số đếm. Nếu trace chi tiết bị tắt hoặc lượt không được lấy mẫu, dòng này không có cây span hay ID trace công khai. Khi được lấy mẫu, writer dùng trace riêng với `agent=memory_writer` và cùng `session_id`.
-- Agent thống kê **chỉ đọc** view này, `tutor_session`, `student_memory` và `kc_mastery`. Nó không đọc `agent_span` và không đọc chat thô.
+- Agent thống kê đọc view này và các cột có cấu trúc từ `agent_trace`, `tutor_session`, `student_memory` và `kc_mastery`. Chat thô và `agent_span` nằm ngoài snapshot.
+
+### 5c. Trace của workflow Analytics
+
+- Mỗi lần thực thi hoặc tiếp tục workflow có thể tạo một trace `agent=analytics` theo cấu hình lấy mẫu. `session_id` là UUID của `analytics_run`, `courseid` là khoá học và `mode` là `shadow` hoặc `live`.
+- Mỗi bước thực thi có span `analytics.<tên bước>` theo danh sách 14 bước trong [04 §3](04-analytics-workflow.md). Thuộc tính được phép là `step_no`. `analytics_run_step` lưu trạng thái chính thức của bước kể cả khi tắt trace hoặc bỏ qua lấy mẫu.
 
 ## 6. Eval dùng trace
 `evals` lưu `trace_id` của từng ca. Báo cáo eval có cột `trace_id` cho ca fail, để mở bằng `trace show` (ví dụ: ca gọi đúng tool nhưng judge chấm sai nội dung).
