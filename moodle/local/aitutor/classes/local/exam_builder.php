@@ -29,6 +29,7 @@ use core_text;
 use InvalidArgumentException;
 use mod_quiz\question\display_options;
 use mod_quiz\quiz_settings;
+use moodle_exception;
 use RuntimeException;
 use stdClass;
 use Throwable;
@@ -83,21 +84,23 @@ final class exam_builder {
             throw new RuntimeException("Khoá học {$courseid} đang được cập nhật.");
         }
         try {
+            $idnumber = 'aitutor-exam-' . hash('sha256', $name);
+            $cm = $DB->get_record('course_modules', ['course' => $courseid, 'idnumber' => $idnumber]);
+            if ($cm && ($cm->deletioninprogress || !exam_access::is_exam((int) $cm->id))) {
+                throw new moodle_exception('error_exam_id_in_use', 'local_aitutor');
+            }
+            $quiz = $cm ? $DB->get_record('quiz', ['id' => $cm->instance, 'course' => $courseid], '*', MUST_EXIST) : null;
+            $open ??= (int) ($quiz->timeopen ?? 0);
+            $close ??= (int) ($quiz->timeclose ?? 0);
+            if ($open < 0 || $close < 0 || ($close && $close <= $open)) {
+                throw new moodle_exception('error_exam_invalid_dates', 'local_aitutor');
+            }
+
+            $pools = exam_question_pool::validate($courseid, $perchapter, $includeessay);
+            $ownstransaction = !$DB->is_transaction_started();
             $transaction = $DB->start_delegated_transaction();
             try {
-                $idnumber = 'aitutor-exam-' . hash('sha256', $name);
-                $cm = $DB->get_record('course_modules', ['course' => $courseid, 'idnumber' => $idnumber]);
-                if ($cm && ($cm->deletioninprogress || !exam_access::is_exam((int) $cm->id))) {
-                    throw new RuntimeException('Mã hoạt động kiểm tra đã được sử dụng.');
-                }
-                $quiz = $cm ? $DB->get_record('quiz', ['id' => $cm->instance, 'course' => $courseid], '*', MUST_EXIST) : null;
-                $open ??= (int) ($quiz->timeopen ?? 0);
-                $close ??= (int) ($quiz->timeclose ?? 0);
-                if ($open < 0 || $close < 0 || ($close && $close <= $open)) {
-                    throw new InvalidArgumentException('Thời điểm đóng đề phải sau thời điểm mở đề.');
-                }
-
-                $filters = exam_question_pool::filters($courseid, $perchapter, $includeessay);
+                $filters = exam_question_pool::filters($courseid, $pools);
                 $settings = [
                     'name' => $name,
                     'timeopen' => $open,
@@ -126,18 +129,27 @@ final class exam_builder {
                 self::update_settings($quiz, $settings);
 
                 $transaction->allow_commit();
-                rebuild_course_cache($courseid, true);
-                return (int) $cm->id;
             } catch (Throwable $error) {
                 try {
                     if (!$transaction->is_disposed() && $DB->is_transaction_started()) {
                         $transaction->rollback($error);
                     }
                 } finally {
+                    // A Moodle API may have thrown with its own delegated transaction still open.
+                    if ($ownstransaction && $DB->is_transaction_started()) {
+                        abort_all_db_transactions();
+                    }
                     rebuild_course_cache($courseid, true);
                 }
                 throw $error;
             }
+            rebuild_course_cache($courseid, true);
+            return (int) $cm->id;
+        } catch (Throwable $error) {
+            if ($error instanceof moodle_exception && $error->module === 'local_aitutor') {
+                throw $error;
+            }
+            throw new moodle_exception('error_exam_build', 'local_aitutor', '', null, $error->getMessage());
         } finally {
             $lock->release();
         }
@@ -255,7 +267,7 @@ final class exam_builder {
         $settings = quiz_settings::create($quizid);
         if ($changed) {
             if (quiz_has_attempts($quizid)) {
-                throw new RuntimeException('Đề kiểm tra đã có lượt làm. Không thể thay đổi danh sách câu hỏi.');
+                throw new moodle_exception('error_exam_has_attempts', 'local_aitutor');
             }
             quiz_delete_previews($settings->get_quiz());
             foreach (array_reverse(array_slice(array_keys($slots), $prefix)) as $slot) {

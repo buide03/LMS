@@ -30,8 +30,8 @@ use core_question\local\bank\filter_condition_manager;
 use core_question\local\bank\question_version_status;
 use core_tag_area;
 use core_tag_tag;
+use moodle_exception;
 use qbank_tagquestion\tag_condition;
-use RuntimeException;
 
 /**
  * Build Moodle 4.5 random filters across lesson categories in each chapter.
@@ -60,14 +60,14 @@ final class exam_question_pool {
     }
 
     /**
-     * Validate chapter counts, backfill tags for older imports and build their random filters.
+     * Read the chapter pools and validate their sizes before the exam transaction starts.
      *
      * @param int $courseid Course ID.
      * @param int $perchapter Requested number of slots from each chapter.
      * @param bool $includeessay Whether to include essays.
-     * @return array One Moodle random slot filter per chapter, in natural chapter order.
+     * @return array The pool tag and ordered chapter categories and question tags.
      */
-    public static function filters(int $courseid, int $perchapter, bool $includeessay): array {
+    public static function validate(int $courseid, int $perchapter, bool $includeessay): array {
         global $CFG, $DB;
 
         require_once($CFG->libdir . '/questionlib.php');
@@ -75,10 +75,10 @@ final class exam_question_pool {
         $root = question_get_top_category($context->id);
         $conditions = filter_condition_manager::get_condition_classes();
         if (!isset($conditions['category'], $conditions['qtagids']) || !core_tag_tag::is_enabled('core_question', 'question')) {
-            throw new RuntimeException('Cần bật bộ lọc category và tag câu hỏi của Moodle để tạo đề kiểm tra.');
+            throw new moodle_exception('error_exam_question_filters', 'local_aitutor');
         }
         if (!$root) {
-            throw new RuntimeException('Khoá học chưa có ngân hàng câu hỏi đã nhập theo chương.');
+            throw new moodle_exception('error_exam_no_question_bank', 'local_aitutor');
         }
 
         $sql = "SELECT lesson.id, lesson.name, book.name AS bookid
@@ -93,12 +93,12 @@ final class exam_question_pool {
             }
         }
         if (!$chapters) {
-            throw new RuntimeException('Khoá học chưa có ngân hàng câu hỏi đã nhập theo chương.');
+            throw new moodle_exception('error_exam_no_question_bank', 'local_aitutor');
         }
 
         uksort($chapters, 'strnatcmp');
         $pooltag = self::tags($courseid, $includeessay ? 'essay' : 'numerical')[0];
-        $filters = [];
+        $pools = [];
         foreach ($chapters as $chapter => $categoryids) {
             sort($categoryids, SORT_NUMERIC);
             [$categories, $params] = $DB->get_in_or_equal($categoryids, SQL_PARAMS_NAMED);
@@ -113,22 +113,47 @@ final class exam_question_pool {
                             WHERE v.questionbankentryid = qbe.id AND v.status = :ready
                        )";
             $eligible = 0;
+            $questiontags = [];
             $questions = $DB->get_records_sql($sql, $params + ['ready' => question_version_status::QUESTION_STATUS_READY]);
             foreach ($questions as $question) {
                 $tags = self::tags($courseid, $question->qtype);
-                foreach ($tags as $tag) {
-                    core_tag_tag::add_item_tag('core_question', 'question', $question->id, $context, $tag);
-                }
+                $questiontags[$question->id] = $tags;
                 $eligible += (int) in_array($pooltag, $tags, true);
             }
             if ($eligible < $perchapter) {
-                throw new RuntimeException("Chương {$chapter} có {$eligible} câu hợp lệ, cần {$perchapter} câu.");
+                throw new moodle_exception('error_exam_insufficient_questions', 'local_aitutor', '', (object) [
+                    'chapter' => $chapter,
+                    'eligible' => $eligible,
+                    'required' => $perchapter,
+                ]);
             }
-            $tagid = core_tag_tag::get_by_name(core_tag_area::get_collection('core_question', 'question'), $pooltag, 'id');
+            $pools[] = ['categoryids' => $categoryids, 'questiontags' => $questiontags];
+        }
+        return ['tag' => $pooltag, 'chapters' => $pools];
+    }
+
+    /**
+     * Backfill question tags and build the Moodle random filters for validated pools.
+     *
+     * @param int $courseid Course ID.
+     * @param array $pools Validated pool tag and ordered chapters.
+     * @return array One Moodle random slot filter per chapter, in natural chapter order.
+     */
+    public static function filters(int $courseid, array $pools): array {
+        $context = context_course::instance($courseid);
+        $collection = core_tag_area::get_collection('core_question', 'question');
+        $filters = [];
+        foreach ($pools['chapters'] as $chapter) {
+            foreach ($chapter['questiontags'] as $questionid => $tags) {
+                foreach ($tags as $tag) {
+                    core_tag_tag::add_item_tag('core_question', 'question', $questionid, $context, $tag);
+                }
+            }
+            $tagid = core_tag_tag::get_by_name($collection, $pools['tag'], 'id');
             $filters[] = ['filter' => [
                 'category' => [
                     'jointype' => condition::JOINTYPE_DEFAULT,
-                    'values' => $categoryids,
+                    'values' => $chapter['categoryids'],
                     'filteroptions' => ['includesubcategories' => false],
                 ],
                 'qtagids' => ['jointype' => tag_condition::JOINTYPE_DEFAULT, 'values' => [(int) $tagid->id]],

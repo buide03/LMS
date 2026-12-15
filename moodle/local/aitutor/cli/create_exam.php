@@ -106,6 +106,8 @@ try {
         $options['include-essay'],
     );
     cli_writeln("Đã lưu đề kiểm tra, mã hoạt động {$cmid}.");
+} catch (moodle_exception $error) {
+    cli_error(get_string_manager()->get_string($error->errorcode, $error->module, $error->a, 'vi'));
 } catch (Throwable $error) {
     cli_error($error->getMessage());
 }

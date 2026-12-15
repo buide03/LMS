@@ -39,7 +39,6 @@ use mod_quiz\question\display_options;
 use mod_quiz\quiz_attempt;
 use moodle_exception;
 use moodle_page;
-use RuntimeException;
 
 /**
  * Exercise exam setup, actual Moodle random draws and Tutor access checks.
@@ -102,7 +101,7 @@ final class exam_builder_test extends \advanced_testcase {
         $slots = $DB->get_fieldset_select('quiz_slots', 'id', 'quizid = ?', [$quizid]);
 
         $section = $DB->get_record('course_sections', ['id' => $cm->section]);
-        $this->assertSame('Kiểm tra', $section->name);
+        $this->assertSame(get_string('exam_section', 'local_aitutor'), $section->name);
         $lastsection = $DB->get_field_sql('SELECT MAX(section) FROM {course_sections} WHERE course = ?', [$courseid]);
         $this->assertEquals($lastsection, $section->section);
         $this->assertTrue($DB->record_exists('local_aitutor_exam', ['cmid' => $cmid, 'courseid' => $courseid]));
@@ -156,26 +155,42 @@ final class exam_builder_test extends \advanced_testcase {
         $this->assertEquals(2, $DB->get_field('quiz', 'attempts', ['id' => $quizid]));
         $this->assertEquals($now + 7200, $DB->get_field('quiz', 'timeclose', ['id' => $quizid]));
         $this->assertEquals(1, $DB->count_records('local_aitutor_exam', ['courseid' => $courseid]));
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('Không thể thay đổi danh sách câu hỏi.');
+        $this->expectException(moodle_exception::class);
+        $this->expectExceptionMessage(get_string('error_exam_has_attempts', 'local_aitutor'));
         exam_builder::run($courseid, 'Kiểm tra tổng hợp', 1, 30);
     }
 
     /**
-     * An exam can draw an essay when opted in and an undersized pool leaves no quiz behind.
+     * A failed preflight leaves the course intact and allows an essay exam to be created next.
      */
     public function test_essay_option_and_insufficient_questions(): void {
         global $DB;
 
         [$courseid, $map] = $this->import_course();
+        $course = ['course' => $courseid];
+        $sections = $DB->get_records('course_sections', $course, 'id ASC');
+        $modules = $DB->get_records('course_modules', $course, 'id ASC');
+        $quizzes = $DB->get_records('quiz', $course, 'id ASC');
+        $legacyid = $map['demo9.C1.L2.Q001'];
+        [$pooltag] = exam_question_pool::tags($courseid, 'shortanswer');
+        core_tag_tag::remove_item_tag('core_question', 'question', $legacyid, $pooltag);
         try {
             exam_builder::run($courseid, 'Quá nhiều câu', 3, 45);
             $this->fail('A chapter with fewer than three eligible questions must fail.');
-        } catch (RuntimeException $error) {
-            $this->assertStringContainsString('Chương demo9.C2 có 2 câu hợp lệ', $error->getMessage());
+        } catch (moodle_exception $error) {
+            $this->assertSame('error_exam_insufficient_questions', $error->errorcode);
+            $expected = get_string('error_exam_insufficient_questions', 'local_aitutor', (object) [
+                'chapter' => 'demo9.C2',
+                'eligible' => 2,
+                'required' => 3,
+            ]);
+            $this->assertSame($expected, $error->getMessage());
         }
-        $this->assertFalse($DB->record_exists('quiz', ['course' => $courseid, 'name' => 'Quá nhiều câu']));
+        $this->assertEquals($sections, $DB->get_records('course_sections', $course, 'id ASC'));
+        $this->assertEquals($modules, $DB->get_records('course_modules', $course, 'id ASC'));
+        $this->assertEquals($quizzes, $DB->get_records('quiz', $course, 'id ASC'));
         $this->assertFalse($DB->record_exists('local_aitutor_exam', ['courseid' => $courseid]));
+        $this->assertNotContains($pooltag, core_tag_tag::get_item_tags_array('core_question', 'question', $legacyid));
 
         foreach (['demo9.C1.L1.Q001', 'demo9.C1.L1.Q002', 'demo9.C1.L2.Q001'] as $qid) {
             $DB->set_field(
@@ -194,6 +209,35 @@ final class exam_builder_test extends \advanced_testcase {
         $attempt = $quizgenerator->create_attempt($quiz->instance, $student->id);
         $qa = quiz_attempt::create($attempt->id)->get_question_attempt(1);
         $this->assertSame('essay', $qa->get_question()->get_type_name());
+    }
+
+    /**
+     * A Moodle module creation error rolls back the exam section and leaves no partial quiz.
+     */
+    public function test_module_creation_failure_rolls_back(): void {
+        global $DB;
+
+        // The builder needs to own the database transaction for its rollback to reach the database.
+        $this->preventResetByRollback();
+        [$courseid] = $this->import_course();
+        $student = $this->getDataGenerator()->create_and_enrol(get_course($courseid), 'student');
+        $this->setUser($student);
+
+        $course = ['course' => $courseid];
+        $sections = $DB->get_records('course_sections', $course, 'id ASC');
+        $modules = $DB->get_records('course_modules', $course, 'id ASC');
+        $quizzes = $DB->get_records('quiz', $course, 'id ASC');
+        $this->expectException(moodle_exception::class);
+        $this->expectExceptionMessage(get_string('error_exam_build', 'local_aitutor'));
+        try {
+            exam_builder::run($courseid, 'Kiểm tra tổng hợp', 1, 45);
+        } finally {
+            $this->assertFalse($DB->is_transaction_started());
+            $this->assertEquals($sections, $DB->get_records('course_sections', $course, 'id ASC'));
+            $this->assertEquals($modules, $DB->get_records('course_modules', $course, 'id ASC'));
+            $this->assertEquals($quizzes, $DB->get_records('quiz', $course, 'id ASC'));
+            $this->assertFalse($DB->record_exists('local_aitutor_exam', ['courseid' => $courseid]));
+        }
     }
 
     /**

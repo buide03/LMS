@@ -40,6 +40,14 @@ $string['enabled'] = 'Enable AI Tutor';
 $string['enabled_desc'] = 'Enable AI Tutor integration across supported courses and activities.';
 $string['error_attempt_not_owned'] = 'The specified user does not own this quiz attempt.';
 $string['error_exam_active'] = 'The AI Tutor is locked while you are taking an exam.';
+$string['error_exam_build'] = 'The exam could not be saved.';
+$string['error_exam_has_attempts'] = 'The exam already has attempts. Its questions cannot be changed.';
+$string['error_exam_id_in_use'] = 'The exam activity ID is already in use.';
+$string['error_exam_insufficient_questions'] =
+    'Chapter {$a->chapter} has {$a->eligible} eligible questions but needs {$a->required}.';
+$string['error_exam_invalid_dates'] = 'The exam closing time must be after its opening time.';
+$string['error_exam_no_question_bank'] = 'The course has no question bank imported by chapter.';
+$string['error_exam_question_filters'] = 'Enable the Moodle question category and tag filters to create an exam.';
 $string['error_invalid_jwt'] = 'Invalid JWT token.';
 $string['error_jwt_expired'] = 'JWT token has expired.';
 $string['error_lesson_not_found'] = 'No lesson mapping was found for the given course module.';

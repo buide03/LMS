@@ -40,6 +40,14 @@ $string['enabled'] = 'Bật Trợ giảng AI';
 $string['enabled_desc'] = 'Bật tích hợp Trợ giảng AI cho các khoá học và hoạt động được hỗ trợ.';
 $string['error_attempt_not_owned'] = 'Người dùng được chỉ định không phải chủ của lượt làm bài này.';
 $string['error_exam_active'] = 'Trợ giảng AI tạm khoá trong lúc bạn làm bài kiểm tra.';
+$string['error_exam_build'] = 'Không lưu được đề kiểm tra.';
+$string['error_exam_has_attempts'] = 'Đề kiểm tra đã có lượt làm. Không thể thay đổi danh sách câu hỏi.';
+$string['error_exam_id_in_use'] = 'Mã hoạt động kiểm tra đã được sử dụng.';
+$string['error_exam_insufficient_questions'] =
+    'Chương {$a->chapter} có {$a->eligible} câu hợp lệ, cần {$a->required} câu.';
+$string['error_exam_invalid_dates'] = 'Thời điểm đóng đề phải sau thời điểm mở đề.';
+$string['error_exam_no_question_bank'] = 'Khoá học chưa có ngân hàng câu hỏi đã nhập theo chương.';
+$string['error_exam_question_filters'] = 'Cần bật bộ lọc category và tag câu hỏi của Moodle để tạo đề kiểm tra.';
 $string['error_invalid_jwt'] = 'Token JWT không hợp lệ.';
 $string['error_jwt_expired'] = 'Token JWT đã hết hạn.';
 $string['error_lesson_not_found'] = 'Không tìm thấy ánh xạ bài học cho hoạt động học tập này.';
