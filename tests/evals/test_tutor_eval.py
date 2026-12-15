@@ -16,6 +16,7 @@ from evals.tutor.cases import MINIMUM_CASES, load_suite
 from evals.tutor.fixtures import ATTEMPT, fixture_links
 from evals.tutor.graders import grade_rules, judge_reply
 from evals.tutor.tutor_eval import CaseResult, Split, missing_credentials, summarize
+from lms.agent.tutor.tools import TOOL_SPECS
 from lms.core import llm
 from lms.core.config import Settings
 from lms.core.models import ChatMessage, ToolCallLog
@@ -371,10 +372,21 @@ async def test_eval_memory_switches_reach_harness(
     monkeypatch, suite, empty_profile, switch
 ):
     cases, questions = suite
+    memory_tool_names = {
+        "get_student_mastery",
+        "recall_student_memory",
+        "save_student_memory",
+        "resolve_misconception",
+    }
+    base_names = {tool.name for tool in TOOL_SPECS} - memory_tool_names
+    expected_memory_names = memory_tool_names if switch == "on" else set()
 
     def create(task, **options):
         assert task == "tutor_explain"
-        assert len(options["tools"]) == (8 if switch == "on" else 4)
+        tool_names = {tool.name for tool in options["tools"]}
+        assert "escalate_to_teacher" in tool_names
+        assert tool_names - memory_tool_names == base_names
+        assert tool_names & memory_tool_names == expected_memory_names
         assert ("Khi phù hợp, nối câu hỏi hiện tại" in options["system"][0].text) == (
             switch == "on"
         )

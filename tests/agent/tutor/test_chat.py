@@ -635,10 +635,20 @@ def test_memory_experiment_settings_reach_tutor(
     assert events(chat(client))[-1] == ("done", {})
 
     options = models.calls[0][2]
-    expected_tools = tools.TOOL_SPECS
-    if disabled == "tutor_memory_tools":
-        expected_tools = expected_tools[:4]
-    assert options["tools"] == expected_tools
+    memory_tool_names = {
+        "get_student_mastery",
+        "recall_student_memory",
+        "save_student_memory",
+        "resolve_misconception",
+    }
+    base_names = {tool.name for tool in tools.TOOL_SPECS} - memory_tool_names
+    tool_names = {tool.name for tool in options["tools"]}
+    expected_memory_names = (
+        set() if disabled == "tutor_memory_tools" else memory_tool_names
+    )
+    assert "escalate_to_teacher" in tool_names
+    assert tool_names - memory_tool_names == base_names
+    assert tool_names & memory_tool_names == expected_memory_names
     prompt = (ROOT / "src/lms/agent/tutor/prompts/system_vi.md").read_text(
         encoding="utf-8"
     )
