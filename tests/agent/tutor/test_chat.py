@@ -1365,16 +1365,18 @@ def test_daily_budget_counts_classifier_cache_and_output_and_resets(
     demo, demo_settings, fake_redis, monkeypatch
 ):
     client, models, _ = demo
-    demo_settings.tutor_daily_token_budget = 17
+    demo_settings.tutor_daily_token_budget = 4012
     models.classifier_usage = llm.Usage(input_tokens=2)
     models.responses = [
         response(
             "Tiếp tục nhé.",
             usage=llm.Usage(
                 input_tokens=3,
-                output_tokens=1,
-                cache_read_input_tokens=40,
-                cache_creation_input_tokens=4,
+                output_tokens=247,
+                cache_read_input_tokens=3371,
+                cache_creation_input_tokens=389,
+                cache_creation_long_ttl_input_tokens=100,
+                reasoning_tokens=50,
             ),
         ),
         response("Ngày mới rồi."),
@@ -1391,14 +1393,36 @@ def test_daily_budget_counts_classifier_cache_and_output_and_resets(
     # Keep the synthetic Redis and JWT clocks on the same date.
     monkeypatch.setattr(auth.time, "time", lambda: clock.timestamp())
     assert events(chat(client))[-1][0] == "done"
-    assert fake_redis.get("aitutor:quota:{42}:tokens:2026-12-09") == 1700
+    assert fake_redis.get("aitutor:quota:{42}:tokens:v2:2026-12-09") == 401_200
     blocked = events(chat(client))
     assert blocked[0][0] == "error" and "ngày mai" in blocked[0][1]["message"]
     assert len(models.calls) == len(models.classifier_calls) == 1
     clock += timedelta(minutes=1)
     fake_redis.now = clock.timestamp()
-    assert fake_redis.get("aitutor:quota:{42}:tokens:2026-12-09") is None
+    assert fake_redis.get("aitutor:quota:{42}:tokens:v2:2026-12-09") is None
     assert events(chat(client))[-1][0] == "done"
+
+
+def test_weighted_cache_read_charges_each_tool_round(demo, demo_settings, fake_redis):
+    client, models, _ = demo
+    demo_settings.tutor_daily_token_budget = 808
+    demo_settings.tutor_cache_read_token_percent = 5
+    models.responses = [
+        response(
+            calls=[
+                llm.ToolCallPart(
+                    "call", "get_lesson_section", {"cmid": 40, "anchor": "c1-l1-s1"}
+                )
+            ],
+            usage=llm.Usage(3, 247, 3371, 389, 50, 100),
+        ),
+        response("Nội dung tạm.", usage=llm.Usage(output_tokens=1)),
+    ]
+    result = events(chat(client))
+    assert result == [("error", {"message": auth.QUOTA_MESSAGES["token_budget"]})]
+    assert len(models.calls) == 2
+    (key,) = [key for key in fake_redis.values if ":tokens:v2:" in key]
+    assert fake_redis.get(key) == 80_855
 
 
 def test_exhausted_budget_stops_tool_loop_after_truncated_model(demo, demo_settings):
@@ -1406,7 +1430,7 @@ def test_exhausted_budget_stops_tool_loop_after_truncated_model(demo, demo_setti
     demo_settings.tutor_daily_token_budget = 5
     failure = llm.LLMTruncated("limit")
     failure.usage_metadata = FailureUsage(
-        "openai", "fake", "fake", "max_tokens", llm.Usage(output_tokens=1)
+        "openai", "fake", "fake", "max_tokens", llm.Usage(output_tokens=6)
     )
     models.responses = [failure]
     result = events(chat(client))
@@ -1417,7 +1441,7 @@ def test_exhausted_budget_stops_tool_loop_after_truncated_model(demo, demo_setti
 def test_call_crossing_budget_returns_sse_error_without_model_text(demo, demo_settings):
     client, models, _ = demo
     demo_settings.tutor_daily_token_budget = 5
-    models.responses = [response("Nội dung tạm.", usage=llm.Usage(output_tokens=2))]
+    models.responses = [response("Nội dung tạm.", usage=llm.Usage(output_tokens=6))]
     result = events(chat(client))
     assert result == [("error", {"message": auth.QUOTA_MESSAGES["token_budget"]})]
     assert events(chat(client)) == result

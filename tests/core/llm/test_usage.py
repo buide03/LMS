@@ -80,3 +80,26 @@ def test_configured_pricing_does_not_warn(pricing, caplog, provider, rate):
         row = usage.usage_values("ocr", _outcome(provider), None)
     assert row["cost_usd_est"] > 0
     assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("short_rate", "long_rate", "expected"),
+    [(None, None, "0.00061"), (0, 8, "0.00061"), (3, 8, "0.000655")],
+)
+def test_openai_cache_write_rates_default_to_input(
+    pricing, short_rate, long_rate, expected
+):
+    prices = pricing.openai
+    prices.input_per_mtok = Decimal(2)
+    prices.output_per_mtok = Decimal(7)
+    prices.cache_read_per_mtok = Decimal(2)
+    prices.cache_creation_30m_per_mtok = (
+        None if short_rate is None else Decimal(short_rate)
+    )
+    prices.cache_creation_12h_per_mtok = (
+        None if long_rate is None else Decimal(long_rate)
+    )
+    row = usage.usage_values("tutor_chat", _outcome("openai"), None)
+    batch_row = usage.usage_values("ocr", _outcome("openai"), None, "batch")
+    assert row["cost_usd_est"] == Decimal(expected)
+    assert batch_row["cost_usd_est"] == Decimal(expected) / 2

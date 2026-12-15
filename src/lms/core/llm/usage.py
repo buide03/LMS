@@ -34,8 +34,16 @@ def usage_values(
         long_rate = pricing.cache_creation_1h_per_mtok
     else:
         pricing = prices.openai
-        short_rate = pricing.cache_creation_30m_per_mtok
-        long_rate = pricing.cache_creation_12h_per_mtok
+        short_rate = (
+            pricing.cache_creation_30m_per_mtok
+            if pricing.cache_creation_30m_per_mtok is not None
+            else pricing.input_per_mtok
+        )
+        long_rate = (
+            pricing.cache_creation_12h_per_mtok
+            if pricing.cache_creation_12h_per_mtok is not None
+            else pricing.input_per_mtok
+        )
     if outcome.provider not in _unpriced_providers and not any(
         (
             pricing.input_per_mtok,
@@ -86,19 +94,26 @@ def record_usage(
     trace = tracing.current_trace()
     step = tracing.current_span()
     if trace is not None:
+        tokens = outcome.usage
+        cost = cast(Decimal, values["cost_usd_est"])
         values["trace_id"] = trace.trace_id
         trace.record_usage(
-            outcome.usage.input_tokens,
-            outcome.usage.output_tokens,
-            outcome.usage.cache_read_input_tokens,
-            cast(Decimal, values["cost_usd_est"]),
+            tokens.input_tokens,
+            tokens.output_tokens,
+            tokens.cache_read_input_tokens,
+            cost,
         )
         if step and step.name == "llm.call":
             step.set(
                 stop_reason=values["stop_reason"],
-                input_tokens=outcome.usage.input_tokens,
-                output_tokens=outcome.usage.output_tokens,
-                cache_read_tokens=outcome.usage.cache_read_input_tokens,
+                input_tokens=tokens.input_tokens,
+                total_input_tokens=tokens.total_input_tokens,
+                output_tokens=tokens.output_tokens,
+                cache_read_tokens=tokens.cache_read_input_tokens,
+                cache_creation_input_tokens=tokens.cache_creation_input_tokens,
+                cache_creation_long_ttl_input_tokens=tokens.cache_creation_long_ttl_input_tokens,
+                reasoning_tokens=tokens.reasoning_tokens,
+                cost_usd_est=format(cost, "f"),
             )
     row = LLMUsage(**values)
     usage_id = None

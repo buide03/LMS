@@ -557,7 +557,12 @@ def _router() -> APIRouter:
                 return rejected(
                     403, "Mã truy cập không dành cho hoạt động này.", trace, background
                 )
-            quota = TutorQuota(redis, claims, settings.tutor_daily_token_budget)
+            quota = TutorQuota(
+                redis,
+                claims,
+                settings.tutor_daily_token_budget,
+                cache_read_token_percent=settings.tutor_cache_read_token_percent,
+            )
             if lesson.exam_active:
                 audit = TurnAudit(claims, request.session_id, trace)
                 reply = None

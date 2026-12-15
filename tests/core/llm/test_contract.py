@@ -4,6 +4,7 @@ import ast
 import json
 from collections import deque
 from dataclasses import dataclass, field
+from decimal import Decimal
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -15,7 +16,7 @@ import openai
 import pytest
 from pydantic import BaseModel
 
-from lms.core import llm
+from lms.core import llm, tracing
 from lms.core.config import Settings
 from lms.core.llm import router, usage
 from lms.core.llm.providers.anthropic import AnthropicProvider
@@ -145,7 +146,7 @@ class Wire:
                 "input_tokens": 13,
                 "output_tokens": 5,
                 "total_tokens": 18,
-                "input_tokens_details": {"cached_tokens": 3, "cache_write_tokens": 0},
+                "input_tokens_details": {"cached_tokens": 3},
                 "output_tokens_details": {"reasoning_tokens": 2},
             },
         }
@@ -174,6 +175,21 @@ class Wire:
                     200,
                     headers={"content-type": "application/jsonl"},
                     text="\n".join(json.dumps(entry) for entry in entries) + "\n",
+                ),
+            )
+        )
+
+    def sse(self, events: list[dict]) -> None:
+        self.pending.append(
+            (
+                self.path,
+                httpx2.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    text="".join(
+                        f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
+                        for event in events
+                    ),
                 ),
             )
         )
@@ -520,21 +536,7 @@ def test_stream_terminal_status(wire: Wire, kind, error) -> None:
             },
             {"type": "message_stop"},
         ]
-    wire.pending.append(
-        (
-            wire.path,
-            httpx2.Response(
-                200,
-                headers={
-                    "content-type": "text/event-stream",
-                },
-                text="".join(
-                    f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
-                    for event in events
-                ),
-            ),
-        )
-    )
+    wire.sse(events)
     with llm.stream("tutor_chat", **PROMPT) as result:
         if error is None:
             assert list(result.text_stream) == ["2"]
@@ -548,6 +550,73 @@ def test_stream_terminal_status(wire: Wire, kind, error) -> None:
     if wire.provider == "openai":
         assert body["store"] is False
         assert body["max_output_tokens"] == 64000
+
+
+def test_stream_tool_loop_accounts_for_cache_in_each_response(wire: Wire) -> None:
+    path = Path(__file__).with_name("fixtures") / "tutor_tool_cache.json"
+    for round_events in json.loads(path.read_text(encoding="utf-8"))[wire.provider]:
+        wire.sse(round_events)
+
+    with tracing.trace_context():
+        trace = tracing.start_trace("tutor")
+        with llm.stream("tutor_chat", tools=[TOOL], **PROMPT) as stream:
+            (delta,) = list(stream)
+            assert (delta.type, delta.delta, delta.call_id) == (
+                "tool_input_delta",
+                '{"number":2}',
+                "call_1",
+            )
+            first = stream.get_final_message()
+        (call,) = first.tool_calls
+        assert call == llm.ToolCallPart("call_1", "lookup", {"number": 2})
+        with llm.stream(
+            "tutor_explain",
+            tools=[TOOL],
+            system=PROMPT["system"],
+            messages=[
+                *PROMPT["messages"],
+                first.assistant_message,
+                llm.Message("user", [llm.ToolResultPart(call.id, "2")]),
+            ],
+        ) as stream:
+            assert list(stream.text_stream) == ["2"]
+            second = stream.get_final_message()
+
+    assert first.usage == llm.Usage(3, 70, 3371, 389, 55, 100)
+    assert first.usage.total_input_tokens == 3763
+    assert second.usage == llm.Usage(110, 90, 3600, reasoning_tokens=34)
+    assert second.usage.total_input_tokens == 3710
+    first_cost, second_cost = (
+        (Decimal("0.0043312"), Decimal("0.00296"))
+        if wire.provider == "anthropic"
+        else (Decimal("0.010645"), Decimal("0.01109"))
+    )
+    first_row, second_row = (item.args[0] for item in wire.session.add.call_args_list)
+    assert first_row.cost_usd_est == first_cost
+    assert second_row.cost_usd_est == second_cost
+    assert trace.cost_usd_est == first_cost + second_cost
+    for span, reply, row in zip(
+        trace.spans, (first, second), (first_row, second_row), strict=True
+    ):
+        assert span.name == "llm.call"
+        assert span.attrs["total_input_tokens"] == reply.usage.total_input_tokens
+        assert Decimal(span.attrs["cost_usd_est"]) == row.cost_usd_est
+        for attr in (
+            "input_tokens",
+            "output_tokens",
+            "cache_creation_input_tokens",
+            "reasoning_tokens",
+        ):
+            assert span.attrs[attr] == getattr(row, attr) == getattr(reply.usage, attr)
+        assert (
+            span.attrs["cache_read_tokens"]
+            == row.cache_read_input_tokens
+            == reply.usage.cache_read_input_tokens
+        )
+        assert (
+            span.attrs["cache_creation_long_ttl_input_tokens"]
+            == reply.usage.cache_creation_long_ttl_input_tokens
+        )
 
 
 def _claude_batch(wire: Wire, batch_id: str) -> None:
@@ -710,6 +779,15 @@ def test_batch_by_custom_id(wire: Wire) -> None:
         llm.unwrap_batch_result(result["expired"])
     _, rows = wire.session.execute.call_args.args
     assert [row["ref"] for row in rows] == ["ref-second", "ref-first"]
+    for key, row in zip(("second", "first"), rows, strict=True):
+        tokens = llm.unwrap_batch_result(result[key]).usage
+        assert tokens.total_input_tokens == 13
+        assert row["cache_read_input_tokens"] == tokens.cache_read_input_tokens == 3
+        assert row["reasoning_tokens"] == tokens.reasoning_tokens == 2
+        expected_cost = (
+            Decimal("0.0000145") if wire.provider == "openai" else Decimal("0.0000703")
+        )
+        assert row["cost_usd_est"] == expected_cost
     if wire.provider == "openai":
         upload = wire.sent[0]
         mime = BytesParser(policy=policy.default).parsebytes(
