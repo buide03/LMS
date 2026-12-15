@@ -33,6 +33,7 @@ use core_external\external_multiple_structure;
 use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
+use local_aitutor\local\exam_access;
 use mod_quiz\quiz_attempt;
 use moodle_exception;
 
@@ -77,6 +78,25 @@ class get_lesson_context extends external_api {
 
         if ($params['cmid'] <= 0 || $params['userid'] < 0) {
             throw new invalid_parameter_exception('Invalid course module or user ID.');
+        }
+
+        if ($params['userid'] > 0) {
+            [$course, $cm] = get_course_and_cm_from_cmid($params['cmid']);
+            if (exam_access::is_exam((int) $cm->id) || exam_access::is_active((int) $course->id, (int) $params['userid'])) {
+                // Exam pages need not have a lesson mapping.
+                return [
+                    'courseid' => (int) $course->id,
+                    'cmid' => (int) $cm->id,
+                    'lesson_id' => '',
+                    'title' => '',
+                    'sections' => [],
+                    'course_name' => '',
+                    'module' => $cm->modname,
+                    'books' => [],
+                    'finished_question_ids' => [],
+                    'exam_active' => true,
+                ];
+            }
         }
 
         $records = $DB->get_records(
@@ -178,14 +198,19 @@ class get_lesson_context extends external_api {
             }
         }
 
-        $sql = "SELECT DISTINCT qat.questionid, qbe.idnumber, quiza.state
+        // Moodle stores the actual drawn question in the attempt usage, including for random slots.
+        $sql = "SELECT DISTINCT qat.questionid, qbe.idnumber, quiza.state, exam.cmid, quiza.quiz
                   FROM {quiz_attempts} quiza
                   JOIN {quiz} q ON q.id = quiza.quiz
                   JOIN {question_attempts} qat ON qat.questionusageid = quiza.uniqueid
              LEFT JOIN {question_versions} qv ON qv.questionid = qat.questionid
              LEFT JOIN {question_bank_entries} qbe ON qbe.id = qv.questionbankentryid
+             LEFT JOIN {modules} m ON m.name = 'quiz'
+             LEFT JOIN {course_modules} cm ON cm.instance = q.id AND cm.module = m.id AND cm.course = q.course
+                       AND cm.deletioninprogress = 0
+             LEFT JOIN {local_aitutor_exam} exam ON exam.cmid = cm.id AND exam.courseid = q.course
                  WHERE quiza.userid = :userid AND q.course = :courseid AND quiza.preview = 0
-                   AND quiza.state IN (:finished, :inprogress, :overdue)";
+                   AND (quiza.state IN (:finished, :inprogress, :overdue) OR exam.id IS NOT NULL)";
         $attempts = $DB->get_recordset_sql($sql, [
             'userid' => $userid,
             'courseid' => $course->id,
@@ -194,17 +219,29 @@ class get_lesson_context extends external_api {
             'overdue' => quiz_attempt::OVERDUE,
         ]);
         $idsbystate = [];
+        $held = [];
+        $closed = [];
+        $now = time();
         foreach ($attempts as $record) {
-            $idsbystate[$record->state][] = (string) $record->questionid;
+            $identifiers = [(string) $record->questionid];
             if (trim((string) $record->idnumber) !== '') {
-                $idsbystate[$record->state][] = (string) $record->idnumber;
+                $identifiers[] = (string) $record->idnumber;
             }
+            if ($record->cmid !== null) {
+                $closed[$record->quiz] ??= exam_access::is_closed((int) $record->quiz, $userid, $now);
+                if (!$closed[$record->quiz]) {
+                    array_push($held, ...$identifiers);
+                }
+            }
+            $idsbystate[$record->state] ??= [];
+            array_push($idsbystate[$record->state], ...$identifiers);
         }
         $attempts->close();
         $finished = array_diff(
             $idsbystate[quiz_attempt::FINISHED] ?? [],
             $idsbystate[quiz_attempt::IN_PROGRESS] ?? [],
-            $idsbystate[quiz_attempt::OVERDUE] ?? []
+            $idsbystate[quiz_attempt::OVERDUE] ?? [],
+            $held
         );
         return $result + [
             'course_name' => (string) $course->fullname,
@@ -212,6 +249,7 @@ class get_lesson_context extends external_api {
             'module' => $cm->modname,
             'books' => $books,
             'finished_question_ids' => array_values(array_unique($finished)),
+            'exam_active' => false,
         ];
     }
 
@@ -288,6 +326,7 @@ class get_lesson_context extends external_api {
             'course_name' => new external_value(PARAM_TEXT, 'Course name', VALUE_OPTIONAL),
             'grade_level' => new external_value(PARAM_TEXT, 'Explicit course grade', VALUE_OPTIONAL, null, NULL_ALLOWED),
             'module' => new external_value(PARAM_ALPHA, 'Activity type', VALUE_OPTIONAL),
+            'exam_active' => new external_value(PARAM_BOOL, 'Whether the learner is locked out of Tutor', VALUE_OPTIONAL),
             'books' => new external_multiple_structure(
                 new external_single_structure([
                     'cmid' => new external_value(PARAM_INT, 'Book course module ID'),
@@ -298,7 +337,7 @@ class get_lesson_context extends external_api {
             ),
             'finished_question_ids' => new external_multiple_structure(
                 new external_value(PARAM_TEXT, 'Moodle question ID or imported idnumber'),
-                'Questions that the learner has submitted in this course and is not currently attempting',
+                'Submitted questions available for solution review',
                 VALUE_OPTIONAL
             ),
         ]);

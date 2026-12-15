@@ -212,9 +212,11 @@ async def build_context(
     include_profile: bool = False,
     include_memory_prompt: bool = True,
     include_empty_profile: bool = True,
+    lesson: LessonContext | None = None,
 ) -> TurnContext:
     with span("context_build", lesson_pack_found=False, profile_tokens=0) as step:
-        lesson = await moodle.lesson_context(claims.cmid, claims.userid)
+        if lesson is None:
+            lesson = await moodle.lesson_context(claims.cmid, claims.userid)
         expected_module = "book" if request.mode == "reading" else "quiz"
         if (lesson.courseid, lesson.cmid, lesson.module) != (
             claims.courseid,
