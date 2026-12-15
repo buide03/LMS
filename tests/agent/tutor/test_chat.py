@@ -78,6 +78,7 @@ class FakeMoodle:
         self.reference = REFERENCE
         self.courseid = 12
         self.finished = []
+        self.exam_active = False
         self.grade_level = None
         self.prior_book = False
         self.tries = 2
@@ -119,6 +120,7 @@ class FakeMoodle:
                     else []
                 ),
                 "grade_level": self.grade_level,
+                "exam_active": self.exam_active,
             }
         )
 
@@ -520,6 +522,79 @@ def test_jwt_replay_and_cmid_scope(demo):
     assert chat(client, issued).status_code == 200
     assert chat(client, issued).status_code == 401
     assert moodle.calls == [("lesson", 40, 42)]
+
+
+@pytest.mark.parametrize(
+    ("cmid", "mode", "attempt_id"), [(40, "reading", None), (41, "exercise", 99)]
+)
+@pytest.mark.parametrize(
+    "classification", ["on_topic", "off_topic", llm.LLMConnectionError()]
+)
+def test_exam_lock_rejects_token_issued_before_attempt(
+    demo, cmid, mode, attempt_id, classification
+):
+    client, models, moodle = demo
+    issued = token(cmid=cmid)
+    moodle.exam_active = True
+    models.classifications = [classification]
+
+    result = chat(client, issued, cmid=cmid, mode=mode, attempt_id=attempt_id)
+
+    assert result.status_code == 403
+    assert result.json() == {
+        "detail": "Trợ giảng AI tạm khoá trong lúc bạn làm bài kiểm tra.",
+        "code": "exam_active",
+    }
+    assert moodle.calls == [("lesson", cmid, 42)]
+    assert len(models.classifier_calls) == 1
+    assert not models.calls and not moodle.escalations
+
+    moodle.exam_active = False
+    models.responses = [response("Bạn thử quy đồng mẫu số nhé.")]
+    assert events(chat(client, cmid=cmid, mode=mode, attempt_id=attempt_id))[-1] == (
+        "done",
+        {},
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "uses_classifier"),
+    [("Mình bị bắt nạt.", False), ("Mình thấy mọi thứ khó khăn.", True)],
+)
+def test_wellbeing_still_notifies_teachers_during_exam(
+    demo, audit_rows, message, uses_classifier
+):
+    client, models, moodle = demo
+    issued = token(cmid=41)
+    moodle.exam_active = True
+    models.classifications = ["wellbeing"]
+
+    result = chat(
+        client, issued, cmid=41, mode="exercise", attempt_id=99, message=message
+    )
+
+    assert result.status_code == 200
+    assert events(result) == [
+        ("delta", f"{input_guard.WELLBEING_REPLY} {input_guard.WELLBEING_REPORTED}"),
+        ("done", {}),
+    ]
+    assert "111" in result.text
+    assert moodle.calls == [("lesson", 41, 42)]
+    assert not models.calls
+    assert len(models.classifier_calls) == int(uses_classifier)
+    (payload,) = moodle.escalations
+    assert (payload["courseid"], payload["userid"], payload["cmid"]) == (12, 42, 41)
+    assert (payload["source"], payload["reason"], payload["urgency"]) == (
+        "guard",
+        "wellbeing_concern",
+        "high",
+    )
+    assert payload["excerpt"] == message
+    assert [
+        row.content
+        for row in audit_rows
+        if isinstance(row, ChatMessage) and row.role == "user"
+    ] == ["[wellbeing]"]
 
 
 def test_redis_replay_uses_atomic_claim_and_absolute_expiry(demo, monkeypatch):
@@ -987,7 +1062,7 @@ def test_exercise_input_guard_uses_verified_slot(demo, classification, prefix):
     assert prefix in reply and f"câu 2 «{moodle.question_text}»" in reply
     assert ANSWER not in reply
     assert not models.calls and not models.judge_calls
-    assert moodle.calls == [("attempt", 99, 2, 42, 41, None)]
+    assert moodle.calls == [("lesson", 41, 42), ("attempt", 99, 2, 42, 41, None)]
 
 
 def test_exercise_wellbeing_support_survives_missing_attempt(demo):
@@ -1293,7 +1368,8 @@ def test_call_crossing_budget_returns_sse_error_without_model_text(demo, demo_se
 def test_oversized_input_rejects_before_classifier(demo, audit_rows, message):
     client, models, moodle = demo
     assert events(chat(client, message=message))[0][0] == "error"
-    assert not models.calls and not models.classifier_calls and not moodle.calls
+    assert not models.calls and not models.classifier_calls
+    assert moodle.calls == [("lesson", 40, 42)]
     assert [(row.rule, row.details["length"]) for row in audit_rows] == [
         ("message_length", 2001)
     ]
@@ -1309,7 +1385,8 @@ def test_wellbeing_support_is_prepared_and_never_calls_tutor(demo, audit_rows, m
         ("done", {}),
     ]
     assert "người lớn mà bạn tin cậy" in result[0][1]
-    assert not models.calls and not moodle.calls
+    assert not models.calls
+    assert moodle.calls == [("lesson", 40, 42)]
     assert len(moodle.escalations) == 1
     payload = moodle.escalations[0]
     assert payload["source"] == "guard"
@@ -1520,7 +1597,8 @@ def test_classifier_errors_and_off_topic_never_call_tutor(demo, audit_rows):
     models.classifications = ["off_topic", llm.LLMParseError("bad JSON")]
     assert events(chat(client))[0] == ("delta", input_guard.OFF_TOPIC_REPLY)
     assert events(chat(client))[0][0] == "error"
-    assert not models.calls and not moodle.calls
+    assert not models.calls
+    assert moodle.calls == [("lesson", 40, 42)] * 2
     assert [row.rule for row in audit_rows if isinstance(row, GuardEvent)] == [
         "off_topic",
         "classifier_error",

@@ -235,3 +235,32 @@ def test_both_queries_allow_only_approved_finished_answers_and_visible_lessons(
         assert "lesson_id IN" in str(statement)
         assert statement.params["finished_qids"] == ["question-1"]
         assert ["visible"] in statement.params.values()
+
+
+@pytest.mark.parametrize("exam_closed", [False, True])
+def test_random_exam_draw_uses_moodle_review_allowlist_in_both_queries(
+    monkeypatch, exam_closed
+):
+    # Moodle excludes both identities of the drawn question until its exam closes.
+    drawn = ["71", "toan9.C1.L1.Q002"]
+    practice = ["72", "toan9.C1.L1.Q003"]
+    allowed = practice + (drawn if exam_closed else [])
+    read = Mock(return_value=[])
+    monkeypatch.setattr(rag, "_read_candidates", read)
+    rag.retrieve(
+        "phân số",
+        courseid=1,
+        scope="whole_course",
+        finished_question_ids=allowed,
+        engine=Mock(),
+        embedder=FakeEmbedder(),
+        reranker=Mock(),
+    )
+    assert read.call_count == 2
+    for call in read.call_args_list:
+        statement = call.args[1].compile(dialect=postgresql.dialect())
+        assert "question_id = ANY" in str(statement)
+        assert all(qid in statement.params["finished_qids"] for qid in practice)
+        assert all(
+            (qid in statement.params["finished_qids"]) == exam_closed for qid in drawn
+        )

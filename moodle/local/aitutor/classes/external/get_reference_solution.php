@@ -31,6 +31,7 @@ use core_external\external_single_structure;
 use core_external\external_value;
 use invalid_parameter_exception;
 use local_aitutor\local\attempt_access;
+use local_aitutor\local\exam_access;
 use moodle_exception;
 
 /**
@@ -89,6 +90,12 @@ final class get_reference_solution extends external_api {
             throw new invalid_parameter_exception('A quiz course module is required.');
         }
         $attempt = attempt_access::verify($params['attemptid'], $params['slot'], $params['userid'], $params['cmid']);
+        if (
+            exam_access::is_exam((int) $attempt->get_cmid())
+            && !exam_access::is_closed((int) $attempt->get_quizid(), (int) $params['userid'], time())
+        ) {
+            return ['solution' => null];
+        }
         $solution = attempt_access::solution($attempt->get_question_attempt($params['slot']), allowgraderinfo: true);
         return ['solution' => $solution];
     }
