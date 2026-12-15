@@ -55,11 +55,19 @@ class QuotaExceeded(Exception):
 class TutorQuota:
     """Track rolling turn and abuse windows and daily model usage per learner."""
 
-    def __init__(self, redis: Redis, claims: "Claims", daily_budget: int) -> None:
+    def __init__(
+        self,
+        redis: Redis,
+        claims: "Claims",
+        daily_budget: int,
+        *,
+        cache_read_token_percent: int = 100,
+    ) -> None:
         self.redis = redis
         self.prefix = f"aitutor:quota:{{{claims.userid}}}"
         self.member = claims.jti
         self.daily_budget = daily_budget
+        self.cache_read_token_percent = cache_read_token_percent
 
     def _register(self, name: str, limit: int) -> None:
         result = self.redis.eval(
@@ -88,20 +96,17 @@ class TutorQuota:
         tomorrow = (now + timedelta(days=1)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
-        key = f"{self.prefix}:tokens:{now.date().isoformat()}"
+        # Use a fresh counter because the previous key stored price-weighted usage.
+        key = f"{self.prefix}:tokens:v2:{now.date().isoformat()}"
         if int(self.redis.get(key) or 0) >= self.daily_budget * 100:
             raise QuotaExceeded("token_budget")
         return key, int(tomorrow.timestamp())
 
     def charge(self, day: tuple[str, int], usage: Usage) -> None:
         # Use hundredths of an input token to avoid rounding fractions per call.
-        long_cache = usage.cache_creation_long_ttl_input_tokens
         units = (
-            100 * usage.input_tokens
-            + 500 * usage.output_tokens
-            + 5 * usage.cache_read_input_tokens
-            + 125 * (usage.cache_creation_input_tokens - long_cache)
-            + 200 * long_cache
+            100 * (usage.total_input_tokens + usage.output_tokens)
+            - (100 - self.cache_read_token_percent) * usage.cache_read_input_tokens
         )
         if units:
             key, expires_at = day

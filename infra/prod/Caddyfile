@@ -1,0 +1,37 @@
+{
+	email {$ACME_EMAIL}
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$LMS_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+
+	@internal path /agent/events /agent/events/* /webservice /webservice/* /login/token.php
+	handle @internal {
+		respond 404
+	}
+
+	handle /agent/tutor/chat {
+		uri strip_prefix /agent
+		reverse_proxy agent:8000 {
+			flush_interval -1
+			transport http {
+				versions 1.1
+				read_timeout 180s
+			}
+		}
+	}
+
+	@agent path /agent/health /agent/tutor/*
+	handle @agent {
+		uri strip_prefix /agent
+		reverse_proxy agent:8000
+	}
+
+	handle {
+		reverse_proxy moodle:80
+	}
+}

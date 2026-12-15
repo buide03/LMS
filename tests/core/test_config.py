@@ -7,6 +7,17 @@ from pydantic import ValidationError
 from lms.core.config import DEFAULT_TASK_EFFORTS, Settings
 
 
+def test_tutor_cache_read_token_percent(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "TUTOR_CACHE_READ_TOKEN_PERCENT"
+    monkeypatch.delenv(name, raising=False)
+    assert Settings(_env_file=None).tutor_cache_read_token_percent == 100
+    monkeypatch.setenv(name, "0")
+    assert Settings(_env_file=None).tutor_cache_read_token_percent == 0
+    monkeypatch.setenv(name, "101")
+    with pytest.raises(ValidationError, match="tutor_cache_read_token_percent"):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize(
     "field",
     ["tutor_memory_tools", "tutor_memory_prompt", "tutor_profile_empty_block"],

@@ -86,12 +86,28 @@ class BatchRequest:
 
 @dataclass(frozen=True)
 class Usage:
+    """Token counts for one provider response.
+
+    Input tokens processed without cache are counted in `input_tokens`.
+    Cache reads and writes are separate input buckets. Long-TTL cache writes
+    are a subset of all cache writes. Output tokens include reasoning tokens.
+    """
+
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
     reasoning_tokens: int = 0
     cache_creation_long_ttl_input_tokens: int = 0
+
+    @property
+    def total_input_tokens(self) -> int:
+        """Count all input tokens, including cache reads and writes."""
+        return (
+            self.input_tokens
+            + self.cache_read_input_tokens
+            + self.cache_creation_input_tokens
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

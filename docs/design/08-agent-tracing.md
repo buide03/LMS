@@ -68,7 +68,7 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `auth`, `quota` | `ok`, `reason_code` |
 | `input_guard` | `category` (on_topic, off_topic, wellbeing, abuse, injection), `pii_redacted` (bool), `llm_used` (bool) |
 | `context_build` | `lesson_pack_found` (bool), `sections`, `profile_tokens`, `cached_prefix` (bool) |
-| `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `llm_usage_id` |
+| `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `total_input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_input_tokens`, `cache_creation_long_ttl_input_tokens`, `reasoning_tokens`, `cost_usd_est`, `llm_usage_id` |
 | `tool.<tên tool>` | `ok`, `error_code`, `is_error` (input chi tiết đã có trong `tool_call_log`, nối qua `trace_id`) |
 | `rag.retrieve` | `scope`, `source_types`, `top_k`, `vector_candidates`, `fts_candidates`, `excluded_answer_bearing`, `excluded_scope`, `returned`: list `{chunk_id, lesson_id, anchor, source_type, rerank_score}` (≤ 8) |
 | `rag.embed`, `rag.vector`, `rag.fts`, `rag.rrf`, `rag.rerank` | `n_in`, `n_out`, `model_loaded` (bool, false nghĩa là lần này phải nạp model) |
@@ -80,6 +80,8 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `memory.write` (M3 #44) | `type`, `kc_code`, `accepted` (bool), `reject_reason` |
 
 **Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
+
+Trong `llm.call`, dùng `total_input_tokens` để đối chiếu với kích thước prompt. `input_tokens` chỉ là phần không cache và `cache_read_tokens` tương ứng với `llm_usage.cache_read_input_tokens`. `cost_usd_est` lưu dưới dạng chuỗi thập phân.
 
 `tool.escalate_to_teacher` ghi trạng thái thực hiện. Trace và audit của tool chỉ lưu trạng thái và dữ liệu kỹ thuật.
 

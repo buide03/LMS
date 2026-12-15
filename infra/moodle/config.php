@@ -26,4 +26,25 @@ $CFG->langotherroot = '/opt/moodle-lang';
 $CFG->lang = 'vi';
 $CFG->autolang = false;
 
+if (getenv('MOODLE_SSLPROXY') === 'true') {
+    $CFG->sslproxy = true;
+    $CFG->cookiesecure = true;
+    $CFG->debug = 0;
+    $CFG->debugdisplay = false;
+
+    $CFG->session_handler_class = '\core\session\redis';
+    $CFG->session_redis_host = getenv('MOODLE_REDIS_HOST');
+    $CFG->session_redis_database = 1;
+    $CFG->session_redis_prefix = 'lms-session:';
+
+    $CFG->smtphosts = (string) getenv('SMTP_HOSTS');
+    $CFG->noemailever = $CFG->smtphosts === '';
+    if (!$CFG->noemailever) {
+        $CFG->smtpsecure = getenv('SMTP_SECURITY');
+        $CFG->smtpuser = (string) getenv('SMTP_USER');
+        $CFG->smtppass = (string) getenv('SMTP_PASSWORD');
+        $CFG->noreplyaddress = getenv('SMTP_FROM');
+    }
+}
+
 require_once __DIR__ . '/lib/setup.php';

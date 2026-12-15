@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Provision the local Moodle demo and return its course ID and service token to the setup script.
+ * Provision a Moodle course and return its ID and service token to the setup script.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -61,13 +61,14 @@ function demo_user(string $username, string $firstname, string $lastname, #[\Sen
 }
 
 $jwtsecret = getenv('AITUTOR_JWT_SECRET');
+$production = in_array('--production', $_SERVER['argv'] ?? [], true);
 $studentpassword = getenv('DEMO_STUDENT_PASSWORD');
-if ($jwtsecret === false || $jwtsecret === '' || $studentpassword === false || $studentpassword === '') {
-    cli_error('Thiếu khoá JWT hoặc mật khẩu học sinh demo trong .env.');
+if (!$jwtsecret || (!$production && !$studentpassword)) {
+    cli_error('Thiếu khoá JWT hoặc cấu hình tài khoản demo trong .env.');
 }
-$courseshortname = getenv('DEMO_COURSE_SHORTNAME');
+$courseshortname = getenv($production ? 'LMS_COURSE_SHORTNAME' : 'DEMO_COURSE_SHORTNAME');
 if ($courseshortname === false || trim($courseshortname) === '') {
-    cli_error('Thiếu mã khoá học demo.');
+    cli_error('Thiếu mã khoá học.');
 }
 
 try {
@@ -103,17 +104,27 @@ try {
     if (!$DB->record_exists('external_services_users', $membership)) {
         (new webservice())->add_ws_authorised_user((object) $membership);
     }
+    $tokenparams = $membership + ['tokentype' => EXTERNAL_TOKEN_PERMANENT, 'contextid' => $system->id];
+    $configuredtoken = $production ? (string) getenv('MOODLE_WS_TOKEN') : '';
+    $tokenfilter = '';
+    if ($configuredtoken !== '') {
+        $tokenparams['token'] = $configuredtoken;
+        $tokenfilter = ' AND token = :token';
+    }
     $tokens = $DB->get_records_select(
         'external_tokens',
         "externalserviceid = :externalserviceid AND userid = :userid AND tokentype = :tokentype
-            AND contextid = :contextid AND validuntil = 0 AND (iprestriction IS NULL OR iprestriction = '')",
-        $membership + ['tokentype' => EXTERNAL_TOKEN_PERMANENT, 'contextid' => $system->id],
+            AND contextid = :contextid AND validuntil = 0 AND (iprestriction IS NULL OR iprestriction = '')" . $tokenfilter,
+        $tokenparams,
         'id ASC',
         'id, token',
         0,
         1,
     );
     $existingtoken = reset($tokens);
+    if ($configuredtoken !== '' && !$existingtoken) {
+        throw new RuntimeException('Invalid service token');
+    }
     $token = $existingtoken
         ? $existingtoken->token
         : \core_external\util::generate_token(EXTERNAL_TOKEN_PERMANENT, $service, $serviceuser->id, $system);
@@ -134,24 +145,26 @@ try {
             'visible' => 1,
         ]);
     }
-    $student = demo_user('demo_student', 'Học sinh', 'Demo', $studentpassword);
-    if (!validate_internal_user_password($student, $studentpassword)) {
-        user_update_user((object) ['id' => $student->id, 'password' => $studentpassword]);
+    if (!$production) {
+        $student = demo_user('demo_student', 'Học sinh', 'Demo', $studentpassword);
+        if (!validate_internal_user_password($student, $studentpassword)) {
+            user_update_user((object) ['id' => $student->id, 'password' => $studentpassword]);
+        }
+        $manual = enrol_get_plugin('manual');
+        if (!$manual || !enrol_is_enabled('manual')) {
+            throw new moodle_exception('enrolnotpermitted', 'enrol_manual');
+        }
+        $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual']);
+        if (!$instance) {
+            $instanceid = $manual->add_default_instance($course);
+            $instance = $DB->get_record('enrol', ['id' => $instanceid], '*', MUST_EXIST);
+        }
+        $manual->enrol_user($instance, $student->id, $studentrole, status: ENROL_USER_ACTIVE);
     }
-    $manual = enrol_get_plugin('manual');
-    if (!$manual || !enrol_is_enabled('manual')) {
-        throw new moodle_exception('enrolnotpermitted', 'enrol_manual');
-    }
-    $instance = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual']);
-    if (!$instance) {
-        $instanceid = $manual->add_default_instance($course);
-        $instance = $DB->get_record('enrol', ['id' => $instanceid], '*', MUST_EXIST);
-    }
-    $manual->enrol_user($instance, $student->id, $studentrole, status: ENROL_USER_ACTIVE);
     $transaction->allow_commit();
 } catch (Throwable $error) {
     // Exception details can include credential values from Moodle DB operations.
-    cli_error('Không cấu hình được dịch vụ hoặc khoá học demo trong Moodle (' . get_class($error) . ').');
+    cli_error('Không cấu hình được dịch vụ hoặc khoá học Moodle (' . get_class($error) . ').');
 }
 
 // The shell redirects this output into a private temporary file.

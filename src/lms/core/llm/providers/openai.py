@@ -164,8 +164,9 @@ def _usage(response: Response) -> Usage:
     raw = response.usage
     details = raw.input_tokens_details
     cached = details.cached_tokens
-    writes = getattr(details, "cache_write_tokens", 0)
+    writes = getattr(details, "cache_write_tokens", None) or 0
     write_details = details.cache_write_tokens_details
+    # Responses reports total input. Both cache buckets are included in it.
     return Usage(
         input_tokens=raw.input_tokens - cached - writes,
         output_tokens=raw.output_tokens,
@@ -294,6 +295,10 @@ def _batch_item(entry: dict[str, Any]) -> BatchItemResult:
     if code in _UNFINISHED:
         return BatchItemResult(_UNFINISHED[code])
     if status is not None and 200 <= status < 300:
+        # Older result files do not include cache writes. The SDK's strict
+        # validation of batch JSON requires the field, unlike its HTTP parser.
+        if raw_usage := body.get("usage"):
+            raw_usage["input_tokens_details"].setdefault("cache_write_tokens", 0)
         return batch_response(_normalize, Response.model_validate(body), request_id)
     return BatchItemResult(
         "errored",
