@@ -1,13 +1,18 @@
+import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from evals import run_evals
+from evals.analytics import analytics_eval
+from lms.agent.analytics.grounding import fallback
 from lms.content.schemas import Block, PageBlocks
+from lms.core import llm
 
 
 def _make_block(
@@ -170,14 +175,67 @@ def test_runner_exits_zero_when_passing_and_all_suite(
     )
     assert result.exit_code == 0, result.output
     assert "ĐẠT" in result.output
-    assert "chưa được triển khai" in result.output
-    assert len(list(results_dir.glob("*.json"))) == 1
+    assert "Analytics (passed)" in result.output
+    assert len(list(results_dir.glob("*.json"))) == 2
 
 
-def test_runner_unimplemented_suite_skips_cleanly(tmp_path: Path) -> None:
+def test_runner_reports_analytics_results(tmp_path: Path) -> None:
     result = CliRunner().invoke(
         run_evals.app,
-        ["--suite", "analytics", "--data-dir", str(tmp_path)],
+        ["--suite", "analytics", "--results-dir", str(tmp_path)],
     )
     assert result.exit_code == 0, result.output
-    assert "chưa được triển khai" in result.output
+    stats = json.loads((tmp_path / "analytics.json").read_text(encoding="utf-8"))
+    assert stats == {
+        "classes": 20,
+        "metrics_and_rules": 1,
+        "critical_recall": 1,
+        "alert_precision": 1,
+        "reports": 50,
+        "grounded_reports": 1,
+        "rejected_invalid_reports": 40,
+        "status": "passed",
+        "quality_score": None,
+    }
+
+
+def test_runner_exits_nonzero_when_analytics_fails(monkeypatch) -> None:
+    reference = run_evals.run_analytics_eval()
+    monkeypatch.setattr(
+        run_evals, "run_analytics_eval", lambda **_: replace(reference, status="failed")
+    )
+    result = CliRunner().invoke(run_evals.app, ["--suite", "analytics"])
+    assert result.exit_code == 1
+    assert "Analytics (failed)" in result.output
+
+
+@pytest.mark.parametrize("score,status", [(4, 0), (3, 1), (6, 1)])
+def test_analytics_live_judge_uses_synthetic_reports(
+    monkeypatch, score, status
+) -> None:
+    judged = []
+
+    def generate(source, *, run_id, issues=None):
+        template = fallback(source, insufficient=True)
+        if run_id == "analytics-eval-1":
+            if issues:
+                raise llm.LLMParseError("malformed")
+            return template.model_copy(update={"class_summary": "Có 9999 học sinh."})
+        return template
+
+    def parse(task, *, messages, output_model, ref, **kwargs):
+        assert task == "eval_judge" and ref.startswith("analytics-eval-")
+        text = messages[0].parts[0].text
+        assert "9999" not in text and "Nguyễn An Bình" not in text
+        judged.append(ref)
+        return output_model(usefulness=score, neutrality=score, actionability=score)
+
+    monkeypatch.setattr(analytics_eval, "generate", generate)
+    monkeypatch.setattr(llm, "parse", parse)
+    result = CliRunner().invoke(
+        run_evals.app, ["--suite", "analytics", "--analytics-live"]
+    )
+    assert result.exit_code == status, result.output
+    assert len(judged) == (1 if score == 6 else 20)
+    if score != 6:
+        assert f"Chất lượng báo cáo {score:.2f}/5" in result.output

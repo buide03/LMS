@@ -45,6 +45,20 @@ _ATTRS = {
     "citation_check": "refs_proposed refs_valid refs_removed",
     "stream": "ttfb_ms deltas heartbeats client_disconnected",
     "memory.write": "type kc_code accepted reject_reason",
+    "analytics.acquire_lock": "step_no",
+    "analytics.snapshot_data": "step_no",
+    "analytics.validate_data_quality": "step_no",
+    "analytics.compute_metrics": "step_no",
+    "analytics.apply_rules": "step_no",
+    "analytics.dedupe_with_memory": "step_no",
+    "analytics.resolve_recipients": "step_no",
+    "analytics.generate_report": "step_no",
+    "analytics.validate_grounding": "step_no",
+    "analytics.render": "step_no",
+    "analytics.approve": "step_no",
+    "analytics.enqueue_outbox": "step_no",
+    "analytics.deliver": "step_no",
+    "analytics.record": "step_no",
 }
 _TOOLS = frozenset(
     {

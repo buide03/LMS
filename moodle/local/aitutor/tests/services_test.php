@@ -59,6 +59,7 @@ final class services_test extends \advanced_testcase {
             'local_aitutor_get_attempt_detail',
             'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
+            'local_aitutor_get_course_activity',
             'local_aitutor_notify_teachers',
         ];
         $this->assertEqualsCanonicalizing([...$expected, 'local_aitutor_get_token'], array_keys($functions));

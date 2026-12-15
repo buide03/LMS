@@ -98,5 +98,6 @@ def test_defaults_and_database_connection_fields(
         "memory_summary": "low",
         "memory_writer": "low",
         "teacher_report": "medium",
+        "analytics_report": "medium",
         "eval_judge": "medium",
     }

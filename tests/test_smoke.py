@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
 import lms
 from lms.agent import main as agent
@@ -35,15 +36,17 @@ def test_health(monkeypatch: pytest.MonkeyPatch) -> None:
     redis.ping.assert_called_once_with()
 
 
-def test_analytics_placeholder(capsys: pytest.CaptureFixture[str]) -> None:
+def test_analytics_entry_point() -> None:
     entry_points = distribution("lms").entry_points
     (entry_point,) = entry_points.select(group="console_scripts", name="lms-analytics")
 
-    with pytest.raises(SystemExit) as error:
-        entry_point.load()()
+    main = entry_point.load()
+    assert callable(main)
+    from lms.agent.analytics.cli import app
 
-    assert error.value.code == 2
-    assert capsys.readouterr().out == "not implemented\n"
+    result = CliRunner().invoke(app, ["--help"], color=False)
+    assert result.exit_code == 0
+    assert all(name in result.stdout for name in ("run", "resume", "status", "student"))
 
 
 @pytest.mark.live

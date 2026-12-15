@@ -19,6 +19,17 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lms.agent.analytics.models import (
+    AlertHistory,
+    AnalyticsRun,
+    AnalyticsRunStep,
+    InterventionLog,
+    MetricSnapshot,
+    NotificationOutbox,
+    ReportArchive,
+    RunPseudonym,
+    TeacherPreferences,
+)
 from lms.agent.memory.models import (
     KcMastery,
     QuizAttemptResult,
@@ -177,16 +188,25 @@ class EscalationOutbox(Base):
 __all__ = [
     "AgentSpan",
     "AgentTrace",
+    "AlertHistory",
+    "AnalyticsRun",
+    "AnalyticsRunStep",
     "Base",
     "ChatMessage",
     "EscalationOutbox",
     "GuardEvent",
+    "InterventionLog",
     "KcMastery",
     "LLMBatch",
     "LLMUsage",
+    "MetricSnapshot",
+    "NotificationOutbox",
     "QuizAttemptResult",
     "RagChunk",
+    "ReportArchive",
+    "RunPseudonym",
     "StudentMemory",
+    "TeacherPreferences",
     "ToolCallLog",
     "TutorSession",
 ]

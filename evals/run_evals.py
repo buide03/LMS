@@ -9,6 +9,7 @@ from typing import Annotated
 
 import typer
 
+from evals.analytics.analytics_eval import format_analytics_report, run_analytics_eval
 from evals.content.ocr_eval import format_report, run_ocr_eval
 from evals.rag.rag_eval import format_rag_report, run_rag_eval
 from evals.tutor.tutor_eval import (
@@ -18,6 +19,7 @@ from evals.tutor.tutor_eval import (
     missing_credentials,
     run_tutor_eval,
 )
+from lms.core import llm
 from lms.core.config import get_settings
 
 
@@ -79,6 +81,13 @@ def run(
         bool,
         typer.Option(
             "--tutor-empty-profile", help="Mô phỏng hồ sơ Tutor không có lịch sử."
+        ),
+    ] = False,
+    analytics_live: Annotated[
+        bool,
+        typer.Option(
+            "--analytics-live",
+            help="Dùng LLM thật để chấm chất lượng báo cáo Analytics giả lập.",
         ),
     ] = False,
 ) -> None:
@@ -151,10 +160,18 @@ def run(
             typer.echo(format_tutor_report(tutor_report))
             if tutor_report.status == "failed":
                 any_failed = True
-        else:
-            typer.echo(
-                f"Cảnh báo: Suite '{target.value}' chưa được triển khai; bỏ qua."
-            )
+        elif target == SuiteName.ANALYTICS:
+            try:
+                analytics_report = run_analytics_eval(
+                    results_dir=results_dir, judge_quality=analytics_live
+                )
+            except llm.LLMError as exc:
+                typer.echo(f"Analytics cần kiểm tra lỗi LLM ({type(exc).__name__}).")
+                any_failed = True
+                continue
+            typer.echo(format_analytics_report(analytics_report))
+            if analytics_report.status == "failed":
+                any_failed = True
 
     if any_failed:
         raise typer.Exit(1)

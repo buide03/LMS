@@ -38,6 +38,7 @@ $string['chat_send'] = 'Send';
 $string['chat_waiting'] = 'The AI Tutor is responding…';
 $string['enabled'] = 'Enable AI Tutor';
 $string['enabled_desc'] = 'Enable AI Tutor integration across supported courses and activities.';
+$string['error_analytics_log_unavailable'] = 'The standard Moodle log is unavailable for analytics.';
 $string['error_attempt_not_owned'] = 'The specified user does not own this quiz attempt.';
 $string['error_exam_active'] = 'The AI Tutor is locked while you are taking an exam.';
 $string['error_exam_build'] = 'The exam could not be saved.';

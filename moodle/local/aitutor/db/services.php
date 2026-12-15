@@ -65,6 +65,14 @@ $functions = [
         'ajax' => false,
         'capabilities' => 'local/aitutor:manage',
     ],
+    'local_aitutor_get_course_activity' => [
+        'classname' => 'local_aitutor\external\get_course_activity',
+        'methodname' => 'execute',
+        'description' => 'Return course enrolments and learning activity for the analytics service.',
+        'type' => 'read',
+        'ajax' => false,
+        'capabilities' => 'local/aitutor:manage',
+    ],
     'local_aitutor_notify_teachers' => [
         'classname' => 'local_aitutor\external\notify_teachers',
         'methodname' => 'execute',
@@ -82,6 +90,7 @@ $services = [
             'local_aitutor_get_attempt_detail',
             'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
+            'local_aitutor_get_course_activity',
             'local_aitutor_notify_teachers',
         ],
         'restrictedusers' => 1,
