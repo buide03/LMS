@@ -139,7 +139,13 @@ xuất hiện trong CSV. Với trường hợp trùng hoàn toàn, giữ nguyên
    Trong Moodle, kiểm tra tác vụ `local_aitutor\task\publish_quiz_attempt` đã chạy.
    Log agent phải có phản hồi 2xx từ `POST /events/quiz_attempt`. Đây là phép
    thử chiều Moodle gọi agent.
-4. Đăng nhập bằng tài khoản giáo viên để kiểm tra quyền xem khoá và báo cáo.
+4. Đăng nhập bằng tài khoản giáo viên, mở mục **Thống kê kết quả học sinh** trong điều hướng khoá học (`/local/aitutor/reports.php?id=<course_id>`) để kiểm tra bảng thống kê từng học sinh (đọc lý thuyết, bài tập tự luyện, điểm bài kiểm tra tổng hợp cuối giờ, số lượt hỏi Trợ giảng AI, mức độ nắm vững KC và nút tải CSV).
+   Để tạo đề kiểm tra tổng hợp cuối buổi học (tự động khoá Trợ giảng AI khi học sinh đang thi), chạy:
+   ```sh
+   sudo bash infra/prod/compose.sh exec -T --user www-data moodle \
+     php /var/www/html/local/aitutor/cli/create_exam.php \
+     --courseid=COURSE_ID --name="Kiểm tra tổng hợp cuối buổi" --per-chapter=2 --timelimit=20
+   ```
    Thử vài lượt Tutor đồng thời bằng tài khoản thử và quan sát thời gian phản
    hồi, RAM, CPU và mức dùng API.
 

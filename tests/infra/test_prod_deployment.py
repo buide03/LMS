@@ -161,5 +161,5 @@ def test_caddy_route_and_healthchecks():
     internal = next(
         line.split() for line in caddy.splitlines() if "@internal path" in line
     )
-    assert {"/agent/events/*", "/webservice/*"} <= set(internal)
+    assert {"/agent/events/*", "/agent/reports/*", "/webservice/*"} <= set(internal)
     assert "reverse_proxy moodle:80" in caddy
