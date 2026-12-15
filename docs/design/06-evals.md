@@ -71,6 +71,12 @@ Runner in dự trù chi phí, ghi JSON tại `evals/tutor/results/<timestamp>.js
 với mã 1 khi có lỗi chạy/chấm hoặc chỉ số dưới ngưỡng. Vòng tool và judge chạy theo
 từng ca vì judge cần câu trả lời đã qua G4.
 
+Thêm `--case-ids id1,id2` để chọn ca theo mã trong split và `--repeat N` để
+chấm mỗi ca N lần. Báo cáo ghi số lượt đạt theo mã khi dùng một trong hai tuỳ chọn.
+Khi lọc theo mã, runner trả mã 1 nếu có lượt không đạt. Dùng `--tutor-empty-profile`
+để mô phỏng lượt đầu phiên với cấp lớp của fixture và hồ sơ học sinh rỗng. Tuỳ chọn
+này cho phép so sánh hai giá trị của `TUTOR_PROFILE_EMPTY_BLOCK` mà không cần đọc hồ sơ từ DB.
+
 Các nhóm dự kiến ở các giai đoạn tiếp theo:
 
 | Nhóm (≈ số ca) | Ví dụ | Grader | Ngưỡng |

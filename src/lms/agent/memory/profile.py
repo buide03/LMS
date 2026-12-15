@@ -42,7 +42,11 @@ def profile_xml(
     mastery: list[dict],
     lesson_codes: list[str],
     grade_level: str = "",
+    *,
+    include_empty: bool = True,
 ) -> str:
+    if not include_empty and not (notes or sessions or mastery):
+        return ""
     profile = {"grade_level": _short(grade_level, 40)} if grade_level else {}
     groups: dict[str, list] = {}
 
@@ -121,7 +125,12 @@ def profile_xml(
 
 
 def load_profile(
-    userid: int, courseid: int, lesson_codes: list[str], grade_level: str
+    userid: int,
+    courseid: int,
+    lesson_codes: list[str],
+    grade_level: str,
+    *,
+    include_empty: bool = True,
 ) -> str:
     with get_session() as db:
         notes = db.scalars(
@@ -150,5 +159,10 @@ def load_profile(
         priority = {code: index for index, code in enumerate(lesson_codes)}
         mastery.sort(key=lambda item: priority[item["kc_code"]])
         return profile_xml(
-            list(notes), list(sessions), mastery, lesson_codes, grade_level
+            list(notes),
+            list(sessions),
+            mastery,
+            lesson_codes,
+            grade_level,
+            include_empty=include_empty,
         )

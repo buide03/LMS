@@ -2,8 +2,23 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from lms.core.config import DEFAULT_TASK_EFFORTS, Settings
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["tutor_memory_tools", "tutor_memory_prompt", "tutor_profile_empty_block"],
+)
+def test_tutor_memory_experiment_flags(monkeypatch: pytest.MonkeyPatch, field: str):
+    monkeypatch.delenv(field.upper(), raising=False)
+    assert getattr(Settings(_env_file=None), field) == "on"
+    monkeypatch.setenv(field.upper(), "off")
+    assert getattr(Settings(_env_file=None), field) == "off"
+    monkeypatch.setenv(field.upper(), "invalid")
+    with pytest.raises(ValidationError, match=field):
+        Settings(_env_file=None)
 
 
 def test_dotenv_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

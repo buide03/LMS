@@ -240,6 +240,8 @@ Tutor phải **nhớ những gì học sinh đã trao đổi**, và agent của 
 - Đầu phiên: `context_builder` dựng `<student_profile>` (mục 1.2), gồm hiểu lầm đang `open`, **tóm tắt 3 phiên gần nhất** (`tutor_session.summary` + `topics` có `understanding ≠ understood`), mastery các KC của bài hiện tại, sở thích học. Tổng ≤ ~800 token, cắt theo độ mới. Nhờ vậy Tutor nhớ học sinh đã hỏi gì và còn vướng ở đâu.
 - Khi cần thêm: tool `recall_student_memory`.
 
+Các biến thí nghiệm #83 nhận `on` (mặc định) hoặc `off`. Khi đặt `off`, `TUTOR_MEMORY_TOOLS` ẩn bốn tool memory, `TUTOR_MEMORY_PROMPT` bỏ gạch đầu dòng cuối §6 về nối với phiên trước, và `TUTOR_PROFILE_EMPTY_BLOCK` bỏ khối profile khi chưa có ghi nhớ, tóm tắt phiên hay mastery. Cấp lớp của khoá vẫn được điền trong system prompt.
+
 ### 4.4 Quyền & minh bạch
 - Giáo viên (capability `local/aitutor:managememory`) xem/sửa/xoá memory của học sinh trong lớp.
 - Học sinh xem trang "AI nhớ gì về em" (tóm tắt, không hiển thị evidence nội bộ) và yêu cầu xoá.
