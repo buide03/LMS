@@ -1,0 +1,198 @@
+name: lms-prod
+
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-moodle: &moodle
+  <<: *runtime
+  build:
+    context: ../moodle
+    args:
+      MOODLE_VI_SHA256: ${MOODLE_VI_SHA256:-}
+  image: lms-moodle:production
+  environment:
+    POSTGRES_DB: ${POSTGRES_DB:-lms}
+    POSTGRES_USER: ${POSTGRES_USER:-lms}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    MOODLE_URL: https://${LMS_DOMAIN:?Set LMS_DOMAIN in .env}
+    MOODLE_SSLPROXY: "true"
+    MOODLE_REDIS_HOST: redis
+    MOODLE_ADMIN_USER: ${MOODLE_ADMIN_USER:-admin}
+    MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?Set MOODLE_ADMIN_PASSWORD in .env}
+    MOODLE_ADMIN_EMAIL: ${MOODLE_ADMIN_EMAIL:?Set MOODLE_ADMIN_EMAIL in .env}
+    AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:?Set AITUTOR_JWT_SECRET in .env}
+    AITUTOR_AGENT_INTERNAL_URL: http://agent:8000
+    MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
+    LMS_COURSE_SHORTNAME: ${LMS_COURSE_SHORTNAME:-TOAN-ONTAP}
+    SMTP_HOSTS: ${SMTP_HOSTS:-}
+    SMTP_SECURITY: ${SMTP_SECURITY:-tls}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-}
+  volumes:
+    - moodle_data:/var/www/moodledata
+    - ../../moodle/local/aitutor:/var/www/html/local/aitutor:ro
+    - ./hardening.php:/opt/lms-prod/hardening.php:ro
+    - ./accounts.php:/opt/lms-prod/accounts.php:ro
+    - ../dev/provision_moodle.php:/opt/lms-prod/provision_moodle.php:ro
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    <<: *runtime
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lms}
+      POSTGRES_USER: ${POSTGRES_USER:-lms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    shm_size: 512m
+    cpus: 2.0
+    mem_limit: 3g
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../postgres/init.sql:/docker-entrypoint-initdb.d/01-lms.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    <<: *runtime
+    image: redis:7
+    command: [redis-server, --appendonly, 'yes', --maxmemory, 512mb, --maxmemory-policy, noeviction]
+    cpus: 0.5
+    mem_limit: 1g
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  moodle:
+    <<: *moodle
+    cpus: 2.0
+    mem_limit: 3g
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, 'http://127.0.0.1/lib/requirejs/require.min.js']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  moodle-cron:
+    <<: *moodle
+    cpus: 0.5
+    mem_limit: 768m
+    entrypoint: []
+    user: www-data
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        while :; do
+            started=$$(date +%s)
+            if php /var/www/html/admin/cli/cron.php --keep-alive=0 >/dev/null 2>&1; then
+                touch /tmp/lms-cron-ok
+            else
+                printf '%s\n' 'Moodle cron failed. See Moodle task logs.' >&2
+            fi
+            remaining=$$((started + 60 - $$(date +%s)))
+            if [ "$$remaining" -gt 0 ]; then sleep "$$remaining"; fi
+        done
+    healthcheck:
+      test: [CMD-SHELL, 'test -n "$$(find /tmp/lms-cron-ok -mmin -3 -print)"']
+      start_period: 3m
+      interval: 20s
+      timeout: 3s
+      retries: 3
+
+  agent:
+    <<: *runtime
+    build:
+      context: ../..
+      dockerfile: infra/agent.Dockerfile
+      args:
+        UV_GROUP: rag
+    cpus: 3.0
+    mem_limit: 6g
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-lms}
+      POSTGRES_USER: ${POSTGRES_USER:-lms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      REDIS_URL: redis://redis:6379/0
+      MOODLE_URL: https://${LMS_DOMAIN:?Set LMS_DOMAIN in .env}
+      # MoodleClient sends the canonical Host header from MOODLE_URL.
+      MOODLE_WS_URL: http://moodle
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
+      AITUTOR_JWT_SECRET: ${AITUTOR_JWT_SECRET:?Set AITUTOR_JWT_SECRET in .env}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      LLM_DEFAULT_PROVIDER: ${LLM_DEFAULT_PROVIDER:-openai}
+      LLM_PROVIDER_BY_TASK: ${LLM_PROVIDER_BY_TASK:-}
+      LLM_EFFORT_BY_TASK: ${LLM_EFFORT_BY_TASK:-}
+      LLM_PRICING: ${LLM_PRICING:-}
+      TUTOR_DAILY_TOKEN_BUDGET: ${TUTOR_DAILY_TOKEN_BUDGET:-200000}
+      TUTOR_LESSON_PACK_DIR: /var/lib/lms/export/${LMS_BOOK:-ontap-lt}/lesson_packs
+      RAG_WARMUP: ${RAG_WARMUP:-true}
+      TRACE_ENABLED: ${TRACE_ENABLED:-true}
+      TRACE_SAMPLE_RATE: ${TRACE_SAMPLE_RATE:-1.0}
+      HF_HOME: /var/cache/huggingface
+      OMP_NUM_THREADS: "3"
+      MKL_NUM_THREADS: "3"
+    volumes:
+      - ../../data/export:/var/lib/lms/export:ro
+      - rag_model_cache:/var/cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=5).close()"]
+      start_period: 8m
+      interval: 10s
+      timeout: 6s
+      retries: 12
+
+  caddy:
+    <<: *runtime
+    image: caddy:2.11.9-alpine
+    cpus: 0.5
+    mem_limit: 256m
+    environment:
+      LMS_DOMAIN: ${LMS_DOMAIN:?Set LMS_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:2019/config/']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  postgres_data:
+  redis_data:
+  moodle_data:
+  rag_model_cache:
+  caddy_data:
+  caddy_config:

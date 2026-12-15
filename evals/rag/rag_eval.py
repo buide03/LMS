@@ -15,7 +15,6 @@ from lms.agent.rag.ingest import ingest_lesson_pack
 from lms.agent.rag.models import RagChunk
 from lms.agent.rag.rerank import FakeReranker
 from lms.agent.rag.retrieve import (
-    RERANK_LIMIT,
     _filters,
     _fts_query,
     _read_candidates,
@@ -25,6 +24,7 @@ from lms.content.schemas import LessonPack, SolutionApproval, SolutionItem
 from lms.core.db import get_engine
 
 CORPUS = Path(__file__).with_name("corpus.json")
+HYBRID_RANKING_LIMIT = 20
 LIMITATION = (
     "Dùng FakeEmbedder và FakeReranker, chỉ đánh giá FTS và luồng hybrid "
     "trên dữ liệu tổng hợp. Chưa đo chất lượng tìm kiếm ngữ nghĩa hoặc reranker BGE."
@@ -124,7 +124,7 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
         hybrid = []
         filters = _filters(
             courseid=courseid, scope="whole_course", finished_question_ids=[]
-        )
+        ).clauses
         attempt_count = 0
         answer_leaks = 0
         for pack, solutions, queries in corpus:
@@ -143,7 +143,7 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
                             query,
                             courseid=courseid,
                             scope="whole_course",
-                            top_k=RERANK_LIMIT,
+                            top_k=HYBRID_RANKING_LIMIT,
                             finished_question_ids=[],
                             engine=engine,
                             embedder=embedder,
@@ -157,6 +157,7 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
                     solution.solution_md,
                     courseid=courseid,
                     scope="whole_course",
+                    top_k=HYBRID_RANKING_LIMIT,
                     finished_question_ids=[
                         qid for qid in solution_ids if qid != solution.question_id
                     ],

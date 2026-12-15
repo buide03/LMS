@@ -12,7 +12,7 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
  * External functions and service definitions for local_aitutor.
@@ -73,6 +73,14 @@ $functions = [
         'ajax' => false,
         'capabilities' => 'local/aitutor:manage',
     ],
+    'local_aitutor_notify_teachers' => [
+        'classname' => 'local_aitutor\external\notify_teachers',
+        'methodname' => 'execute',
+        'description' => 'Record a Tutor escalation and notify the enrolled teachers of the course.',
+        'type' => 'write',
+        'ajax' => false,
+        'capabilities' => 'local/aitutor:manage',
+    ],
 ];
 
 $services = [
@@ -83,6 +91,7 @@ $services = [
             'local_aitutor_get_reference_solution',
             'local_aitutor_get_enrolled_teachers',
             'local_aitutor_get_course_activity',
+            'local_aitutor_notify_teachers',
         ],
         'restrictedusers' => 1,
         'enabled' => 1,

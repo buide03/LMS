@@ -52,8 +52,8 @@ class LLMPricing(TokenPricing):
 class OpenAIPricing(TokenPricing):
     """No rates are assumed for an operator-selected OpenAI model."""
 
-    cache_creation_30m_per_mtok: Decimal = Field(Decimal(0), ge=0)
-    cache_creation_12h_per_mtok: Decimal = Field(Decimal(0), ge=0)
+    cache_creation_30m_per_mtok: Decimal | None = Field(None, ge=0)
+    cache_creation_12h_per_mtok: Decimal | None = Field(None, ge=0)
 
 
 class ProviderPricing(BaseModel):
@@ -91,8 +91,17 @@ class Settings(BaseSettings):
     smtp_starttls: bool = True
     tutor_lesson_pack_dir: Path = Path("lesson_packs")
     tutor_daily_token_budget: int = Field(200_000, gt=0)
+    tutor_cache_read_token_percent: int = Field(100, ge=0, le=100)
     tutor_memory_enabled: bool = True
+    tutor_memory_tools: Literal["on", "off"] = "on"
+    tutor_memory_prompt: Literal["on", "off"] = "on"
+    tutor_profile_empty_block: Literal["on", "off"] = "on"
+    tutor_escalation_retry_enabled: bool = True
     rag_warmup: bool = False
+    rag_rerank_candidates: int = Field(20, gt=0)
+    rag_torch_num_threads: int = Field(2, gt=0)
+    rag_max_concurrency: int = Field(2, gt=0)
+    rag_queue_timeout_s: float = Field(0.5, gt=0, allow_inf_nan=False)
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)
     lms_data_dir: Path = Path("data")

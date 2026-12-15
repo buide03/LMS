@@ -160,6 +160,7 @@ def _params(resolved: ResolvedRequest, *, streaming: bool = False) -> dict[str, 
 def _normalize(message: BetaMessage, request_id: str | None = None) -> LLMResponse:
     raw = message.usage
     usage = Usage(
+        # Messages reports uncached input separately from cache reads and writes.
         input_tokens=raw.input_tokens,
         output_tokens=raw.output_tokens,
         cache_read_input_tokens=raw.cache_read_input_tokens or 0,

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any, Literal
 
 from sqlalchemy import (
@@ -16,8 +17,8 @@ from sqlalchemy import (
     and_,
     any_,
     bindparam,
+    case,
     func,
-    literal_column,
     or_,
     select,
     true,
@@ -27,8 +28,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.elements import ColumnElement
 
 from lms.agent.rag.embed import BgeM3Embedder, Embedder
+from lms.agent.rag.fts import exact_tsquery, relaxed_tsquery
+from lms.agent.rag.inference import model_slots
 from lms.agent.rag.models import RagChunk, Vector
 from lms.agent.rag.rerank import BgeRerankerV2M3, Reranker
+from lms.core.config import get_settings
 from lms.core.db import get_engine
 from lms.core.tracing import Span, current_trace_id, span
 
@@ -36,7 +40,6 @@ Scope = Literal["current_lesson", "prior_lessons", "whole_course"]
 logger = logging.getLogger(__name__)
 
 CANDIDATE_LIMIT = 30
-RERANK_LIMIT = 20
 _EMBEDDER = BgeM3Embedder()
 _RERANKER = BgeRerankerV2M3()
 _COLUMNS = (
@@ -51,8 +54,9 @@ _COLUMNS = (
 def warmup_models() -> None:
     """Run one synthetic query through the shared retrieval models."""
     query = "Phân số là gì?"
-    _EMBEDDER.embed([query])
-    _RERANKER.score(query, ["Phân số biểu diễn một phần của một đơn vị."])
+    with model_slots:
+        _EMBEDDER.embed([query])
+        _RERANKER.score(query, ["Phân số biểu diễn một phần của một đơn vị."])
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,18 +153,24 @@ def _vector_query(
     return select(*_COLUMNS).where(*filters).order_by(distance).limit(CANDIDATE_LIMIT)
 
 
-def _tsquery(query: str):
-    return func.websearch_to_tsquery(
-        literal_column("'simple'"), func.unaccent(bindparam("q", query, type_=Text))
+def _fts_match(filters: Sequence[ColumnElement[bool]], query: str):
+    # Preserve the strict ranking whenever that query has an accessible match.
+    exact = exact_tsquery(query)
+    exact_hit = (
+        select(RagChunk.id)
+        .where(*filters, RagChunk.tsv.bool_op("@@")(exact))
+        .correlate(None)
+        .exists()
     )
+    return case((exact_hit, exact), else_=relaxed_tsquery(query))
 
 
 def _fts_query(filters: Sequence[ColumnElement[bool]], query: str) -> Select:
-    tsquery = _tsquery(query)
-    rank = func.ts_rank_cd(RagChunk.tsv, tsquery)
+    match = _fts_match(filters, query)
+    rank = func.ts_rank_cd(RagChunk.tsv, match)
     return (
         select(*_COLUMNS)
-        .where(*filters, RagChunk.tsv.bool_op("@@")(tsquery))
+        .where(*filters, RagChunk.tsv.bool_op("@@")(match))
         .order_by(rank.desc(), RagChunk.id)
         .limit(CANDIDATE_LIMIT)
     )
@@ -198,10 +208,40 @@ def _candidate_stage(
 
 def _exclusion_counts(filters: RetrievalFilters, query: str) -> Select:
     # Count matches at each gate without returning rejected rows or their content.
+    match = _fts_match(filters.clauses, query)
     return select(
         func.count().filter(filters.visible.is_not(True)),
         func.count().filter(filters.visible, filters.allowed_answer.is_not(True)),
-    ).where(*filters.base, RagChunk.tsv.bool_op("@@")(_tsquery(query)))
+    ).where(*filters.base, RagChunk.tsv.bool_op("@@")(match))
+
+
+def _rerank(
+    query: str,
+    ids: list[int],
+    rows: dict[int, Row[Any]],
+    reranker: Reranker,
+    queue_timeout_s: float,
+) -> list[tuple[int, float]]:
+    candidates = ids[: get_settings().rag_rerank_candidates]
+    with span("rag.rerank", n_in=len(candidates)) as step:
+        if queue_timeout_s <= 0 or not model_slots.acquire(timeout=queue_timeout_s):
+            if step:
+                step.status = "skipped"
+                step.set(n_out=0)
+            return [(chunk_id, 0.0) for chunk_id in ids]
+        try:
+            passages = [rows[chunk_id].content_md for chunk_id in candidates]
+            ranked = sorted(
+                zip(candidates, reranker.score(query, passages), strict=True),
+                key=lambda pair: pair[1],
+                reverse=True,
+            )
+        finally:
+            model_slots.release()
+        if step:
+            step.set(n_out=len(ranked))
+    ranked.extend((chunk_id, 0.0) for chunk_id in ids[len(candidates) :])
+    return ranked
 
 
 def retrieve(
@@ -257,7 +297,10 @@ def retrieve(
                 retrieval=retrieval,
             )
             with span("rag.embed", n_in=1) as step:
-                (vector,) = embedder.embed([query])
+                queued_at = monotonic()
+                with model_slots:
+                    embed_wait_s = monotonic() - queued_at
+                    (vector,) = embedder.embed([query])
                 if step:
                     step.set(n_out=1)
             dense = executor.submit(
@@ -275,24 +318,20 @@ def retrieve(
 
         rows = {row.id: row for ranking in rankings for row in ranking}
         with span("rag.rrf", n_in=sum(map(len, rankings))) as step:
-            ids = rrf_merge([[row.id for row in ranking] for ranking in rankings])[
-                :RERANK_LIMIT
-            ]
+            ids = rrf_merge([[row.id for row in ranking] for ranking in rankings])
             if step:
                 step.set(n_out=len(ids))
         if not ids:
             if retrieval:
                 retrieval.set(returned=[])
             return []
-        passages = [rows[chunk_id].content_md for chunk_id in ids]
-        with span("rag.rerank", n_in=len(passages)) as step:
-            ranked = sorted(
-                zip(ids, reranker.score(query, passages), strict=True),
-                key=lambda pair: pair[1],
-                reverse=True,
-            )
-            if step:
-                step.set(n_out=len(ranked))
+        ranked = _rerank(
+            query,
+            ids,
+            rows,
+            reranker,
+            get_settings().rag_queue_timeout_s - embed_wait_s,
+        )
         results = []
         for chunk_id, score in ranked[:top_k]:
             row = rows[chunk_id]

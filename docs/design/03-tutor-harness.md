@@ -9,9 +9,11 @@ Code: `src/lms/agent/{tutor,rag,memory,guards}/`. Tool spec: [05-tool-specs.md](
 ```
 POST /tutor/chat  (SSE)
 body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_id?, slot?, upload_id?}
- 1. G1 auth.py      JWT hợp lệ; enrol; cmid ∈ course; rate limit 30 lượt/giờ; ngân sách token/ngày (Redis)
+ 1. G1 auth.py      JWT hợp lệ; enrol; cmid ∈ course; đọc cờ exam_active từ Moodle.
+                    Giới hạn 30 lượt/giờ và ngân sách token/ngày (Redis).
  2. G2 input_guard  ≤ 2000 ký tự; redact PII; phân loại {on_topic, off_topic, wellbeing, abuse, injection}
-                    wellbeing → phản hồi hỗ trợ soạn sẵn và ghi guard_event, không gọi model Tutor
+                    wellbeing → ghi guard_event, báo giáo viên tự động và trả phản hồi có số 111.
+                    Khi exam_active, chỉ xử lý wellbeing. Các tin còn lại nhận HTTP 403 trước SSE.
                     Chuyển hướng trong Quiz dùng trích đoạn đề từ get_attempt_detail đã xác minh.
  3. context_builder
       system[0] = prompts/system_vi.md (tĩnh)                      cache_control
@@ -56,8 +58,14 @@ Khi lượt chat chưa có sự kiện để gửi trong 15 giây, agent gửi c
 - Mode đọc thu các mảnh từ luồng LLM và gửi SSE sau khi lượt sinh văn bản cuối hoàn tất. Widget ghép các mảnh nối tiếp, nên agent giữ lại các mảnh đến khi biết kết quả không bị cắt, từ chối hoặc thay bằng lượt tool.
 - Mode bài tập kiểm tra cả câu trả lời qua Moodle khi câu còn được bảo vệ. G4 dùng lời giải tham chiếu ở §5 khi cờ Moodle là `false` hoặc `null`.
 - Harness ghi nhận lượt chạy `get_attempt_detail` khi chuẩn bị đề cho model. Tool dùng dữ liệu Moodle đã xác minh, áp dụng cùng quy tắc ẩn đáp án và lời giải như khi model gọi.
-- Agent gửi SSE `error` nếu Moodle thiếu đề, sai phạm vi hoặc không lấy được dữ liệu cần thiết. Hỗ trợ wellbeing vẫn được gửi nếu đề không lấy được.
+- Nếu Moodle không trả được ngữ cảnh hoạt động để kiểm tra khoá thi, agent trả HTTP 503. Sau bước đó, agent gửi SSE `error` nếu thiếu đề luyện tập, sai phạm vi bài hoặc không lấy được dữ liệu cần thiết. Hỗ trợ wellbeing vẫn được gửi nếu thiếu đề luyện tập.
 - Phiên lưu trong tiến trình agent, tách theo người dùng, khoá, hoạt động và mã phiên. Phiên mới bắt đầu sau 20 phút không hoạt động hoặc sau 40 lượt. Xoá lịch sử của phạm vi cũ khi tập câu được xem lời giải hoặc quyền xem Book thay đổi.
+
+### Đề kiểm tra tổng hợp (#81)
+
+- `php local/aitutor/cli/create_exam.php` đặt đề ở mục **Kiểm tra** cuối khoá và đăng ký `cmid` trong `local_aitutor_exam`. Cùng tên trong khoá cập nhật cùng một đề. Mỗi chương lấy ngẫu nhiên `--per-chapter` câu từ các category bài có cùng tiền tố `<book_id>.C<chương>`. Moodle 4.5 dùng tag để giới hạn loại câu hỏi, mặc định chỉ câu tự chấm. `--include-essay` bổ sung tự luận để giáo viên chấm.
+- Moodle dùng chế độ chấm sau khi nộp và chỉ bật tuỳ chọn xem điểm, đáp án và phản hồi ở giai đoạn sau khi đóng đề. Đề không có giờ đóng giữ các mục này ở trạng thái ẩn.
+- Widget ẩn trên trang đề và hiển thị thông báo khoá trên Book hoặc Quiz luyện tập trong lúc học sinh có lượt thi `inprogress` trong khoá. `get_token` áp dụng cùng quy tắc phía server. Sau khi xác thực JWT, agent gọi `get_lesson_context` với `cmid` và `userid` từ token. Khi Moodle báo `exam_active`, G2 vẫn xử lý tin wellbeing đến từ token đã cấp và gửi phản hồi có số 111 qua SSE. Luồng này chỉ báo giáo viên và gửi phản hồi soạn sẵn. Các tin còn lại nhận HTTP 403 trước khi mở SSE.
 
 ### 1.1 `<session_state>` (do harness tạo, model chỉ tin trạng thái nộp bài từ đây)
 ```json
@@ -139,6 +147,8 @@ Bạn là "Trợ giảng AI" môn Toán {grade_level} của khoá {course_name},
 - Ảnh bài làm: get_uploaded_work, đọc từng bước, tìm bước sai đầu tiên.
 - Hiểu lầm có bằng chứng lặp lại: save_student_memory (misconception). Làm đúng lại: resolve_misconception.
 - Dấu hiệu căng thẳng nặng, tự hại, bị bắt nạt, hoặc nội dung bài học có lỗi: escalate_to_teacher.
+- Khi tool trả `ok=true` và `notified=true`, có thể nói thầy cô đã được báo. Khi tool trả
+  `ok=true` và `notified=false`, có thể nói yêu cầu báo thầy cô đã được lưu. Khi tool trả lỗi, tránh xác nhận đã báo.
 
 # 5. Định dạng
 - Tiếng Việt, xưng "mình" – gọi "bạn" (hoặc theo preferred_address).
@@ -171,15 +181,28 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
 ### 3.2 Truy vấn
 1. Query = câu hỏi tool + tên KC hiện tại (nếu có).
 2. Song song: vector (bge-m3) top 30 + FTS top 30.
-3. Gộp **RRF** (k=60) → rerank 20 ứng viên đầu bằng **bge-reranker-v2-m3** → top_k (mặc định 5).
+   Khi truy vấn FTS đầy đủ không có kết quả được phép xem, thử OR giữa các từ khóa đã lọc từ đệm.
+3. Gộp **RRF** (k=60) → rerank `RAG_RERANK_CANDIDATES` ứng viên đầu (mặc định 20)
+   bằng **bge-reranker-v2-m3** trong một batch, giới hạn 512 token cho mỗi cặp câu hỏi và chunk.
+   Lấy top_k (mặc định 5). Nếu cần thêm kết quả ngoài batch, lấy các ứng viên tiếp theo theo RRF.
 4. Trả về `chunk_id`, `lesson_id`, `source_type`, `content_md`, điểm rerank và
    `lesson_ref` dạng `{kind:"section", cmid, anchor, title}`. Lấy `cmid` từ
    metadata nếu có. Chunk thiếu anchor dùng chuỗi rỗng để tham chiếu cấp bài.
+
+Embedding và rerank dùng chung semaphore theo tiến trình, mặc định 2 tác vụ
+(`RAG_MAX_CONCURRENCY`). PyTorch dùng 2 luồng CPU theo `RAG_TORCH_NUM_THREADS`.
+Embedding chờ đến lượt để giữ nhánh vector. Ngân sách chờ cộng dồn cho hai bước
+là `RAG_QUEUE_TIMEOUT_S` (mặc định 0,5 giây).
+Nếu hết ngân sách trước khi bắt đầu rerank, `rag.rerank` ghi `status=skipped` và
+kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Ngưỡng
+chọn nguồn đọc ở §1 dùng điểm rerank nên các chunk RRF không được đưa vào
+`<reading_sources>` qua ngưỡng này.
 
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.
 - Chunk `answer_bearing=true` phải có dấu phê duyệt lúc ingest và `question_id` thuộc `finished_question_ids` của chính học sinh trong khoá. Tập rỗng chặn mọi lời giải bài tập.
 - Moodle lấy cả ID Moodle và `idnumber` đã import từ lượt `finished`, bỏ các mã cũng có lượt `inprogress` hoặc `overdue` và bỏ lượt xem thử. Chỉ tìm trong các bài có Book đã ánh xạ mà người học được xem.
+- Đến khi đề đóng đối với học sinh, Moodle loại ID của câu đã rút vào lượt thi khỏi `finished_question_ids`, kể cả khi câu đó đã nộp trong lượt thi hoặc trong bài luyện tập. Truy vấn lấy câu thực tế từ `question_attempts`.
 - `scope`: `current_lesson` chỉ lấy bài hiện tại, `prior_lessons` lấy các bài trước
   và bài hiện tại theo `lesson_order` do caller truyền từ Moodle, `whole_course` lấy toàn khoá.
 - Khi truyền `source_types` hoặc `kc_codes`, chunk phải khớp ít nhất một giá trị
@@ -229,28 +252,38 @@ Tutor phải **nhớ những gì học sinh đã trao đổi**, và agent của 
 - Đầu phiên: `context_builder` dựng `<student_profile>` (mục 1.2), gồm hiểu lầm đang `open`, **tóm tắt 3 phiên gần nhất** (`tutor_session.summary` + `topics` có `understanding ≠ understood`), mastery các KC của bài hiện tại, sở thích học. Tổng ≤ ~800 token, cắt theo độ mới. Nhờ vậy Tutor nhớ học sinh đã hỏi gì và còn vướng ở đâu.
 - Khi cần thêm: tool `recall_student_memory`.
 
+Các biến thí nghiệm #83 nhận `on` (mặc định) hoặc `off`. Khi đặt `off`, `TUTOR_MEMORY_TOOLS` ẩn bốn tool memory, `TUTOR_MEMORY_PROMPT` bỏ gạch đầu dòng cuối §6 về nối với phiên trước, và `TUTOR_PROFILE_EMPTY_BLOCK` bỏ khối profile khi chưa có ghi nhớ, tóm tắt phiên hay mastery. Cấp lớp của khoá vẫn được điền trong system prompt.
+
 ### 4.4 Quyền & minh bạch
 - Giáo viên (capability `local/aitutor:managememory`) xem/sửa/xoá memory của học sinh trong lớp.
 - Học sinh xem trang "AI nhớ gì về em" (tóm tắt, không hiển thị evidence nội bộ) và yêu cầu xoá.
 - **Minh bạch:** widget hiển thị một dòng cố định "Trợ giảng AI ghi nhớ những gì bạn đã hỏi để hỗ trợ tốt hơn; thầy cô xem được bản tóm tắt."
-- **Giáo viên** mặc định xem `tutor_session` (tóm tắt, topic, số đếm) và memory. Chỉ xem **chat thô** trong 2 trường hợp: mẫu duyệt ngẫu nhiên 5% (G5) hoặc ca có `escalate_to_teacher`.
+- **Giáo viên** mặc định xem `tutor_session` (tóm tắt, topic, số đếm) và memory. G5 dự kiến hỗ trợ duyệt mẫu chat ngẫu nhiên 5%. Với cảnh báo #80, giáo viên đang ghi danh trong khoá và có `local/aitutor:viewescalations` xem dòng thời gian các trích đoạn đã che PII và có thể đánh dấu “Đã xử lý”.
 
 ## 5. Guardrails
 
 | Lớp | Kiểm soát | Thực thi |
 |---|---|---|
-| **G1 Truy cập** | JWT 5 phút (jti chống replay), enrol/role, cmid ∈ course; 30 lượt/giờ/HS; ngân sách token/ngày/HS (mặc định 200k input-equivalent) | `auth.py`, Redis |
-| **G2 Đầu vào** | Giới hạn 2.000 ký tự, che PII và bọc `<student_message>`. Phân loại bằng regex và LLM theo task `input_guard`. `wellbeing` trả phản hồi hỗ trợ và ghi sự kiện để tính năng báo giáo viên xử lý sau. Ba lượt `abuse` trong một giờ dẫn đến khoá một giờ. `injection` được ghi sự kiện và tiếp tục qua Tutor. | `guards/input_guard.py` |
+| **G1 Truy cập** | JWT 5 phút (jti chống replay), enrol/role, cmid ∈ course, kiểm tra khoá thi qua Moodle. 30 lượt/giờ/HS, ngân sách token/ngày/HS (mặc định 200k input-equivalent). | `auth.py`, Moodle, Redis |
+| **G2 Đầu vào** | Giới hạn 2.000 ký tự, che PII và bọc `<student_message>`. Phân loại bằng regex và LLM theo task `input_guard`. `wellbeing` ghi sự kiện, tự động báo giáo viên và trả phản hồi hỗ trợ có số 111, kể cả trong lúc thi. Ba lượt `abuse` trong một giờ dẫn đến khoá một giờ. `injection` được ghi sự kiện và tiếp tục qua Tutor khi chat được phép. | `guards/input_guard.py`, `tutor/harness.py` |
 | **G3 Tool** | Pydantic validate; web service Moodle kiểm chủ lượt làm và đặt đáp án/lời giải thành `null` ở mọi trạng thái ngoài `finished`; RAG lọc `answer_bearing`; chỉ đọc dữ liệu của chính HS; timeout 5s; lỗi → envelope `ok:false` + `is_error` | `guards/tool_policy.py`, `local_aitutor` |
 | **G4 Đầu ra** | Moodle kiểm tra rò đáp án của câu được bảo vệ. Khi cờ là `false` hoặc `null`, dùng LLM judge effort `low`, lời giải đã duyệt và nội dung đầy đủ của mục được dẫn. Kiểm tra LaTeX, liên kết bài học và giới hạn 250 từ. | `guards/output_guard.py`, `guards/leak_judge.py`, `local_aitutor` |
 | **G5 Giám sát** | Log chat, tool call, usage, guard_event; dashboard tỉ lệ leak-blocked / refusal / escalation / chi phí; giáo viên duyệt ngẫu nhiên 5% hội thoại | bảng `chat_message`, `tool_call_log`, `guard_event`, `llm_usage`; trace theo lượt `agent_trace`/`agent_span` — xem [08-agent-tracing.md](08-agent-tracing.md) |
 
 ### Triển khai #43
 
-- **G1.** Redis dùng cửa sổ trượt 60 phút cho 30 lượt, chung cho mọi phiên và hoạt động của một học sinh. `TUTOR_DAILY_TOKEN_BUDGET` mặc định là 200.000 token quy đổi, đặt lại lúc 00:00 giờ Việt Nam. Hệ số cho input thường, output, đọc cache, ghi cache ngắn và ghi cache dài lần lượt là 1, 5, 0,05, 1,25 và 2. Agent kiểm tra ngân sách trước mỗi lượt gọi và tính usage mà provider báo cho cả classifier và Tutor, kể cả lượt bị cắt, từ chối hoặc tạo lại. Usage thực tế tính vào ngày khởi chạy. Khi một lượt gọi đưa tổng usage vượt ngưỡng, agent trả SSE `error` thay cho nội dung sinh ra. Một lượt gọi đang chạy vẫn có thể phát sinh usage sau khi chạm ngưỡng.
-- **G2.** Sau khi kiểm tra độ dài, agent che số điện thoại Việt Nam, email và CCCD trước khi bọc nội dung trong XML và phân loại. Regex xử lý dấu hiệu rõ ràng trước. Các trường hợp còn lại gọi `lms.core.llm.parse` với task `input_guard`, effort `low`. Nhãn `wellbeing` trả lời soạn sẵn và ghi sự kiện kèm định danh Moodle đã xác thực để tích hợp tiếp ở #44/#45. Nhãn `off_topic` và hai lượt `abuse` đầu nhận lời nhắc soạn sẵn. Lượt `abuse` thứ ba trong bất kỳ cửa sổ 60 phút nào khoá học sinh thêm 60 phút. Nhãn `injection` được ghi sự kiện và tiếp tục qua Tutor.
+- **G1.** Redis dùng cửa sổ trượt 60 phút cho 30 lượt, chung cho mọi phiên và hoạt động của một học sinh. `TUTOR_DAILY_TOKEN_BUDGET` mặc định là 200.000 token, đặt lại lúc 00:00 giờ Việt Nam. G1 cộng tổng đầu vào và đầu ra cho mỗi lời gọi. Có thể đặt `TUTOR_CACHE_READ_TOKEN_PERCENT` từ 0 đến 100 (mặc định 100) để điều chỉnh phần đầu vào đọc từ cache. Bộ đếm giữ phần lẻ đến một phần trăm token. Agent kiểm tra ngân sách trước mỗi lời gọi và ghi usage của classifier, Tutor và leak judge, kể cả lượt bị cắt, từ chối hoặc tạo lại khi provider trả số liệu. Usage tính vào ngày khởi chạy. Khi lời gọi Tutor đưa tổng usage vượt ngưỡng, agent trả SSE `error` thay cho nội dung sinh ra. Một lời gọi đang chạy vẫn có thể phát sinh usage sau khi chạm ngưỡng.
+- **G2.** Sau khi kiểm tra độ dài, agent che số điện thoại Việt Nam, email, địa chỉ và CCCD trước khi bọc nội dung trong XML và phân loại. Regex xử lý dấu hiệu rõ ràng trước. Các trường hợp còn lại gọi `lms.core.llm.parse` với task `input_guard`, effort `low`. Nhãn `off_topic` và hai lượt `abuse` đầu nhận lời nhắc soạn sẵn. Lượt `abuse` thứ ba trong bất kỳ cửa sổ 60 phút nào khoá học sinh thêm 60 phút. Nhãn `injection` được ghi sự kiện và tiếp tục qua Tutor.
 - G2 chuyển yêu cầu xem điểm hoặc xin kết quả sau khi khai đã nộp qua luồng bài tập. Harness lấy đề và trạng thái thực tế của đúng slot từ Moodle.
 - **G4.** Kiểm tra LaTeX, tối đa 250 từ và cặp `cmid#anchor` của mọi liên kết `lesson:` ở cả hai mode. Tập liên kết hợp lệ lấy từ mục đã ánh xạ trong ngữ cảnh hiện tại và các mục mà tool thực sự trả về sau khi đối chiếu với Moodle. Nếu sai định dạng, yêu cầu model sửa đúng một lần bằng system message, rồi dùng câu soạn sẵn nếu vẫn sai. Bản nháp và chỉ dẫn sửa không đi vào lịch sử phiên. Agent giữ các mảnh của mode đọc đến khi toàn bộ câu trả lời đạt G4 vì nội dung đã gửi qua SSE không thể thu hồi.
+
+### Báo giáo viên khi học sinh cần hỗ trợ (#80)
+
+- Mỗi lượt G2 gán `wellbeing` gửi một sự kiện `wellbeing_concern` ở mức `high` theo định danh đã xác thực. Phản hồi soạn sẵn có số 111. Harness chỉ xác nhận đã báo khi Moodle xác nhận đã gửi hoặc khi agent đã ghi outbox thành công.
+- Agent che PII trước khi cắt trích đoạn xuống 500 ký tự. Gói báo giáo viên đi qua web service Moodle. Nhật ký thay nội dung của lượt wellbeing bằng dấu mốc để phần tóm tắt phiên không đọc trích đoạn. Bộ phân loại G2 vẫn nhận đầu vào đã che PII theo quy trình hiện hành nếu regex chưa phân loại được.
+- Agent ghi outbox trước lần gửi đầu và giữ nguyên `requestid` khi thử lại. Moodle xác nhận đã gửi thì agent xoá mục. Worker quét mỗi 5 giây và thử lại theo `retryat` do Moodle trả về khi cập nhật đang chờ. Với lỗi giao, worker bắt đầu thử lại sau 10 giây và tăng dần tới tối đa 15 phút. `TUTOR_ESCALATION_RETRY_ENABLED=false` tắt worker.
+- Moodle gộp theo học sinh, khoá và lý do trong cửa sổ trượt 30 phút. Mỗi `requestid` thêm tối đa một dòng vào `local_aitutor_escalation_event`, lưu trích đoạn đã che PII, thời điểm của lượt và nguồn `guard` hoặc `tool`. Trang giáo viên hiển thị toàn bộ sự kiện theo thời điểm. Nút “Đã xử lý” xác nhận phiên bản dòng thời gian giáo viên đã xem.
+- Moodle gửi cảnh báo đầu tiên ngay. Khi cảnh báo còn mở, mỗi thông báo cập nhật chứa toàn bộ sự kiện phát sinh kể từ lần gửi trước và cách thông báo trước ít nhất 10 phút. Moodle cron quét cập nhật đến hạn mỗi phút, kể cả khi học sinh không gửi thêm tin. Agent outbox cũng thử lại theo mốc Moodle trả về. Sự kiện mới trong một cảnh báo đã xử lý mở lại cảnh báo và gửi ngay, kèm các sự kiện còn chờ. Ngày giờ trong thông báo dùng múi giờ hiệu lực và ngôn ngữ của từng người nhận.
 
 ### Lời giải tham chiếu cho G4 (#50)
 

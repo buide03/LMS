@@ -21,7 +21,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 │   └─ (M6) Video                                     │ ◄───── │ guards/    input / tool / output guardrails     │
 │ local_aitutor:                                      │  REST  │ analytics/ workflow 14 bước (state machine)     │
 │   • chat widget (AMD) trên Book & Quiz              │  (WS)  │ notify/    outbox → Email / Telegram / Zalo     │
-│   • web services chỉ đọc (ẩn đáp án khi đang làm)   │        └──────────────────────────────────────────────────┘
+│   • web services đọc dữ liệu và báo giáo viên      │        └──────────────────────────────────────────────────┘
 │   • observers: attempt_submitted, module_updated    │                     │
 └─────────────────────────────────────────────────────┘     PostgreSQL 16 (pgvector, unaccent) · Redis · worker
                                                               src/lms/core/llm.py ─► Claude API (claude-opus-5-5)
@@ -38,7 +38,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 | `lms.core` | Python | Config, `llm.py` (Claude SDK), DB session, logging |
 | PostgreSQL | 16 + pgvector + unaccent | DB chung: Moodle (schema `public`), agent (schema `aitutor`) |
 | Redis | 7 | Rate limit, ngân sách token, khoá phân tán, cache phiên |
-| Nginx | | Reverse proxy Moodle + agent, phục vụ asset |
+| Caddy / Nginx | | Caddy kết thúc TLS cho production. Nginx chuyển tiếp Moodle và agent ở demo. |
 | Embedding/rerank | bge-m3, bge-reranker-v2-m3 (tự host, CPU được) | RAG tiếng Việt |
 
 ## 4. Cấu trúc repo
@@ -61,7 +61,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 
 ## 5. Luồng dữ liệu chính
 1. **Xuất bản nội dung** đi từ PDF qua pipeline, review và export. Importer đưa bài đọc, quiz, câu hỏi và KC vào một khoá học Moodle có sẵn. Tutor lấy ánh xạ hoạt động qua REST. RAG lập chỉ mục lesson pack và lời giải theo ID khoá và mã bài.
-2. **Học sinh học**: mở trang đọc Book hoặc trang làm/xem lại Quiz → Moodle chèn widget nếu plugin đã bật, có URL agent và người dùng có `local/aitutor:use` ở hoạt động đó. Widget lấy JWT qua AJAX rồi gửi yêu cầu SSE đến `POST /tutor/chat`. Agent dùng Moodle web services (token riêng, chỉ đọc) để lấy dữ liệu bài/attempt.
+2. **Học sinh học**: mở trang đọc Book hoặc trang làm/xem lại Quiz → Moodle chèn widget nếu plugin đã bật, có URL agent và người dùng có `local/aitutor:use` ở hoạt động đó. Widget lấy JWT qua AJAX rồi gửi yêu cầu SSE đến `POST /tutor/chat`. Agent dùng token dịch vụ Moodle để lấy dữ liệu bài/attempt và báo giáo viên khi có cảnh báo.
 3. **Sự kiện**: observer Moodle → webhook agent (`/events`) → cập nhật mastery, re-index RAG.
 4. **Thống kê**: worker chạy workflow theo lịch → đọc dữ liệu Moodle + agent → báo cáo → outbox → kênh thông báo.
 
@@ -70,7 +70,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 - Moodle lưu secret dùng chung ở cấu hình plugin `local_aitutor/jwt_secret`.
 - `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget giữ JWT trong bộ nhớ của trang, lấy mới trước lượt gửi khi đã hết hạn và thử lấy lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
 - Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
-  Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service công bố bốn hàm đọc, gồm hàm lấy lời giải tham chiếu cho guard.
+  Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service công bố bốn hàm đọc và hàm báo giáo viên `local_aitutor_notify_teachers`.
 - Giáo viên xem memory/chat/báo cáo trong Moodle theo capability `local/aitutor:viewreports` (context course).
 
 ## 7. Mô hình LLM
@@ -104,8 +104,13 @@ Nếu ghi usage cho `create()` hoặc `stream()` gặp lỗi SQLAlchemy, agent g
 mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi tiếp tục xử lý phản hồi.
 
 ## 8. Triển khai
-- `docker compose up` trên 1 VM (4 vCPU, 16 GB RAM đủ cho < 500 HS + embedding CPU).
-- Backup: pg_dump hằng ngày + moodledata.
+- Production chạy trên VPS Ubuntu 24.04 (8 vCPU, 16–32 GB RAM). Caddy cấp chứng
+  chỉ HTTPS cho tên miền LMS và giữ SSE của Tutor với timeout đọc 180 giây.
+  Agent gọi REST qua DNS Docker `moodle` với header `Host` trùng `wwwroot`.
+  Moodle cron chạy mỗi phút và gửi sự kiện trực tiếp tới `agent:8000`.
+- Production lưu phiên Moodle và cache ứng dụng trên Redis. Timer hằng đêm
+  sao lưu PostgreSQL, `moodledata` và `data/export`, giữ 14 bản đã xác minh.
+  Xem [runbook go-live](../guides/go-live.md).
 - Stack demo dùng Moodle 4.5 với gói tiếng Việt trong image. `make demo` cài hoặc nâng cấp Moodle,
   cấu hình tài khoản dịch vụ REST và nhập export của `DEMO_BOOK` vào khoá `DEMO_COURSE_SHORTNAME`.
   Mặc định là export `ontap-lt` của cặp lý thuyết và bài tập, với khoá `TOAN-ONTAP`.

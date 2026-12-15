@@ -31,7 +31,8 @@ _ATTRS = {
     "input_guard": "category pii_redacted llm_used",
     "context_build": "lesson_pack_found sections profile_tokens cached_prefix",
     "llm.call": "task provider model effort round stop_reason input_tokens output_tokens "
-    "cache_read_tokens llm_usage_id",
+    "total_input_tokens cache_read_tokens cache_creation_input_tokens "
+    "cache_creation_long_ttl_input_tokens reasoning_tokens cost_usd_est llm_usage_id",
     "rag.retrieve": "scope source_types top_k vector_candidates fts_candidates "
     "excluded_answer_bearing excluded_scope returned",
     **dict.fromkeys(

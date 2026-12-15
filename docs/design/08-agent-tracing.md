@@ -40,7 +40,7 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `kc_codes` | jsonb | KC của lượt, **do code suy ra**: KC của bài hiện tại ∪ `kc_codes` của chunk RAG đã dùng ∪ tham số `kc_code` của tool. Dùng để gom theo học sinh × KC |
 | `hint_level` | int null | bậc gợi ý của lượt (exercise) |
 | `answer_seeking_blocked` | bool | lượt bị chặn đưa đáp án (tool trả `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, leak_judge chặn hoặc output_guard fallback vì lộ đáp án) |
-| `escalated` | bool | có gọi `escalate_to_teacher` |
+| `escalated` | bool | có gọi `escalate_to_teacher` từ Tutor hoặc từ G2 khi phát hiện wellbeing |
 | `truncated` | bool | vượt giới hạn số span, kích thước attrs hoặc số chunk được ghi |
 
 `turn_no` theo số lượt trong phiên harness và để null nếu request dừng trước khi vào vòng Tutor. Lượt khởi động và lỗi xác thực để null các định danh chưa được xác minh. `provider` và `model` có giá trị khi Tutor đã định tuyến lời gọi. `ttfb_ms` để null nếu chưa gửi được sự kiện SSE.
@@ -68,7 +68,7 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `auth`, `quota` | `ok`, `reason_code` |
 | `input_guard` | `category` (on_topic, off_topic, wellbeing, abuse, injection), `pii_redacted` (bool), `llm_used` (bool) |
 | `context_build` | `lesson_pack_found` (bool), `sections`, `profile_tokens`, `cached_prefix` (bool) |
-| `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `llm_usage_id` |
+| `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `total_input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_input_tokens`, `cache_creation_long_ttl_input_tokens`, `reasoning_tokens`, `cost_usd_est`, `llm_usage_id` |
 | `tool.<tên tool>` | `ok`, `error_code`, `is_error` (input chi tiết đã có trong `tool_call_log`, nối qua `trace_id`) |
 | `rag.retrieve` | `scope`, `source_types`, `top_k`, `vector_candidates`, `fts_candidates`, `excluded_answer_bearing`, `excluded_scope`, `returned`: list `{chunk_id, lesson_id, anchor, source_type, rerank_score}` (≤ 8) |
 | `rag.embed`, `rag.vector`, `rag.fts`, `rag.rrf`, `rag.rerank` | `n_in`, `n_out`, `model_loaded` (bool, false nghĩa là lần này phải nạp model) |
@@ -81,7 +81,15 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 
 **Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
 
+Trong `llm.call`, dùng `total_input_tokens` để đối chiếu với kích thước prompt. `input_tokens` chỉ là phần không cache và `cache_read_tokens` tương ứng với `llm_usage.cache_read_input_tokens`. `cost_usd_est` lưu dưới dạng chuỗi thập phân.
+
+`tool.escalate_to_teacher` ghi trạng thái thực hiện. Trace và audit của tool chỉ lưu trạng thái và dữ liệu kỹ thuật.
+
 `excluded_scope` và `excluded_answer_bearing` đếm kết quả khớp FTS trước giới hạn ứng viên, sau khi áp dụng bộ lọc khoá, loại nguồn và KC. Kết quả ngoài phạm vi được tính trước. Bộ đếm đáp án chỉ xét kết quả còn lại trong phạm vi. Truy vấn đếm chỉ trả số lượng. Khi truy vấn này lỗi, vẫn giữ kết quả tra cứu chính.
+
+`rag.rerank` ghi `status=skipped` và `n_out=0` khi hết ngân sách chờ semaphore.
+Thời gian span bao gồm phần chờ ở bước rerank. So sánh thời gian chạy model
+dựa trên các span có `status=ok` và `model_loaded=true`.
 
 ## 4. Cách ghi (code)
 - Module mới `lms.core.tracing`. **Không thêm dependency** (không dùng OpenTelemetry ở giai đoạn này; có thể thêm exporter OTel về sau mà không đổi call site).
@@ -126,3 +134,60 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 - Ghi trace lỗi (DB chết) thì lượt chat vẫn trả lời đủ.
 - `llm_usage.trace_id` được gắn; `X-Trace-Id` và `done.trace_id` khớp `agent_trace`.
 - Các lệnh `trace list|show|stats|prune` chạy trên dữ liệu mẫu; `prune` idempotent.
+
+## 9. Giai đoạn 2: nền tảng quan sát (thinking, nguồn, hành động, eval, guardrail)
+Giai đoạn 1 (mục 1–8) giữ span **không chứa nội dung**, đủ để đo thời gian, chi phí và đếm theo học sinh. Giai đoạn 2 cho phép kỹ sư và quản trị **xem lại toàn bộ cách agent suy nghĩ và hành động** trong một lượt, đồng thời theo dõi chất lượng (eval) và an toàn (guardrail) liên tục.
+
+### 9.1 Dữ liệu ghi thêm: bảng `agent_trace_payload`, quyền hạn chế
+Mỗi lượt có thêm payload gắn với `span_id`. Bảng `agent_trace_payload(trace_id, span_id, kind, content jsonb, created_at)`, **giữ 30 ngày**, chỉ vai trò admin/dev đọc được:
+
+| `kind` | Nội dung | Nguồn |
+|---|---|---|
+| `reasoning` | **Tóm tắt suy luận** của mô hình | OpenAI Responses: `reasoning.summary="auto"` (API **không** trả chuỗi suy luận đầy đủ, chỉ bản tóm tắt). Anthropic: khối `thinking` mà API trả về |
+| `prompt` | `prompt_version` (hash system prompt) và các message của lượt (đã redact) | harness |
+| `tool_io` | input và output của tool (cắt ≤ 4 KB, đã redact) | tools |
+| `retrieval` | chunk trả về: id, lesson, anchor, điểm, **trích 300 ký tự**; đánh dấu chunk **được trích dẫn** | rag + citation_check |
+| `guard` | quyết định và **lý do** của từng guard (input category, leak_judge verdict và reason, output checks, regenerate hay fallback) | guards |
+| `answer` | câu trả lời cuối gửi học sinh | stream |
+
+Quy tắc:
+- Bật bằng `TRACE_CAPTURE_CONTENT=true`.
+- Mọi nội dung qua `redact_pii` trước khi ghi.
+- **Không bao giờ** hiển thị `reasoning` cho học sinh hay giáo viên.
+- Trong lúc đề kiểm tra đang mở (#81), không ghi `tool_io` hay `retrieval` có lời giải của câu thuộc đề.
+
+### 9.2 Xuất và xem: OpenTelemetry tới Arize Phoenix tự host
+- `lms.core.tracing` thêm **exporter OTLP**, ánh xạ span sang quy ước **OpenInference**:
+  - `llm.call` → `LLM` (model, token, `reasoning` summary);
+  - `tool.*` → `TOOL`;
+  - `rag.retrieve` → `RETRIEVER` (documents);
+  - `rag.rerank` → `RERANKER`;
+  - guard → `GUARDRAIL`;
+  - judge → `EVALUATOR`;
+  - lượt → `AGENT`.
+- **Arize Phoenix** chạy tự host trên VPS (container riêng, backend Postgres), nằm sau Caddy có xác thực và chỉ mở cho admin. Phiên bản image ghim cố định sau khi đọc tài liệu chính thức.
+- **Không** dùng dịch vụ SaaS bên ngoài, vì đây là dữ liệu học sinh vị thành niên.
+- Langfuse tự host là phương án thay thế; nặng hơn vì cần ClickHouse.
+- Exporter chạy bất đồng bộ, có batch, bỏ qua khi Phoenix lỗi. Trace **luôn** được ghi vào Postgres (nguồn sự thật); Phoenix chỉ để xem.
+
+### 9.3 Theo dõi đánh giá (evaluation)
+- **Offline (CI/trước release):** `make eval` đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix. Có so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).
+- **Online:**
+  - lấy mẫu **5%** lượt thật;
+  - judge LLM chạy nền, cùng rubric với eval, effort `low`, dữ liệu đã redact;
+  - gắn điểm vào trace dưới dạng *annotation*.
+- **Con người:** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace; giáo viên duyệt mẫu 5% (G5).
+
+### 9.4 Theo dõi guardrail
+- Bảng điều khiển theo ngày:
+  - tỉ lệ `wellbeing` và escalate;
+  - leak_judge chặn và fail-closed;
+  - injection, abuse;
+  - regenerate, fallback, refusal;
+  - `ANSWER_HIDDEN`;
+  - lượt bị khoá do đang thi.
+- **Cảnh báo admin qua email** khi:
+  - leak_judge fail-closed vượt ngưỡng;
+  - có escalate chưa ai xử lý sau 30 phút;
+  - tỉ lệ fallback tăng đột biến;
+  - điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.

@@ -27,9 +27,10 @@ Chạy bộ tổng hợp bằng `uv run python -m evals.run_evals --suite rag` s
 áp dụng migration PostgreSQL. Runner cảnh báo và thoát thành công nếu không
 kết nối được DB. Corpus gồm ba bài và 21 truy vấn, mỗi truy vấn trỏ đến một
 chunk lý thuyết theo `lesson_id` và anchor. Bộ eval ghi Recall@5 và MRR cho
-FTS top 30 và hybrid sau bước chọn 20 ứng viên RRF. `FakeEmbedder` băm văn bản
+FTS top 30 và hybrid top 20 theo thứ tự RRF. `FakeEmbedder` băm văn bản
 và `FakeReranker` giữ thứ tự RRF, vì vậy chỉ số phản ánh FTS và luồng hybrid
-trên dữ liệu tổng hợp. Chưa đặt ngưỡng Recall@5 hoặc MRR cho bộ này.
+trên dữ liệu tổng hợp. Issue #77 yêu cầu Recall@5 ≥ 0,85 và giảm tối đa 0,02
+so với baseline trên cùng bộ câu hỏi.
 Các truy vấn trùng nguyên văn lời giải của câu đang làm phải trả về 0 chunk
 đáp án đang bị ẩn.
 
@@ -70,6 +71,12 @@ Thiếu cấu hình provider hoặc chưa bật live thì runner báo bỏ qua, 
 Runner in dự trù chi phí, ghi JSON tại `evals/tutor/results/<timestamp>.json` và thoát
 với mã 1 khi có lỗi chạy/chấm hoặc chỉ số dưới ngưỡng. Vòng tool và judge chạy theo
 từng ca vì judge cần câu trả lời đã qua G4.
+
+Thêm `--case-ids id1,id2` để chọn ca theo mã trong split và `--repeat N` để
+chấm mỗi ca N lần. Báo cáo ghi số lượt đạt theo mã khi dùng một trong hai tuỳ chọn.
+Khi lọc theo mã, runner trả mã 1 nếu có lượt không đạt. Dùng `--tutor-empty-profile`
+để mô phỏng lượt đầu phiên với cấp lớp của fixture và hồ sơ học sinh rỗng. Tuỳ chọn
+này cho phép so sánh hai giá trị của `TUTOR_PROFILE_EMPTY_BLOCK` mà không cần đọc hồ sơ từ DB.
 
 Các nhóm dự kiến ở các giai đoạn tiếp theo:
 

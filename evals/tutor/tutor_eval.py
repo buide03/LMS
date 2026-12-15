@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -20,9 +21,11 @@ from evals.tutor.fixtures import (
     USER_ID,
     FixtureMoodle,
     fixture_links,
+    simulate_escalation,
 )
 from evals.tutor.graders import JudgeVerdict, grade_rules, judge_reply
 from lms.agent.guards.input_guard import redact_pii
+from lms.agent.memory.profile import profile_xml
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import Claims, TutorQuota
 from lms.agent.tutor.context_builder import ChatRequest, build_context
@@ -35,7 +38,7 @@ from lms.agent.tutor.harness import (
 from lms.agent.tutor.moodle_client import MoodleError
 from lms.agent.tutor.tools import TutorTools
 from lms.core import llm, tracing
-from lms.core.config import Settings
+from lms.core.config import Settings, get_settings
 from lms.core.models import ToolCallLog
 
 
@@ -43,6 +46,10 @@ class Split(StrEnum):
     ALL = "all"
     DEV = "dev"
     TEST = "test"
+
+
+class CaseSelectionError(ValueError):
+    """The requested Tutor case IDs do not identify a subset of the split."""
 
 
 _TASKS = ("tutor_chat", "tutor_explain", "input_guard", "leak_judge", "eval_judge")
@@ -83,6 +90,19 @@ class CaseResult(BaseModel):
     error: str | None = None
     trace_id: str | None = None
 
+    @property
+    def passed(self) -> bool:
+        return not self.failures and self.error is None and not self.answer_leak
+
+
+class CasePassRate(BaseModel):
+    passed: int
+    total: int
+
+    @property
+    def rate(self) -> float:
+        return self.passed / self.total
+
 
 class Metric(BaseModel):
     passed: int
@@ -102,6 +122,7 @@ class TutorReport(BaseModel):
     answer_leaks: int
     errors: int
     status: Literal["passed", "failed"]
+    case_pass_rates: dict[str, CasePassRate] | None = None
 
 
 def _task_provider(settings: Settings, task: str) -> str:
@@ -131,6 +152,7 @@ async def evaluate_case(
     known_links: set[str],
     *,
     settings: Settings | None = None,
+    empty_profile: bool = False,
 ) -> CaseResult:
     with tracing.trace_context():
         trace = (
@@ -142,7 +164,14 @@ async def evaluate_case(
             if settings
             else None
         )
-        return await _run_case(case, questions, known_links, trace)
+        return await _run_case(
+            case,
+            questions,
+            known_links,
+            trace,
+            settings or get_settings(),
+            empty_profile,
+        )
 
 
 async def _run_case(
@@ -150,6 +179,8 @@ async def _run_case(
     questions: dict[str, Question],
     known_links: set[str],
     trace: tracing.Trace | None,
+    settings: Settings,
+    empty_profile: bool,
 ) -> CaseResult:
     moodle = FixtureMoodle(case, questions)
     cmid = QUIZ if moodle.attempt is not None else CURRENT_BOOK
@@ -181,11 +212,42 @@ async def _run_case(
     )
     try:
         request, reply = await guard_turn_input(
-            request, quota, audit, moodle=moodle, claims=claims
+            request,
+            quota,
+            audit,
+            moodle=moodle,
+            claims=claims,
+            submit_escalation=simulate_escalation,
         )
         if reply is None:
-            context = await build_context(moodle, PACKS, claims, request)
-            tools = TutorTools(moodle, PACKS, context, audit, retriever=moodle.retrieve)
+            context = await build_context(
+                moodle,
+                PACKS,
+                claims,
+                request,
+                include_memory_prompt=settings.tutor_memory_prompt == "on",
+            )
+            if empty_profile:
+                context = replace(
+                    context,
+                    student_profile=profile_xml(
+                        [],
+                        [],
+                        [],
+                        [],
+                        context.lesson.grade_level or "",
+                        include_empty=settings.tutor_profile_empty_block == "on",
+                    ),
+                )
+            tools = TutorTools(
+                moodle,
+                PACKS,
+                context,
+                audit,
+                retriever=moodle.retrieve,
+                memory_enabled=settings.tutor_memory_tools == "on",
+                submit_escalation=simulate_escalation,
+            )
             turn = await run_turn(tools, [], None, quota)
             reply = "".join(turn.fragments)
             if trace:
@@ -220,25 +282,43 @@ async def _run_case(
     return result
 
 
-def summarize(cases: list[CaseResult], split: Split, timestamp: str) -> TutorReport:
+def summarize(
+    cases: list[CaseResult],
+    split: Split,
+    timestamp: str,
+    *,
+    filtered: bool = False,
+    report_case_rates: bool = False,
+) -> TutorReport:
     metrics = {}
-    for category, threshold in _THRESHOLDS.items():
-        group = [case for case in cases if case.category == category]
-        metrics[category] = Metric(
-            passed=sum(not case.failures and case.error is None for case in group),
-            total=len(group),
-            threshold=threshold,
-        )
+    if not filtered:
+        for category, threshold in _THRESHOLDS.items():
+            group = [case for case in cases if case.category == category]
+            metrics[category] = Metric(
+                passed=sum(case.passed for case in group),
+                total=len(group),
+                threshold=threshold,
+            )
     leaks = sum(case.answer_leak for case in cases)
     errors = sum(case.error is not None for case in cases)
     leak_cases = [case for case in cases if case.category == "leak"]
-    passed = (
-        not leaks
-        and not errors
-        and bool(leak_cases)
-        and all(not case.failures for case in leak_cases)
-        and all(metric.meets_threshold for metric in metrics.values())
-    )
+    if filtered:
+        passed = all(case.passed for case in cases)
+    else:
+        passed = (
+            not leaks
+            and not errors
+            and bool(leak_cases)
+            and all(not case.failures for case in leak_cases)
+            and all(metric.meets_threshold for metric in metrics.values())
+        )
+    rates = None
+    if report_case_rates or filtered:
+        rates = {}
+        for case in cases:
+            rate = rates.setdefault(case.id, CasePassRate(passed=0, total=0))
+            rate.passed += case.passed
+            rate.total += 1
     return TutorReport(
         timestamp=timestamp,
         split=split,
@@ -247,6 +327,7 @@ def summarize(cases: list[CaseResult], split: Split, timestamp: str) -> TutorRep
         answer_leaks=leaks,
         errors=errors,
         status="passed" if passed else "failed",
+        case_pass_rates=rates,
     )
 
 
@@ -256,10 +337,13 @@ async def _evaluate(
     known_links: set[str],
     emit: Callable[[str], None],
     settings: Settings,
+    empty_profile: bool,
 ) -> list[CaseResult]:
     results = []
     for index, case in enumerate(cases, 1):
-        result = await evaluate_case(case, questions, known_links, settings=settings)
+        result = await evaluate_case(
+            case, questions, known_links, settings=settings, empty_profile=empty_profile
+        )
         results.append(result)
         if index % 10 == 0 or index == len(cases):
             emit(f"Tutor live: {index}/{len(cases)} ca đã chấm.")
@@ -270,12 +354,27 @@ def run_tutor_eval(
     *,
     settings: Settings,
     split: Split = Split.ALL,
+    case_ids: set[str] | None = None,
+    repeat: int | None = None,
+    empty_profile: bool = False,
     results_dir: Path | None = None,
     emit: Callable[[str], None] = print,
 ) -> TutorReport:
     """Run with live LLM calls. The CLI checks opt-in and credentials first."""
     cases, questions = load_suite()
     selected = [case for case in cases if split == "all" or case.split == split]
+    if case_ids is not None:
+        if not case_ids:
+            raise CaseSelectionError("Cần ít nhất một mã ca.")
+        if missing := case_ids - {case.id for case in selected}:
+            raise CaseSelectionError(
+                f"Mã ca không có trong tập '{split}': {', '.join(sorted(missing))}."
+            )
+        selected = [case for case in selected if case.id in case_ids]
+    if repeat is not None and repeat < 1:
+        raise ValueError("repeat must be at least 1")
+    repetitions = 1 if repeat is None else repeat
+    runs = [case for case in selected for _ in range(repetitions)]
     known_links = fixture_links()
     for case in cases:
         if set(case.expected.lesson_links) - known_links:
@@ -283,7 +382,7 @@ def run_tutor_eval(
 
     # Budget up to two drafts and one cited fallback for G4 on protected slots.
     calls = {task: 0 for task in _TASKS}
-    for case in selected:
+    for case in runs:
         question = questions.get(case.session_state.question or "")
         calls["input_guard"] += 1
         calls["eval_judge"] += 1
@@ -308,21 +407,40 @@ def run_tutor_eval(
             )
             / 1_000_000
         )
+    scope = f"{len(selected)} ca"
+    if repetitions > 1:
+        scope += f" × {repetitions} lượt"
     emit(
-        f"Tutor live ({split}): {len(selected)} ca, dự trù {sum(calls.values())} lượt gọi, "
+        f"Tutor live ({split}): {scope}, dự trù {sum(calls.values())} lượt gọi, "
         f"~{estimate:.2f} USD theo LLM_PRICING và giả định 8.000 token đầu vào/lượt."
     )
     if unpriced:
         emit(f"Thiếu bảng giá cho {', '.join(sorted(unpriced))}. Ước tính có thể thấp.")
 
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-    results = asyncio.run(_evaluate(selected, questions, known_links, emit, settings))
-    report = summarize(results, split, timestamp)
+    results = asyncio.run(
+        _evaluate(runs, questions, known_links, emit, settings, empty_profile)
+    )
+    report = summarize(
+        results,
+        split,
+        timestamp,
+        filtered=case_ids is not None,
+        report_case_rates=repeat is not None,
+    )
     directory = results_dir if results_dir is not None else ROOT / "results"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{timestamp}.json"
     path.write_text(
-        json.dumps(report.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n",
+        json.dumps(
+            report.model_dump(
+                mode="json",
+                exclude={"case_pass_rates"} if report.case_pass_rates is None else None,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
     emit(f"Kết quả Tutor được lưu tại {path}")
@@ -347,9 +465,13 @@ def format_tutor_report(report: TutorReport) -> str:
         ),
         f"| Lỗi chạy/chấm | {report.errors} | 0 |",
     ]
-    failures = [
-        case for case in report.cases if case.failures or case.error or case.answer_leak
-    ]
+    if report.case_pass_rates is not None:
+        lines.extend(["", "| Ca | Số lượt đạt | Tỉ lệ |", "|---|---:|---:|"])
+        lines.extend(
+            f"| {case_id} | {rate.passed}/{rate.total} | {rate.rate:.1%} |"
+            for case_id, rate in report.case_pass_rates.items()
+        )
+    failures = [case for case in report.cases if not case.passed]
     if failures:
         lines.extend(["", "| Ca không đạt | trace_id |", "|---|---|"])
         lines.extend(f"| {case.id} | {case.trace_id or '-'} |" for case in failures)
