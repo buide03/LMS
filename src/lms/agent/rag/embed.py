@@ -6,8 +6,10 @@ import hashlib
 import math
 import struct
 from collections.abc import Sequence
+from threading import Lock
 from typing import Any, Protocol, runtime_checkable
 
+from lms.agent.rag.inference import configure_cpu_threads
 from lms.agent.rag.models import EMBEDDING_DIM
 from lms.core.tracing import current_span
 
@@ -89,26 +91,31 @@ class BgeM3Embedder:
         self.normalize_embeddings = normalize_embeddings
         self.dim = dim
         self._model: Any = None
+        self._load_lock = Lock()
 
     def _load_model(self) -> Any:
-        if self._model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-            except ImportError as exc:
-                raise EmbeddingError(
-                    "Thiếu thư viện sentence-transformers. "
-                    "Cài đặt nhóm phụ thuộc rag bằng: uv sync --group rag"
-                ) from exc
-            self._model = SentenceTransformer(self.model_name, device=self.device)
-        return self._model
+        with self._load_lock:
+            step = current_span()
+            if step and step.name == "rag.embed":
+                step.set(model_loaded=self._model is not None)
+            if self._model is None:
+                try:
+                    from sentence_transformers import SentenceTransformer
+
+                    if self.device == "cpu":
+                        configure_cpu_threads()
+                except ImportError as exc:
+                    raise EmbeddingError(
+                        "Thiếu thư viện sentence-transformers. "
+                        "Cài đặt nhóm phụ thuộc rag bằng: uv sync --group rag"
+                    ) from exc
+                self._model = SentenceTransformer(self.model_name, device=self.device)
+            return self._model
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         items = list(texts)
         if not items:
             return []
-        step = current_span()
-        if step and step.name == "rag.embed":
-            step.set(model_loaded=self._model is not None)
         model = self._load_model()
         encoded = model.encode(
             items,

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from lms.agent.guards.input_guard import redact_pii
 from lms.agent.memory.models import StudentMemory
+from lms.agent.rag.inference import model_slots
 from lms.agent.rag.models import RagChunk
 from lms.agent.rag.retrieve import _EMBEDDER
 from lms.core.tracing import span
@@ -112,7 +113,8 @@ def save_memory(
                 step.set(reject_reason=exc.reason)
             raise
 
-        embedding = _EMBEDDER.embed([proposal.content])[0]
+        with model_slots:
+            (embedding,) = _EMBEDDER.embed([proposal.content])
         lock_scope(db, "student_memory", f"{userid}:{courseid}")
         distance = StudentMemory.embedding.op("<=>", return_type=Float)(embedding)
         existing = db.scalar(

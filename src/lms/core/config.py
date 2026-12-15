@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     tutor_profile_empty_block: Literal["on", "off"] = "on"
     tutor_escalation_retry_enabled: bool = True
     rag_warmup: bool = False
+    rag_rerank_candidates: int = Field(20, gt=0)
+    rag_torch_num_threads: int = Field(2, gt=0)
+    rag_max_concurrency: int = Field(2, gt=0)
+    rag_queue_timeout_s: float = Field(0.5, gt=0, allow_inf_nan=False)
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)
     lms_data_dir: Path = Path("data")

@@ -211,6 +211,40 @@ def test_rag_chunk_indexes_and_constraints_exist(clean_db: Engine) -> None:
     assert "uq_rag_chunk_course_hash" in constraints
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Mình chưa hiểu cách tìm ước chung lớn nhất của hai số…",
+        "Minh chua hieu cach tim uoc chung lon nhat cua hai so...",
+    ],
+)
+def test_natural_vietnamese_question_matches_ingested_fts(clean_db: Engine, query: str):
+    pack = _build_pack(
+        sec1_md="Ước chung lớn nhất (ƯCLN) là ước lớn nhất trong các ước chung.",
+        sec2_md="Số thập phân tuần hoàn có phần lặp lại.",
+    )
+    with Session(clean_db) as session, session.begin():
+        ingest_lesson_pack(session, FakeEmbedder(), course_id=TEST_COURSE_ID, pack=pack)
+        (has_lexeme, old_match) = session.execute(
+            text(
+                "SELECT tsv @@ to_tsquery('simple', 'uoc & chung'), "
+                "tsv @@ websearch_to_tsquery('simple', unaccent(:query)) "
+                "FROM aitutor.rag_chunk WHERE courseid = :courseid "
+                "AND source_type = 'theory' AND metadata->>'anchor' = 'c2-l5-s1'"
+            ),
+            {"query": query, "courseid": TEST_COURSE_ID},
+        ).one()
+    assert has_lexeme and not old_match
+    filters = _filters(
+        courseid=TEST_COURSE_ID,
+        scope="whole_course",
+        source_types=["theory"],
+        finished_question_ids=[],
+    )
+    hits = _read_candidates(clean_db, _fts_query(filters.clauses, query))
+    assert hits[0].chunk_metadata["anchor"] == "c2-l5-s1"
+
+
 def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
     clean_db: Engine,
 ) -> None:
@@ -567,6 +601,7 @@ def test_synthetic_rag_eval_reports_metrics_and_cleans_up_course(
     assert report.query_count >= 20
     assert report.attempt_count >= 1
     assert report.answer_leaks == 0
+    assert report.hybrid.recall_at_5 >= 0.85
     (artifact,) = tmp_path.glob("rag-*.json")
     results = json.loads(artifact.read_text(encoding="utf-8"))
     for name in ("fts", "hybrid"):

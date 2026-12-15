@@ -37,6 +37,7 @@ def test_fake_embedder_is_deterministic_normalized_and_1024_dim() -> None:
 
 
 def test_bge_m3_embedder_loads_model_lazily(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("lms.agent.rag.embed.configure_cpu_threads", lambda: None)
     created: list[tuple[str, str]] = []
     encode_calls: list[dict[str, object]] = []
 
@@ -95,6 +96,8 @@ def test_bge_m3_embedder_raises_clear_error_when_dependency_missing(
 def test_bge_m3_embedder_validates_output_dimension(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("lms.agent.rag.embed.configure_cpu_threads", lambda: None)
+
     class _BadSentenceTransformer:
         def __init__(self, model_name: str, device: str = "cpu") -> None:
             pass

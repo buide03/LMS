@@ -27,9 +27,10 @@ Chạy bộ tổng hợp bằng `uv run python -m evals.run_evals --suite rag` s
 áp dụng migration PostgreSQL. Runner cảnh báo và thoát thành công nếu không
 kết nối được DB. Corpus gồm ba bài và 21 truy vấn, mỗi truy vấn trỏ đến một
 chunk lý thuyết theo `lesson_id` và anchor. Bộ eval ghi Recall@5 và MRR cho
-FTS top 30 và hybrid sau bước chọn 20 ứng viên RRF. `FakeEmbedder` băm văn bản
+FTS top 30 và hybrid top 20 theo thứ tự RRF. `FakeEmbedder` băm văn bản
 và `FakeReranker` giữ thứ tự RRF, vì vậy chỉ số phản ánh FTS và luồng hybrid
-trên dữ liệu tổng hợp. Chưa đặt ngưỡng Recall@5 hoặc MRR cho bộ này.
+trên dữ liệu tổng hợp. Issue #77 yêu cầu Recall@5 ≥ 0,85 và giảm tối đa 0,02
+so với baseline trên cùng bộ câu hỏi.
 Các truy vấn trùng nguyên văn lời giải của câu đang làm phải trả về 0 chunk
 đáp án đang bị ẩn.
 
