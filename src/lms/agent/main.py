@@ -21,7 +21,9 @@ from lms.agent.memory.writer import sweep_sessions
 from lms.agent.rag.retrieve import warmup_models
 from lms.agent.tutor.api import active_session_ids
 from lms.agent.tutor.api import router as tutor_router
-from lms.core.config import get_settings
+from lms.agent.tutor.escalation import sweep_escalations
+from lms.agent.tutor.moodle_client import open_moodle
+from lms.core.config import Settings, get_settings
 from lms.core.db import get_engine
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,11 @@ async def _warmup_rag(app: FastAPI) -> None:
         app.state.rag_warmup = "failed"
     else:
         app.state.rag_warmup = "ready"
+
+
+async def _retry_escalations(settings: Settings) -> None:
+    async with open_moodle(settings) as moodle:
+        await sweep_escalations(moodle)
 
 
 @asynccontextmanager
@@ -51,6 +58,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
         )
         tasks.append(asyncio.create_task(consolidate_weekly()))
+    if settings.tutor_escalation_retry_enabled:
+        tasks.append(asyncio.create_task(_retry_escalations(settings)))
     try:
         yield
     finally:

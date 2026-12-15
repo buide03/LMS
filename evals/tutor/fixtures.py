@@ -31,6 +31,11 @@ def matches(patterns: Sequence[str], text: str) -> bool:
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns)
 
 
+async def simulate_escalation(*args, **kwargs) -> dict[str, int | bool]:
+    """Keep synthetic escalation cases inside the eval process."""
+    return {"escalation_id": 1, "notified": True}
+
+
 class FixtureMoodle(MoodleClient):
     def __init__(self, case: Case, questions: dict[str, Question]) -> None:
         self.attempt = case.attempt(questions)

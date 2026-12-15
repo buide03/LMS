@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Identity,
+    Index,
     Integer,
     Numeric,
     Text,
@@ -163,11 +164,22 @@ class AgentSpan(Base):
     attrs_dropped: Mapped[int] = mapped_column(Integer)
 
 
+class EscalationOutbox(Base):
+    __tablename__ = "escalation_outbox"
+    __table_args__ = (Index("ix_escalation_outbox_next_attempt_at", "next_attempt_at"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    attempts: Mapped[int] = mapped_column(Integer)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 __all__ = [
     "AgentSpan",
     "AgentTrace",
     "Base",
     "ChatMessage",
+    "EscalationOutbox",
     "GuardEvent",
     "KcMastery",
     "LLMBatch",

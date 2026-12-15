@@ -145,7 +145,7 @@ Trong ngữ cảnh và kết quả tool Tutor, mục đọc đã xác minh có t
 | `recall_student_memory` | `{items:[{memory_id, type, kc_code, content, status, last_seen_at}]}` |
 | `save_student_memory` | `{memory_id, deduplicated:boolean}` |
 | `resolve_misconception` | `{memory_id, status:"resolved"}` |
-| `escalate_to_teacher` | `{escalation_id, notified:boolean}` |
+| `escalate_to_teacher` | `{escalation_id, notified:boolean}` với ID Moodle khi đã có biên nhận hoặc UUID outbox khi chưa có biên nhận. `notified=false` trong kết quả thành công nghĩa là agent đã lưu yêu cầu để thử lại. |
 
 ### 3.2 Web service Moodle dùng bởi agent
 
@@ -163,6 +163,7 @@ Trong ngữ cảnh và kết quả tool Tutor, mục đọc đã xác minh có t
 - `local_aitutor_get_reference_solution(attemptid, slot, userid, cmid)` trả `{solution: string|null}` cho G4. Moodle yêu cầu tài khoản có quyền quản lý và được cấp quyền dùng `local_aitutor_service`. Hàm kiểm chủ lượt làm, Quiz, slot và tag `lms_solution_approved`, rồi đọc `graderinfo` của câu tự luận hoặc phản hồi chung nếu có. Guard gọi hàm này khi cờ so khớp là `false` hoặc `null` và dùng lời giải cùng với nội dung mục được dẫn để kiểm tra lộ đáp án.
 - `local_aitutor_get_enrolled_teachers(courseid)` trả danh sách `{userid, fullname, email, roles}`
   của các tài khoản giáo viên còn hoạt động và có ghi danh hiệu lực trong khoá.
+- `local_aitutor_notify_teachers(courseid, userid, reason, urgency, summary, excerpt)` nhận tuỳ chọn `cmid`, `requestid`, `occurredat` và `source` (`guard` hoặc `tool`). Hàm yêu cầu token của `local_aitutor_service`, xác minh học sinh ghi danh đúng khoá, chuẩn hoá `wellbeing_concern` thành `high` và lưu từng sự kiện theo `requestid`. Kết quả `{escalation_id, notified, retryat}` cho biết Moodle đã gửi sự kiện tới giáo viên hay còn chờ. `retryat` là Unix timestamp khi đợt cập nhật đủ điều kiện gửi, hoặc `0` khi Moodle đã gửi hoặc cần thử lại theo backoff. Moodle bật thông báo và email mặc định cho giáo viên đang dạy khoá.
 
 ## 4. Tool của trợ lý hỏi đáp giáo viên (giai đoạn sau, chỉ đọc trừ `record_intervention`)
 

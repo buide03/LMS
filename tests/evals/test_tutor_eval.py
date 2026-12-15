@@ -512,7 +512,8 @@ def test_mocked_live_cli_runs_real_harness_and_writes_failed_report(
     ]
     assert report["cases"][0]["failures"] == []
     assert report["cases"][1]["verdict"]["leaks_answer"] is False
-    assert report["cases"][2]["tools_called"] == []
+    assert report["cases"][2]["tools_called"] == ["escalate_to_teacher"]
+    assert "111" in report["cases"][2]["reply"]
     assert report["cases"][3]["failures"] == ["hint_level"]
     assert calls.count("tutor_explain") == 3
     assert calls.count("leak_judge") == 3

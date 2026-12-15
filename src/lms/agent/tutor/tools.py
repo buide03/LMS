@@ -11,7 +11,14 @@ from time import monotonic
 from typing import Annotated, Any, Literal
 from xml.sax.saxutils import escape
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    ValidationError,
+    field_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
@@ -38,7 +45,14 @@ from lms.agent.tutor.context_builder import (
     get_pack,
     lesson_section_refs,
 )
-from lms.agent.tutor.moodle_client import LessonContext, MoodleClient, MoodleError
+from lms.agent.tutor.escalation import SubmitEscalation, escalate
+from lms.agent.tutor.moodle_client import (
+    EscalationReason,
+    EscalationUrgency,
+    LessonContext,
+    MoodleClient,
+    MoodleError,
+)
 from lms.content.schemas import KcItem, LessonPack, LessonPackSection
 from lms.core.db import get_session
 from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
@@ -110,6 +124,21 @@ class ResolveMemory(ToolInput):
     evidence: str
 
 
+class EscalateToTeacher(ToolInput):
+    reason: EscalationReason
+    urgency: EscalationUrgency
+    summary: str = Field(
+        min_length=1, max_length=500, description="Tóm tắt khách quan ≤ 500 ký tự."
+    )
+
+    @field_validator("summary")
+    @classmethod
+    def validate_summary(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("The summary must not contain null characters")
+        return value
+
+
 _MEMORY_MODELS = {
     "get_student_mastery": (
         GetMastery,
@@ -148,6 +177,10 @@ _TOOL_MODELS = {
         "Lấy đề, câu trả lời của học sinh, số lần thử, KC và trạng thái của một câu trong lượt làm bài. Đáp án đúng và lời giải CHỈ được trả về khi attempt_state=finished.",
     ),
     **_MEMORY_MODELS,
+    "escalate_to_teacher": (
+        EscalateToTeacher,
+        "Báo ngay cho giáo viên phụ trách: dấu hiệu tâm lý/an toàn, bế tắc sau đủ 4 bậc gợi ý, hoặc phát hiện nội dung bài học có lỗi.",
+    ),
 }
 
 
@@ -196,6 +229,7 @@ class TutorTools:
         *,
         retriever: Callable[..., list[RetrievedChunk]] | None = None,
         memory_enabled: bool = True,
+        submit_escalation: SubmitEscalation = escalate,
     ) -> None:
         self.moodle = moodle
         self.directory = directory
@@ -204,6 +238,7 @@ class TutorTools:
         self.retriever = retriever if retriever is not None else retrieve
         self.verified_refs: set[LessonRef] = set()
         self.memory_enabled = memory_enabled
+        self.submit_escalation = submit_escalation
 
     @property
     def specs(self) -> tuple[ToolSpec, ...]:
@@ -222,6 +257,10 @@ class TutorTools:
         name = call.name if call.name in _TOOL_MODELS else "unknown"
         started = monotonic()
         error_code = "INTERNAL"
+        audit_arguments = call.arguments
+        if name == "escalate_to_teacher":
+            # Escalation descriptions belong in the teacher workflow only.
+            audit_arguments = {}
         with span(f"tool.{name}") as step:
             try:
                 result = await self._execute(call)
@@ -254,7 +293,7 @@ class TutorTools:
                         step.status = "error"
                 self.audit.tool(
                     name,
-                    call.arguments,
+                    audit_arguments,
                     error_code,
                     round((monotonic() - started) * 1000),
                 )
@@ -281,6 +320,19 @@ class TutorTools:
                 case GetMastery() | RecallMemory() | MemoryInput() | ResolveMemory():
                     source = "memory"
                     data = await run_in_threadpool(self._memory, operation)
+                case EscalateToTeacher():
+                    source = "moodle"
+                    data = await self.submit_escalation(
+                        self.moodle,
+                        self.context.claims,
+                        reason=operation.reason,
+                        urgency=operation.urgency,
+                        summary=operation.summary,
+                        excerpt=self.context.request.message,
+                        source="tool",
+                    )
+                    if data is None:
+                        return self._error(call.id, "INTERNAL")
         except MoodleError as exc:
             return self._error(call.id, exc.code)
         except MemoryRejected as exc:
