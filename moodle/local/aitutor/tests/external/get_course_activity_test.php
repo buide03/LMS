@@ -37,7 +37,9 @@ use core_external\external_api;
  * @covers     \local_aitutor\external\get_course_activity
  */
 final class get_course_activity_test extends \advanced_testcase {
-    /** Verify enrolments, quiz grades, Book views, completion and lower time bound. */
+    /**
+     * Verify enrolments, quiz grades, Book views, completion and lower time bound.
+     */
     public function test_snapshot_contains_only_course_student_activity(): void {
         global $CFG, $DB;
         require_once($CFG->dirroot . '/mod/quiz/locallib.php');
@@ -113,7 +115,9 @@ final class get_course_activity_test extends \advanced_testcase {
         $this->assertSame([(int) $book->cmid], array_column($result['completions'], 'cmid'));
     }
 
-    /** Reject a student who lacks the service capability. */
+    /**
+     * Reject a student who lacks the service capability.
+     */
     public function test_requires_manage_capability(): void {
         $this->resetAfterTest();
         $generator = $this->getDataGenerator();
@@ -123,14 +127,18 @@ final class get_course_activity_test extends \advanced_testcase {
         get_course_activity::execute((int) $course->id, 0);
     }
 
-    /** Reject an invalid time bound. */
+    /**
+     * Reject an invalid time bound.
+     */
     public function test_rejects_negative_since(): void {
         $this->setAdminUser();
         $this->expectException(\invalid_parameter_exception::class);
         get_course_activity::execute(2, -1);
     }
 
-    /** Reject a snapshot if standard logging is disabled. */
+    /**
+     * Reject a snapshot if standard logging is disabled.
+     */
     public function test_fails_when_standard_logging_is_unavailable(): void {
         $this->resetAfterTest();
         $this->setAdminUser();

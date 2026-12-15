@@ -43,7 +43,11 @@ use moodle_exception;
  * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 final class get_course_activity extends external_api {
-    /** @return external_function_parameters Course and inclusive lower time bound. */
+    /**
+     * Describe parameters for execute().
+     *
+     * @return external_function_parameters Course and inclusive lower time bound.
+     */
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'Course ID'),
@@ -51,7 +55,13 @@ final class get_course_activity extends external_api {
         ]);
     }
 
-    /** @return array Course enrolments, activities, and a standard log watermark. */
+    /**
+     * Return course enrolments, activities, and a standard log watermark.
+     *
+     * @param int $courseid Course ID.
+     * @param int $since Inclusive lower time bound as a Unix timestamp.
+     * @return array Course enrolments, activities, and a standard log watermark.
+     */
     public static function execute(int $courseid, int $since): array {
         global $CFG, $DB;
         require_once($CFG->libdir . '/enrollib.php');
@@ -88,7 +98,12 @@ final class get_course_activity extends external_api {
         ];
     }
 
-    /** @return array Active course students indexed by user ID. */
+    /**
+     * Return active course students indexed by user ID.
+     *
+     * @param context_course $context Course context.
+     * @return array Active course students indexed by user ID.
+     */
     private static function students(context_course $context): array {
         global $DB;
         $studentroles = $DB->get_records_select('role', "shortname = 'student' OR archetype = 'student'");
@@ -122,7 +137,12 @@ final class get_course_activity extends external_api {
         return $students;
     }
 
-    /** @return array Visible Book and Quiz metadata indexed by course module ID. */
+    /**
+     * Return visible Book and Quiz metadata indexed by course module ID.
+     *
+     * @param int $courseid Course ID.
+     * @return array Visible Book and Quiz metadata indexed by course module ID.
+     */
     private static function modules(int $courseid): array {
         global $DB;
         $sql = "SELECT cm.id, m.name, cm.instance, cm.completion, lm.lessonid
@@ -149,7 +169,15 @@ final class get_course_activity extends external_api {
         return $modules;
     }
 
-    /** @return array Non-preview quiz attempts for current students. */
+    /**
+     * Return non-preview quiz attempts for current students.
+     *
+     * @param int $courseid Course ID.
+     * @param int $since Inclusive lower time bound.
+     * @param array $students Active students indexed by user ID.
+     * @param array $modules Course modules indexed by course module ID.
+     * @return array Non-preview quiz attempts for current students.
+     */
     private static function attempts(int $courseid, int $since, array $students, array $modules): array {
         global $DB;
         $quizzes = array_column(array_filter($modules, fn($module) => $module['kind'] === 'quiz'), 'cmid', 'instance');
@@ -185,7 +213,13 @@ final class get_course_activity extends external_api {
         return $attempts;
     }
 
-    /** @return array Latest non-null grades and KC mappings for the attempt slots. */
+    /**
+     * Return latest non-null grades and KC mappings for the attempt slots.
+     *
+     * @param int $courseid Course ID.
+     * @param int $usageid Question usage ID.
+     * @return array Latest non-null grades and KC mappings for the attempt slots.
+     */
     private static function grades(int $courseid, int $usageid): array {
         global $DB;
         $sql = "SELECT qa.id, qa.questionid, s.fraction
@@ -210,7 +244,15 @@ final class get_course_activity extends external_api {
         return $grades;
     }
 
-    /** @return array Book module and chapter views for current students. */
+    /**
+     * Return Book module and chapter views for current students.
+     *
+     * @param int $courseid Course ID.
+     * @param int $since Inclusive lower time bound.
+     * @param array $students Active students indexed by user ID.
+     * @param array $modules Course modules indexed by course module ID.
+     * @return array Book module and chapter views for current students.
+     */
     private static function book_views(int $courseid, int $since, array $students, array $modules): array {
         global $DB;
         $rows = $DB->get_records_select(
@@ -243,7 +285,14 @@ final class get_course_activity extends external_api {
         return $views;
     }
 
-    /** @return array Latest completion state per student and tracked course module. */
+    /**
+     * Return latest completion state per student and tracked course module.
+     *
+     * @param int $since Inclusive lower time bound.
+     * @param array $students Active students indexed by user ID.
+     * @param array $modules Course modules indexed by course module ID.
+     * @return array Latest completion state per student and tracked course module.
+     */
     private static function completions(int $since, array $students, array $modules): array {
         global $DB;
         $ids = array_keys(array_filter($modules, fn($module) => $module['completion_enabled']));
@@ -271,7 +320,11 @@ final class get_course_activity extends external_api {
         return $completions;
     }
 
-    /** @return external_single_structure The analytics snapshot contract. */
+    /**
+     * Describe return structure for execute().
+     *
+     * @return external_single_structure The analytics snapshot contract.
+     */
     public static function execute_returns(): external_single_structure {
         $event = [
             'userid' => new external_value(PARAM_INT, 'Student ID'),
@@ -314,7 +367,12 @@ final class get_course_activity extends external_api {
         ]);
     }
 
-    /** @return external_multiple_structure An array of rows with the given fields. */
+    /**
+     * Wrap field definitions in a multiple structure.
+     *
+     * @param array $fields Structure field definitions.
+     * @return external_multiple_structure An array of rows with the given fields.
+     */
     private static function records(array $fields): external_multiple_structure {
         return new external_multiple_structure(new external_single_structure($fields));
     }
