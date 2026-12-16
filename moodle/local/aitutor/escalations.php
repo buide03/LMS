@@ -44,6 +44,7 @@ if (data_submitted()) {
 
 $title = get_string('escalation_list', 'local_aitutor');
 $PAGE->set_url($url);
+navigation_node::override_active_url(new moodle_url('/local/aitutor/reports.php', ['id' => $id]));
 $PAGE->set_title($title);
 $PAGE->set_heading(format_string($course->fullname));
 $PAGE->set_pagelayout('incourse');

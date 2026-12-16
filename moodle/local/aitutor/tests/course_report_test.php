@@ -27,8 +27,12 @@ namespace local_aitutor;
 
 use context_course;
 use context_module;
+use core\navigation\views\secondary;
 use local_aitutor\local\course_report;
+use local_aitutor\local\escalation;
 use moodle_exception;
+use moodle_page;
+use moodle_url;
 use navigation_node;
 use required_capability_exception;
 
@@ -291,5 +295,171 @@ final class course_report_test extends \advanced_testcase {
 
         $this->expectException(moodle_exception::class);
         course_report::student_detail((int) $course->id, (int) $outsider->id, static fn(): array => []);
+    }
+
+    /**
+     * Knowledge gaps, escalations, and exports across all three peer tabs work and neutralize formulas.
+     */
+    public function test_knowledge_gaps_escalations_and_tab_exports(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $alice = $generator->create_and_enrol($course, 'student', [
+            'firstname' => 'Khanh',
+            'lastname' => 'Do Huy',
+            'username' => 'vs083819',
+            'idnumber' => 'VS083819',
+        ]);
+        $bob = $generator->create_and_enrol($course, 'student', [
+            'firstname' => '=EVIL',
+            'lastname' => 'Tran',
+            'username' => 'vs084413',
+            'idnumber' => 'VS084413',
+        ]);
+
+        $book = $generator->create_module('book', ['course' => $course->id, 'name' => 'Số nguyên tố']);
+        $DB->insert_record('local_aitutor_lesson_map', [
+            'courseid' => $course->id,
+            'cmid' => $book->cmid,
+            'lessonid' => 'ontap-lt.C1.L3',
+            'anchor' => '',
+            'title' => 'Số nguyên tố',
+        ]);
+
+        $kcid = $DB->insert_record('local_aitutor_kc', [
+            'courseid' => $course->id,
+            'code' => 'G9.C1.L3.K1',
+            'name' => 'Nhận biết số nguyên tố',
+            'lessonid' => 'ontap-lt.C1.L3',
+            'sortorder' => 1,
+        ]);
+
+        $quizgen = $generator->get_plugin_generator('mod_quiz');
+        $qgen = $generator->get_plugin_generator('core_question');
+        $cat = $qgen->create_question_category();
+        $q1 = $qgen->create_question('shortanswer', 'frogtoad', ['category' => $cat->id]);
+        $DB->insert_record('local_aitutor_kc_question', [
+            'kcid' => $kcid,
+            'questionid' => $q1->id,
+        ]);
+
+        $practice = $quizgen->create_instance([
+            'course' => $course->id,
+            'name' => 'Luyện tập – Số nguyên tố',
+            'grade' => 10,
+            'sumgrades' => 1,
+        ]);
+        quiz_add_quiz_question($q1->id, $practice, 0, 1);
+
+        $now = time();
+        $this->setUser($alice);
+        $attempt = $quizgen->create_attempt($practice->id, $alice->id);
+        $quizgen->submit_responses($attempt->id, [1 => 'wrong'], false, false);
+        \mod_quiz\quiz_attempt::create($attempt->id)->process_finish($now - 30, false);
+        $this->setAdminUser();
+
+        $agentpayload = [
+            (string) $alice->id => [
+                'tutor_turns' => 3,
+                'tutor_sessions' => 1,
+                'max_hint_level' => 3,
+                'answer_seeking_blocked' => 0,
+                'last_tutor_at' => $now,
+                'avg_mastery_pct' => 42.0,
+                'weak_kc_count' => 1,
+                'mastery_items' => [
+                    [
+                        'kc_code' => 'G9.C1.L3.K1',
+                        'mastery_pct' => 42.0,
+                        'attempts' => 3,
+                        'correct' => 1,
+                        'trend_7d' => -8.0,
+                    ],
+                ],
+                'open_misconceptions' => [
+                    ['kc_code' => 'G9.C1.L3.K1', 'content' => 'Cho rằng số 1 là số nguyên tố'],
+                ],
+                'recent_sessions' => [],
+            ],
+        ];
+
+        $gaps = course_report::build_knowledge_gaps((int) $course->id, static fn(): array => $agentpayload);
+        $this->assertSame(1, $gaps['summary']['students_with_gaps']);
+        $this->assertSame(1, $gaps['summary']['urgent_count']);
+        $alicegap = $gaps['students'][(int) $alice->id];
+        $this->assertSame('VS083819', $alicegap['code']);
+        $this->assertSame('urgent', $alicegap['level']);
+        $this->assertStringContainsString('Nhận biết số nguyên tố', implode(' ', $alicegap['weak_items']));
+        $this->assertStringContainsString('Số nguyên tố', $alicegap['recommendation']);
+        $this->assertSame('no_data', $gaps['students'][(int) $bob->id]['level']);
+
+        escalation::record(
+            ['courseid' => (int) $course->id, 'userid' => (int) $bob->id, 'reason' => 'repeated_struggle'],
+            'high',
+            '=CMD Cần hỗ trợ bài số nguyên tố',
+            'Em không hiểu vì sao sai',
+            (int) $practice->cmid,
+            'req_report_tab_test_01',
+            $now,
+            'tool',
+            $now
+        );
+        $alerts = course_report::build_escalations((int) $course->id);
+        $this->assertSame(1, $alerts['summary']['open_count']);
+        $this->assertSame(1, $alerts['summary']['high_open_count']);
+        $this->assertSame('VS084413', $alerts['items'][0]['code']);
+
+        $gapscsv = course_report::export_tab_csv('gaps', $gaps);
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $gapscsv);
+        $this->assertStringContainsString('VS083819', $gapscsv);
+        $this->assertStringNotContainsString(",=EVIL", $gapscsv);
+
+        $alertstable = course_report::export_table('alerts', $alerts);
+        $this->assertCount(1, $alertstable['rows']);
+        $this->assertStringStartsWith("'=CMD", $alertstable['rows'][0]['summary']);
+    }
+
+    /**
+     * Course secondary navigation points Reports to reports.php and removes overflow clutter tabs.
+     */
+    public function test_secondary_navigation_points_to_report_hub_without_overflow(): void {
+        global $CFG;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $teacher = $generator->create_and_enrol($course, 'teacher');
+        $student = $generator->create_and_enrol($course, 'student');
+
+        $this->setUser($teacher);
+        $page = new moodle_page();
+        $page->set_course($course);
+        $page->set_context(context_course::instance($course->id));
+        $page->set_url(new moodle_url($CFG->wwwroot . '/course/view.php', ['id' => $course->id]));
+        $page->set_pagelayout('course');
+
+        $sec = new secondary($page);
+        $sec->initialise();
+        $reportsnode = $sec->get('coursereports');
+        $this->assertNotNull($reportsnode);
+        $this->assertStringContainsString('/local/aitutor/reports.php', $reportsnode->action->out(false));
+        $this->assertNull($sec->get('badgesview'));
+        $this->assertNull($sec->get('competencies'));
+        $this->assertLessThanOrEqual(5, $sec->children->count());
+
+        $this->setUser($student);
+        $spage = new moodle_page();
+        $spage->set_course($course);
+        $spage->set_context(context_course::instance($course->id));
+        $spage->set_url(new moodle_url($CFG->wwwroot . '/course/view.php', ['id' => $course->id]));
+        $spage->set_pagelayout('course');
+        $ssec = new secondary($spage);
+        $ssec->initialise();
+        $this->assertNull($ssec->get('coursereports'));
     }
 }

@@ -25,6 +25,7 @@
 namespace local_aitutor\local;
 
 use context_course;
+use core\dataformat;
 use curl;
 use moodle_exception;
 use stdClass;
@@ -240,6 +241,7 @@ final class course_report {
 
             $rows[$uid] = [
                 'userid' => $uid,
+                'code' => $student['code'],
                 'fullname' => $student['fullname'],
                 'username' => $student['username'],
                 'last_activity' => $lastactivity,
@@ -379,6 +381,433 @@ final class course_report {
     }
 
     /**
+     * Synthesize per-student knowledge gaps across AI Tutor KC mastery, misconceptions, and quiz mistakes.
+     *
+     * @param int $courseid Course ID.
+     * @param callable|null $agentfetcher Optional custom fetcher for tests.
+     * @return array Knowledge-gap summary, class hotspots, and per-student rows.
+     */
+    public static function build_knowledge_gaps(int $courseid, ?callable $agentfetcher = null): array {
+        $base = self::build($courseid, $agentfetcher);
+        $kcmeta = self::kc_catalog($courseid);
+        $quizgaps = self::quiz_question_gaps($courseid, array_keys($base['students']), $kcmeta);
+
+        $classcounts = [];
+        $studentrows = [];
+        $withgaps = 0;
+        $urgentcount = 0;
+        $totalgaps = 0;
+
+        foreach ($base['students'] as $uid => $student) {
+            $weakmap = [];
+            $reasons = [];
+            $lessons = [];
+
+            foreach ($student['mastery_items'] as $item) {
+                $pct = (float) ($item['mastery_pct'] ?? 0.0);
+                if ($pct >= 70.0) {
+                    continue;
+                }
+                $code = (string) ($item['kc_code'] ?? '');
+                if ($code === '') {
+                    continue;
+                }
+                $info = $kcmeta['by_code'][$code] ?? null;
+                $label = $info ? $info['name'] : $code;
+                $weakmap[$code] = [
+                    'code' => $code,
+                    'name' => $label,
+                    'lesson' => $info['lesson_title'] ?? '',
+                    'detail' => $label . ' (' . $code . ': ' . str_replace('.', ',', number_format($pct, 0)) . '%)',
+                    'critical' => $pct < 50.0,
+                ];
+                if (!empty($info['lesson_title'])) {
+                    $lessons[$info['lesson_title']] = true;
+                }
+            }
+
+            foreach ($student['open_misconceptions'] as $mis) {
+                $code = trim((string) ($mis['kc_code'] ?? ''));
+                $text = trim((string) ($mis['content'] ?? ''));
+                if ($text !== '') {
+                    $info = $code !== '' ? ($kcmeta['by_code'][$code] ?? null) : null;
+                    $prefix = $info ? ($info['name'] . ': ') : ($code !== '' ? ($code . ': ') : '');
+                    $reasons[] = $prefix . $text;
+                    if (!empty($info['lesson_title'])) {
+                        $lessons[$info['lesson_title']] = true;
+                    }
+                }
+                if ($code !== '' && !isset($weakmap[$code])) {
+                    $info = $kcmeta['by_code'][$code] ?? null;
+                    $label = $info ? $info['name'] : $code;
+                    $weakmap[$code] = [
+                        'code' => $code,
+                        'name' => $label,
+                        'lesson' => $info['lesson_title'] ?? '',
+                        'detail' => $label . ' (' . $code . ')',
+                        'critical' => true,
+                    ];
+                }
+            }
+
+            foreach ($student['recent_sessions'] as $sess) {
+                foreach (($sess['topics'] ?? []) as $topic) {
+                    $level = (string) ($topic['understanding'] ?? '');
+                    $code = trim((string) ($topic['kc_code'] ?? ''));
+                    if (!in_array($level, ['not_yet', 'partial'], true) || $code === '') {
+                        continue;
+                    }
+                    $info = $kcmeta['by_code'][$code] ?? null;
+                    $label = $info ? $info['name'] : $code;
+                    if (!isset($weakmap[$code])) {
+                        $weakmap[$code] = [
+                            'code' => $code,
+                            'name' => $label,
+                            'lesson' => $info['lesson_title'] ?? '',
+                            'detail' => $label . ' (' . $code . ')',
+                            'critical' => $level === 'not_yet',
+                        ];
+                    }
+                    if (!empty($topic['asked_about'])) {
+                        $reasons[] = $label . ' — ' . $topic['asked_about'];
+                    }
+                    if (!empty($info['lesson_title'])) {
+                        $lessons[$info['lesson_title']] = true;
+                    }
+                }
+            }
+
+            foreach (($quizgaps[$uid] ?? []) as $qkey => $qgap) {
+                if (!isset($weakmap[$qkey])) {
+                    $weakmap[$qkey] = [
+                        'code' => $qgap['code'],
+                        'name' => $qgap['name'],
+                        'lesson' => $qgap['lesson'],
+                        'detail' => $qgap['name'] . ' ('
+                            . get_string('gaps_wrong_count', 'local_aitutor', $qgap['wrong']) . ')',
+                        'critical' => $qgap['wrong'] >= 2,
+                    ];
+                }
+                if ($qgap['lesson'] !== '') {
+                    $lessons[$qgap['lesson']] = true;
+                }
+            }
+
+            $reasons = array_values(array_unique($reasons));
+            if (!$reasons && $weakmap) {
+                $first = reset($weakmap);
+                $reasons[] = get_string('gaps_reason_quiz_fallback', 'local_aitutor', $first['name']);
+            }
+
+            $hascritical = !empty($student['open_misconceptions'])
+                || ($student['practice_accuracy_pct'] !== null && $student['practice_accuracy_pct'] < 50.0)
+                || ($student['exam_score_10'] !== null && $student['exam_score_10'] < 5.0);
+            foreach ($weakmap as $witem) {
+                if ($witem['critical']) {
+                    $hascritical = true;
+                }
+                $ckey = $witem['code'] !== '' ? $witem['code'] : $witem['name'];
+                if (!isset($classcounts[$ckey])) {
+                    $classcounts[$ckey] = [
+                        'code' => $witem['code'],
+                        'name' => $witem['name'],
+                        'lesson' => $witem['lesson'],
+                        'student_count' => 0,
+                    ];
+                }
+                $classcounts[$ckey]['student_count']++;
+            }
+
+            $hasactivity = $student['practice_attempts'] > 0
+                || $student['exam_status'] === 'finished'
+                || $student['tutor_turns'] > 0
+                || !empty($student['mastery_items']);
+
+            if ($weakmap) {
+                $level = $hascritical ? 'urgent' : 'reinforce';
+                $withgaps++;
+                if ($level === 'urgent') {
+                    $urgentcount++;
+                }
+                $totalgaps += count($weakmap);
+                $lessonlist = implode(', ', array_slice(array_keys($lessons), 0, 3));
+                $recommendation = $lessonlist !== ''
+                    ? get_string('gaps_rec_review_lessons', 'local_aitutor', $lessonlist)
+                    : get_string('gaps_rec_practice_tutor', 'local_aitutor');
+            } else if ($hasactivity) {
+                $level = 'mastered';
+                $recommendation = get_string('gaps_rec_mastered', 'local_aitutor');
+            } else {
+                $level = 'no_data';
+                $recommendation = get_string('gaps_rec_no_data', 'local_aitutor');
+            }
+
+            $studentrows[$uid] = [
+                'userid' => $uid,
+                'code' => $student['code'],
+                'fullname' => $student['fullname'],
+                'username' => $student['username'],
+                'level' => $level,
+                'gap_count' => count($weakmap),
+                'weak_items' => array_values(array_map(fn($w) => $w['detail'], $weakmap)),
+                'misconceptions' => $reasons,
+                'recommendation' => $recommendation,
+            ];
+        }
+
+        usort($classcounts, static function (array $a, array $b): int {
+            return ($b['student_count'] <=> $a['student_count']) ?: strcmp($a['name'], $b['name']);
+        });
+        $top = $classcounts[0] ?? null;
+        $toplabel = $top
+            ? ($top['name'] . ' (' . $top['student_count'] . ' HS)')
+            : get_string('gaps_none_detected', 'local_aitutor');
+
+        return [
+            'courseid' => $base['courseid'],
+            'coursename' => $base['coursename'],
+            'agent_available' => $base['agent_available'],
+            'summary' => [
+                'student_count' => $base['summary']['student_count'],
+                'students_with_gaps' => $withgaps,
+                'urgent_count' => $urgentcount,
+                'total_gaps' => $totalgaps,
+                'top_gap_label' => $toplabel,
+            ],
+            'class_gaps' => array_slice($classcounts, 0, 8),
+            'students' => $studentrows,
+        ];
+    }
+
+    /**
+     * Build structured AI Tutor escalation rows and summary metrics for a course.
+     *
+     * @param int $courseid Course ID.
+     * @return array Escalation KPI summary and ordered records.
+     */
+    public static function build_escalations(int $courseid): array {
+        global $DB;
+
+        $course = get_course($courseid);
+        $modinfo = get_fast_modinfo($course);
+        $records = $DB->get_records(
+            'local_aitutor_escalation',
+            ['courseid' => $courseid],
+            'timemodified DESC, id DESC'
+        );
+
+        $opencount = 0;
+        $highopen = 0;
+        $ackcount = 0;
+        $items = [];
+
+        foreach ($records as $record) {
+            if ($record->status === 'open') {
+                $opencount++;
+                if ($record->urgency === 'high') {
+                    $highopen++;
+                }
+            } else {
+                $ackcount++;
+            }
+
+            $user = $DB->get_record('user', ['id' => $record->userid]);
+            $code = $user
+                ? strtoupper(trim((string) ($user->idnumber !== '' ? $user->idnumber : $user->username)))
+                : '—';
+            $studentname = $user ? fullname($user) : get_string('unknownuser');
+            $activity = $modinfo->get_cms()[$record->cmid]->name ?? '';
+            $events = $DB->get_records(
+                'local_aitutor_escalation_event',
+                ['escalationid' => $record->id],
+                'timecreated ASC, id ASC'
+            );
+            $timeline = [];
+            foreach ($events as $ev) {
+                $timeline[] = [
+                    'id' => (int) $ev->id,
+                    'timecreated' => (int) $ev->timecreated,
+                    'excerpt' => (string) $ev->excerpt,
+                ];
+            }
+
+            $items[] = [
+                'id' => (int) $record->id,
+                'userid' => (int) $record->userid,
+                'code' => $code,
+                'student' => $studentname,
+                'activity' => $activity !== '' ? format_string($activity) : get_string('escalation_noactivity', 'local_aitutor'),
+                'reason' => (string) $record->reason,
+                'reason_label' => get_string('escalation_reason_' . $record->reason, 'local_aitutor'),
+                'urgency' => (string) $record->urgency,
+                'urgency_label' => get_string('escalation_urgency_' . $record->urgency, 'local_aitutor'),
+                'status' => (string) $record->status,
+                'status_label' => get_string('escalation_status_' . $record->status, 'local_aitutor'),
+                'summary' => (string) $record->summary,
+                'timemodified' => (int) $record->timemodified,
+                'latest_event_id' => $events ? (int) max(array_keys($events)) : 0,
+                'events' => $timeline,
+            ];
+        }
+
+        return [
+            'courseid' => (int) $course->id,
+            'coursename' => format_string($course->fullname),
+            'summary' => [
+                'open_count' => $opencount,
+                'high_open_count' => $highopen,
+                'acknowledged_count' => $ackcount,
+                'total_count' => count($items),
+            ],
+            'items' => $items,
+        ];
+    }
+
+    /**
+     * Build sanitized spreadsheet columns and rows for any of the 3 peer report tabs.
+     *
+     * @param string $tab Report tab identifier (results, gaps, alerts).
+     * @param array $payload Tab report payload.
+     * @return array Associative columns map and list of associative row maps.
+     */
+    public static function export_table(string $tab, array $payload): array {
+        if ($tab === 'gaps') {
+            $columns = [
+                'code' => get_string('report_col_code', 'local_aitutor'),
+                'student' => get_string('report_col_student', 'local_aitutor'),
+                'level' => get_string('gaps_col_level', 'local_aitutor'),
+                'gaps' => get_string('gaps_col_topics', 'local_aitutor'),
+                'misconceptions' => get_string('gaps_col_misconceptions', 'local_aitutor'),
+                'recommendation' => get_string('gaps_col_recommendation', 'local_aitutor'),
+            ];
+            $rows = [];
+            foreach ($payload['students'] as $st) {
+                $rows[] = [
+                    'code' => self::safe_csv_cell($st['code']),
+                    'student' => self::safe_csv_cell($st['fullname']),
+                    'level' => self::safe_csv_cell(get_string('gaps_level_' . $st['level'], 'local_aitutor')),
+                    'gaps' => self::safe_csv_cell($st['weak_items'] ? implode('; ', $st['weak_items']) : '—'),
+                    'misconceptions' => self::safe_csv_cell($st['misconceptions'] ? implode('; ', $st['misconceptions']) : '—'),
+                    'recommendation' => self::safe_csv_cell($st['recommendation']),
+                ];
+            }
+            return ['columns' => $columns, 'rows' => $rows];
+        }
+
+        if ($tab === 'alerts') {
+            $columns = [
+                'time' => get_string('alerts_col_time', 'local_aitutor'),
+                'code' => get_string('report_col_code', 'local_aitutor'),
+                'student' => get_string('report_col_student', 'local_aitutor'),
+                'activity' => get_string('alerts_col_activity', 'local_aitutor'),
+                'urgency' => get_string('alerts_col_urgency', 'local_aitutor'),
+                'reason' => get_string('alerts_col_reason', 'local_aitutor'),
+                'summary' => get_string('alerts_col_summary', 'local_aitutor'),
+                'status' => get_string('alerts_col_status', 'local_aitutor'),
+            ];
+            $rows = [];
+            foreach ($payload['items'] as $item) {
+                $rows[] = [
+                    'time' => self::safe_csv_cell(userdate($item['timemodified'])),
+                    'code' => self::safe_csv_cell($item['code']),
+                    'student' => self::safe_csv_cell($item['student']),
+                    'activity' => self::safe_csv_cell($item['activity']),
+                    'urgency' => self::safe_csv_cell($item['urgency_label']),
+                    'reason' => self::safe_csv_cell($item['reason_label']),
+                    'summary' => self::safe_csv_cell($item['summary']),
+                    'status' => self::safe_csv_cell($item['status_label']),
+                ];
+            }
+            return ['columns' => $columns, 'rows' => $rows];
+        }
+
+        $columns = [
+            'code' => get_string('report_col_code', 'local_aitutor'),
+            'student' => get_string('report_col_student', 'local_aitutor'),
+            'reading' => get_string('report_col_reading', 'local_aitutor'),
+            'practice_done' => get_string('report_col_practice_done', 'local_aitutor'),
+            'practice_attempts' => get_string('report_col_practice_attempts', 'local_aitutor'),
+            'practice_accuracy' => get_string('report_col_practice_accuracy', 'local_aitutor'),
+            'exam_status' => get_string('report_col_exam_status', 'local_aitutor'),
+            'exam_score' => get_string('report_col_exam_score', 'local_aitutor'),
+            'tutor_turns' => get_string('report_col_tutor_turns', 'local_aitutor'),
+            'mastery' => get_string('report_col_mastery', 'local_aitutor'),
+            'alerts' => get_string('report_col_alerts', 'local_aitutor'),
+        ];
+        $rows = [];
+        foreach ($payload['students'] as $st) {
+            $reading = $st['read_pct'] !== null
+                ? $st['chapters_read'] . '/' . $st['total_chapters'] . ' (' . $st['read_pct'] . '%)'
+                : '0/0';
+            $accuracy = $st['practice_accuracy_pct'] !== null ? ($st['practice_accuracy_pct'] . '%') : '-';
+            $examscore = $st['exam_score_10'] !== null
+                ? number_format((float) $st['exam_score_10'], 2, '.', '')
+                : '-';
+            $tutor = $payload['agent_available'] ? (string) $st['tutor_turns'] : '-';
+            $mastery = ($payload['agent_available'] && $st['avg_mastery_pct'] !== null)
+                ? ($st['avg_mastery_pct'] . '%')
+                : '-';
+
+            $rows[] = [
+                'code' => self::safe_csv_cell($st['code']),
+                'student' => self::safe_csv_cell($st['fullname']),
+                'reading' => $reading,
+                'practice_done' => $st['practice_quizzes_done'] . '/' . $st['total_practice_quizzes'],
+                'practice_attempts' => (string) $st['practice_attempts'],
+                'practice_accuracy' => $accuracy,
+                'exam_status' => self::safe_csv_cell(get_string('report_exam_' . $st['exam_status'], 'local_aitutor')),
+                'exam_score' => $examscore,
+                'tutor_turns' => $tutor,
+                'mastery' => $mastery,
+                'alerts' => (string) $st['escalations_open'],
+            ];
+        }
+        return ['columns' => $columns, 'rows' => $rows];
+    }
+
+    /**
+     * Format any report tab table as a UTF-8 BOM CSV string.
+     *
+     * @param string $tab Report tab identifier.
+     * @param array $payload Tab report payload.
+     * @return string UTF-8 BOM CSV bytes.
+     */
+    public static function export_tab_csv(string $tab, array $payload): string {
+        $table = self::export_table($tab, $payload);
+        $handle = fopen('php://temp', 'r+');
+        fwrite($handle, "\xEF\xBB\xBF");
+        fputcsv($handle, array_map([self::class, 'safe_csv_cell'], array_values($table['columns'])));
+        foreach ($table['rows'] as $row) {
+            fputcsv($handle, array_values($row));
+        }
+        rewind($handle);
+        $csv = (string) stream_get_contents($handle);
+        fclose($handle);
+        return $csv;
+    }
+
+    /**
+     * Stream a report tab download as either UTF-8 BOM CSV or native Excel (.xlsx).
+     *
+     * @param string $format Export format ('csv' or 'xlsx').
+     * @param string $tab Report tab identifier.
+     * @param int $courseid Course ID.
+     * @param array $payload Tab report payload.
+     */
+    public static function send_export(string $format, string $tab, int $courseid, array $payload): void {
+        $basename = 'vcs-' . $tab . '-course-' . $courseid . '-' . date('Ymd-His');
+        if ($format === 'xlsx') {
+            $table = self::export_table($tab, $payload);
+            dataformat::download_data($basename, 'excel', $table['columns'], $table['rows']);
+            exit;
+        }
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $basename . '.csv"');
+        echo self::export_tab_csv($tab, $payload);
+        exit;
+    }
+
+    /**
      * Neutralize spreadsheet formula prefixes in exported text cells.
      *
      * @param string $value Raw cell text.
@@ -426,8 +855,10 @@ final class course_report {
             }
             foreach (get_user_roles($context, $user->id, false) as $assignment) {
                 if (isset($studentroles[$assignment->roleid])) {
+                    $idnum = trim((string) ($user->idnumber ?? ''));
                     $students[(int) $user->id] = [
                         'userid' => (int) $user->id,
+                        'code' => strtoupper($idnum !== '' ? $idnum : (string) $user->username),
                         'username' => (string) $user->username,
                         'fullname' => fullname($user),
                         'last_access' => (int) ($lastaccess[$user->id]->timeaccess ?? 0),
@@ -790,5 +1221,123 @@ final class course_report {
             ];
         }
         return $items;
+    }
+
+    /**
+     * Load Vietnamese KC names, lesson titles, and question-to-KC links for a course.
+     *
+     * @param int $courseid Course ID.
+     * @return array Maps keyed by KC code and Moodle question ID.
+     */
+    private static function kc_catalog(int $courseid): array {
+        global $DB;
+
+        $lessontitles = [];
+        $lrows = $DB->get_records(
+            'local_aitutor_lesson_map',
+            ['courseid' => $courseid, 'anchor' => ''],
+            'id ASC',
+            'id, lessonid, title'
+        );
+        foreach ($lrows as $lr) {
+            if ($lr->lessonid !== '' && !isset($lessontitles[$lr->lessonid])) {
+                $lessontitles[$lr->lessonid] = format_string($lr->title);
+            }
+        }
+
+        $bycode = [];
+        $byid = [];
+        $kcrows = $DB->get_records('local_aitutor_kc', ['courseid' => $courseid], 'sortorder ASC, id ASC');
+        foreach ($kcrows as $kc) {
+            $lesson = ($kc->lessonid && isset($lessontitles[$kc->lessonid]))
+                ? $lessontitles[$kc->lessonid]
+                : '';
+            $meta = [
+                'id' => (int) $kc->id,
+                'code' => (string) $kc->code,
+                'name' => format_string($kc->name),
+                'lesson_title' => $lesson,
+            ];
+            $bycode[$kc->code] = $meta;
+            $byid[(int) $kc->id] = $meta;
+        }
+
+        $byquestion = [];
+        if ($byid) {
+            [$insql, $params] = $DB->get_in_or_equal(array_keys($byid), SQL_PARAMS_NAMED);
+            $qlinks = $DB->get_records_select('local_aitutor_kc_question', "kcid {$insql}", $params);
+            foreach ($qlinks as $ql) {
+                $kcid = (int) $ql->kcid;
+                $qid = (int) $ql->questionid;
+                if (isset($byid[$kcid])) {
+                    $byquestion[$qid][] = $byid[$kcid];
+                }
+            }
+        }
+
+        return [
+            'by_code' => $bycode,
+            'by_question' => $byquestion,
+        ];
+    }
+
+    /**
+     * Collect missed quiz and exam questions per student and map them to KCs or quiz topics.
+     *
+     * @param int $courseid Course ID.
+     * @param array $studentids Enrolled student user IDs.
+     * @param array $kcmeta Output of kc_catalog().
+     * @return array Map of userid => gap key => missed count and label metadata.
+     */
+    private static function quiz_question_gaps(int $courseid, array $studentids, array $kcmeta): array {
+        global $DB;
+
+        if (!$studentids) {
+            return [];
+        }
+        $studentset = array_fill_keys(array_map('intval', $studentids), true);
+        $sql = "SELECT qa.id, a.userid, q.id AS quizid, q.name AS quizname, qa.questionid, s.fraction
+                  FROM {quiz_attempts} a
+                  JOIN {quiz} q ON q.id = a.quiz
+                  JOIN {question_attempts} qa ON qa.questionusageid = a.uniqueid
+                  JOIN {question_attempt_steps} s ON s.questionattemptid = qa.id
+                 WHERE q.course = :courseid AND a.preview = 0 AND a.state = 'finished'
+                   AND s.fraction IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM {question_attempt_steps} newer
+                        WHERE newer.questionattemptid = qa.id AND newer.fraction IS NOT NULL
+                          AND newer.sequencenumber > s.sequencenumber
+                   )";
+
+        $gaps = [];
+        foreach ($DB->get_records_sql($sql, ['courseid' => $courseid]) as $row) {
+            $uid = (int) $row->userid;
+            if (!isset($studentset[$uid]) || (float) $row->fraction >= 0.999) {
+                continue;
+            }
+            $qid = (int) $row->questionid;
+            $linked = $kcmeta['by_question'][$qid] ?? [];
+            if ($linked) {
+                foreach ($linked as $kc) {
+                    $key = $kc['code'];
+                    $gaps[$uid][$key]['code'] = $kc['code'];
+                    $gaps[$uid][$key]['name'] = $kc['name'];
+                    $gaps[$uid][$key]['lesson'] = $kc['lesson_title'] !== ''
+                        ? $kc['lesson_title']
+                        : format_string($row->quizname);
+                    $gaps[$uid][$key]['wrong'] = ($gaps[$uid][$key]['wrong'] ?? 0) + 1;
+                }
+            } else {
+                $topic = preg_replace('/^Luyện tập\s*[–-]\s*/u', '', format_string($row->quizname));
+                $key = 'quiz_' . (int) $row->quizid;
+                $gaps[$uid][$key]['code'] = '';
+                $gaps[$uid][$key]['name'] = $topic;
+                $gaps[$uid][$key]['lesson'] = $topic;
+                $gaps[$uid][$key]['wrong'] = ($gaps[$uid][$key]['wrong'] ?? 0) + 1;
+            }
+        }
+
+        return $gaps;
     }
 }
