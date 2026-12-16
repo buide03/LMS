@@ -30,9 +30,9 @@
             aria-expanded="false" aria-controls="local-aitutor-panel" data-action="open">
         {{#str}}pluginname, local_aitutor{{/str}}
     </button>
-    <section class="card shadow" id="local-aitutor-panel" aria-labelledby="local-aitutor-title" hidden>
+    <section class="card" id="local-aitutor-panel" aria-labelledby="local-aitutor-title" hidden>
         <div class="card-header d-flex align-items-center justify-content-between">
-            <h2 class="h5 mb-0" id="local-aitutor-title">{{#str}}pluginname, local_aitutor{{/str}}</h2>
+            <h2 class="h6 mb-0" id="local-aitutor-title">{{#str}}pluginname, local_aitutor{{/str}}</h2>
             <button type="button" class="close" data-action="close" aria-label="{{#str}}chat_close, local_aitutor{{/str}}">
                 <span aria-hidden="true">&times;</span>
             </button>
@@ -40,12 +40,14 @@
         <div class="card-body overflow-auto local-aitutor-messages" data-region="messages"
              role="log" aria-live="off" aria-labelledby="local-aitutor-title"></div>
         <form class="card-footer" data-region="form">
-            <p class="small mb-2">{{#str}}chat_memory_notice, local_aitutor{{/str}}</p>
             <p class="small mb-2" data-region="status" role="status"></p>
             <label class="sr-only" for="local-aitutor-message">{{#str}}chat_message, local_aitutor{{/str}}</label>
-            <textarea class="form-control mb-2" id="local-aitutor-message" name="message" rows="2" maxlength="2000"
-                      required placeholder="{{#str}}chat_message, local_aitutor{{/str}}"></textarea>
-            <button type="submit" class="btn btn-primary">{{#str}}chat_send, local_aitutor{{/str}}</button>
+            <div class="local-aitutor-compose">
+                <textarea class="form-control" id="local-aitutor-message" name="message" rows="2" maxlength="2000"
+                          required placeholder="{{#str}}chat_message, local_aitutor{{/str}}"></textarea>
+                <button type="submit" class="btn btn-primary">{{#str}}chat_send, local_aitutor{{/str}}</button>
+            </div>
+            <p class="local-aitutor-notice mb-0">{{#str}}chat_memory_notice, local_aitutor{{/str}}</p>
         </form>
     </section>
 </div>

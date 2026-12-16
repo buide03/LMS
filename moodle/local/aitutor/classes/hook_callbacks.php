@@ -190,8 +190,6 @@ class hook_callbacks {
                 $page->requires->js_call_amd('local_aitutor/course_teacher_bar', 'init');
                 $hook->add_html($hook->renderer->render_from_template('local_aitutor/course_teacher_bar', [
                     'createurl' => (new moodle_url('/local/aitutor/create_quiz.php', ['id' => $courseid]))->out(false),
-                    'reportsurl' => (new moodle_url('/local/aitutor/reports.php', ['id' => $courseid]))->out(false),
-                    'canreports' => course_report::can_view($coursecontext),
                 ]));
             }
             return;

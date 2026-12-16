@@ -36,7 +36,6 @@ teacher_quiz_creator::require_create($context);
 
 $pageurl = new moodle_url('/local/aitutor/create_quiz.php', ['id' => $id]);
 $courseurl = new moodle_url('/course/view.php', ['id' => $id]);
-$reportsurl = new moodle_url('/local/aitutor/reports.php', ['id' => $id]);
 
 $PAGE->set_url($pageurl);
 $PAGE->set_title(get_string('quizgen_title', 'local_aitutor'));
@@ -173,18 +172,12 @@ if (data_submitted() && $action === 'extract') {
 
 echo $OUTPUT->header();
 
-echo html_writer::start_div('aitutor-quizgen-wrap');
-echo html_writer::start_div('d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2');
-echo html_writer::div(
-    html_writer::link($courseurl, '← ' . s(get_string('quizgen_back_course', 'local_aitutor')), ['class' => 'mr-3'])
-    . ' · '
-    . html_writer::link($reportsurl, '📊 ' . s(get_string('report_title', 'local_aitutor')), ['class' => 'ml-2']),
-    'small font-weight-bold'
-);
-echo html_writer::end_div();
-
-echo $OUTPUT->heading(get_string('quizgen_heading', 'local_aitutor'), 2);
-echo html_writer::tag('p', s(get_string('quizgen_subheading', 'local_aitutor')), ['class' => 'text-muted mb-4']);
+echo html_writer::start_div('aitutor-quizgen');
+echo html_writer::link($courseurl, '← ' . s(get_string('quizgen_back_course', 'local_aitutor')), [
+    'class' => 'aitutor-back-link',
+]);
+echo $OUTPUT->heading(get_string('quizgen_heading', 'local_aitutor'), 3);
+echo html_writer::tag('p', s(get_string('quizgen_subheading', 'local_aitutor')), ['class' => 'aitutor-lead']);
 
 if ($error !== '') {
     echo $OUTPUT->notification($error, 'error');
@@ -194,9 +187,9 @@ if ($step === 'done' && $created !== null) {
     $quizviewurl = new moodle_url('/mod/quiz/view.php', ['id' => $created['cmid']]);
     $modelabel = get_string('quizgen_mode_' . $created['mode'] . '_title', 'local_aitutor');
 
-    echo html_writer::start_div('aitutor-quizgen-success p-4 mb-4');
-    echo html_writer::tag('div', '✅ ' . s(get_string('quizgen_success_heading', 'local_aitutor')), [
-        'class' => 'h4 font-weight-bold text-success mb-2',
+    echo html_writer::start_div('aitutor-panel aitutor-quizgen-success');
+    echo html_writer::tag('h4', s(get_string('quizgen_success_heading', 'local_aitutor')), [
+        'class' => 'aitutor-panel__title',
     ]);
     echo html_writer::tag(
         'p',
@@ -207,14 +200,11 @@ if ($step === 'done' && $created !== null) {
         ])),
         ['class' => 'mb-3']
     );
-    echo html_writer::start_div('d-flex flex-wrap gap-2');
-    echo html_writer::link($quizviewurl, '👁 ' . s(get_string('quizgen_open_quiz', 'local_aitutor')), [
-        'class' => 'btn btn-primary font-weight-bold',
+    echo html_writer::start_div('aitutor-actions');
+    echo html_writer::link($quizviewurl, s(get_string('quizgen_open_quiz', 'local_aitutor')), [
+        'class' => 'btn btn-primary',
     ]);
-    echo html_writer::link($reportsurl, '📊 ' . s(get_string('quizgen_open_reports', 'local_aitutor')), [
-        'class' => 'btn btn-outline-primary font-weight-bold',
-    ]);
-    echo html_writer::link($pageurl, '➕ ' . s(get_string('quizgen_create_another', 'local_aitutor')), [
+    echo html_writer::link($pageurl, s(get_string('quizgen_create_another', 'local_aitutor')), [
         'class' => 'btn btn-outline-secondary',
     ]);
     echo html_writer::end_div();
@@ -228,16 +218,16 @@ if ($step === 'done' && $created !== null) {
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'sesskey', 'value' => sesskey()]);
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'action', 'value' => 'publish']);
 
-    echo html_writer::start_div('aitutor-quizgen-card p-4 mb-4');
-    echo html_writer::tag('h4', '1. ' . s(get_string('quizgen_settings_heading', 'local_aitutor')), [
-        'class' => 'h5 font-weight-bold mb-3',
+    echo html_writer::start_div('aitutor-panel');
+    echo html_writer::tag('h4', s(get_string('quizgen_settings_heading', 'local_aitutor')), [
+        'class' => 'aitutor-panel__title',
     ]);
 
     echo html_writer::start_div('row');
     echo html_writer::start_div('col-md-6 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_name', 'local_aitutor')), [
         'for' => 'id_quiz_name',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'text',
@@ -253,7 +243,7 @@ if ($step === 'done' && $created !== null) {
     echo html_writer::start_div('col-md-6 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_mode', 'local_aitutor')), [
         'for' => 'id_quiz_mode',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::select(
         [
@@ -272,7 +262,7 @@ if ($step === 'done' && $created !== null) {
     echo html_writer::start_div('col-md-6 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_section', 'local_aitutor')), [
         'for' => 'id_quiz_section',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::select($sections, 'quiz_section', $sectionno, false, [
         'id' => 'id_quiz_section',
@@ -283,7 +273,7 @@ if ($step === 'done' && $created !== null) {
     echo html_writer::start_div('col-md-3 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_timelimit', 'local_aitutor')), [
         'for' => 'id_timelimit_minutes',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'number',
@@ -299,7 +289,7 @@ if ($step === 'done' && $created !== null) {
     echo html_writer::start_div('col-md-3 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_attempts', 'local_aitutor')), [
         'for' => 'id_max_attempts',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'number',
@@ -330,16 +320,16 @@ if ($step === 'done' && $created !== null) {
         'hard' => get_string('quizgen_diff_hard', 'local_aitutor'),
     ];
 
-    echo html_writer::start_div('d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2');
+    echo html_writer::start_div('aitutor-section-bar');
     echo html_writer::tag(
         'h4',
-        '2. ' . s(get_string('quizgen_review_heading', 'local_aitutor', count($draftquestions))),
-        ['class' => 'h5 font-weight-bold mb-0']
+        s(get_string('quizgen_review_heading', 'local_aitutor', count($draftquestions))),
+        ['class' => 'aitutor-panel__title mb-0']
     );
-    echo html_writer::tag('button', '➕ ' . s(get_string('quizgen_add_question', 'local_aitutor')), [
+    echo html_writer::tag('button', s(get_string('quizgen_add_question', 'local_aitutor')), [
         'type' => 'button',
         'id' => 'local-aitutor-add-question-btn',
-        'class' => 'btn btn-outline-primary btn-sm font-weight-bold',
+        'class' => 'btn btn-outline-secondary btn-sm',
     ]);
     echo html_writer::end_div();
 
@@ -353,7 +343,7 @@ if ($step === 'done' && $created !== null) {
             ['context' => $context, 'noclean' => false]
         );
 
-        echo html_writer::start_div('aitutor-quizgen-qcard p-3 mb-3', [
+        echo html_writer::start_div('aitutor-quizgen-qcard', [
             'data-region' => 'quizgen-qcard',
             'data-index' => (string) $idx,
         ]);
@@ -374,7 +364,7 @@ if ($step === 'done' && $created !== null) {
             . html_writer::tag(
                 'label',
                 s(get_string('quizgen_question_num', 'local_aitutor', $qnum)),
-                ['for' => "id_q_{$idx}_inc", 'class' => 'font-weight-bold mb-0 h6']
+                ['for' => "id_q_{$idx}_inc", 'class' => 'aitutor-qnum mb-0']
             ),
             'd-flex align-items-center'
         );
@@ -397,7 +387,7 @@ if ($step === 'done' && $created !== null) {
 
         echo html_writer::start_div('mb-2');
         echo html_writer::tag('label', s(get_string('quizgen_field_stem', 'local_aitutor')), [
-            'class' => 'small font-weight-bold text-muted mb-1',
+            'class' => 'aitutor-field-label',
         ]);
         echo html_writer::tag('textarea', s($q['stem']), [
             'name' => "questions[{$idx}][stem]",
@@ -414,7 +404,7 @@ if ($step === 'done' && $created !== null) {
         echo html_writer::start_div('row w-100 mx-0');
         foreach (['A', 'B', 'C', 'D'] as $ckey) {
             echo html_writer::start_div('col-md-6 mb-2');
-            echo html_writer::tag('label', s($ckey . '.'), ['class' => 'small font-weight-bold mb-1']);
+            echo html_writer::tag('label', s($ckey . '.'), ['class' => 'aitutor-field-label']);
             echo html_writer::empty_tag('input', [
                 'type' => 'text',
                 'name' => "questions[{$idx}][choice_{$ckey}]",
@@ -433,7 +423,7 @@ if ($step === 'done' && $created !== null) {
         }
         echo html_writer::start_div('', $answrapattrs);
         echo html_writer::tag('label', s(get_string('quizgen_field_answer', 'local_aitutor')), [
-            'class' => 'small font-weight-bold mb-1',
+            'class' => 'aitutor-field-label',
         ]);
         echo html_writer::empty_tag('input', [
             'type' => 'text',
@@ -450,7 +440,7 @@ if ($step === 'done' && $created !== null) {
         }
         echo html_writer::start_div('', $tolwrapattrs);
         echo html_writer::tag('label', s(get_string('quizgen_field_tolerance', 'local_aitutor')), [
-            'class' => 'small font-weight-bold mb-1',
+            'class' => 'aitutor-field-label',
         ]);
         echo html_writer::empty_tag('input', [
             'type' => 'text',
@@ -462,7 +452,7 @@ if ($step === 'done' && $created !== null) {
 
         echo html_writer::start_div('col-md-5 mb-2');
         echo html_writer::tag('label', s(get_string('quizgen_field_kc', 'local_aitutor')), [
-            'class' => 'small font-weight-bold mb-1',
+            'class' => 'aitutor-field-label',
         ]);
         echo html_writer::select($kcoptions, "questions[{$idx}][kc_code]", $q['kc_code'], false, [
             'class' => 'form-control form-control-sm custom-select',
@@ -472,7 +462,7 @@ if ($step === 'done' && $created !== null) {
 
         echo html_writer::start_div('mb-1');
         echo html_writer::tag('label', s(get_string('quizgen_field_solution', 'local_aitutor')), [
-            'class' => 'small font-weight-bold text-muted mb-1',
+            'class' => 'aitutor-field-label',
         ]);
         echo html_writer::tag('textarea', s($q['solution']), [
             'name' => "questions[{$idx}][solution]",
@@ -485,13 +475,13 @@ if ($step === 'done' && $created !== null) {
     }
     echo html_writer::end_div();
 
-    echo html_writer::start_div('d-flex flex-wrap gap-2 mt-3 mb-5');
-    echo html_writer::tag('button', '✅ ' . s(get_string('quizgen_btn_publish', 'local_aitutor')), [
+    echo html_writer::start_div('aitutor-actions aitutor-actions--sticky');
+    echo html_writer::tag('button', s(get_string('quizgen_btn_publish', 'local_aitutor')), [
         'type' => 'submit',
-        'class' => 'btn btn-success btn-lg font-weight-bold',
+        'class' => 'btn btn-primary',
     ]);
     echo html_writer::link($pageurl, s(get_string('quizgen_btn_reupload', 'local_aitutor')), [
-        'class' => 'btn btn-outline-secondary btn-lg',
+        'class' => 'btn btn-outline-secondary',
     ]);
     echo html_writer::end_div();
     echo html_writer::end_tag('form');
@@ -501,56 +491,15 @@ if ($step === 'done' && $created !== null) {
         'action' => $pageurl->out(false),
         'enctype' => 'multipart/form-data',
         'id' => 'local-aitutor-quizgen-upload-form',
-        'class' => 'aitutor-quizgen-card p-4 mb-4',
+        'class' => 'aitutor-panel',
     ]);
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'sesskey', 'value' => sesskey()]);
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'action', 'value' => 'extract']);
 
-    echo html_writer::start_div('mb-4');
-    echo html_writer::tag('label', '1. ' . s(get_string('quizgen_field_mode', 'local_aitutor')), [
-        'class' => 'font-weight-bold h6 d-block mb-2',
-    ]);
-    echo html_writer::start_div('row');
-
-    $examchecked = $mode === 'exam' ? ['checked' => 'checked'] : [];
-    echo html_writer::start_div('col-md-6 mb-2');
-    echo html_writer::start_tag('label', ['class' => 'aitutor-mode-option d-block p-3 mb-0']);
-    echo html_writer::empty_tag('input', [
-        'type' => 'radio',
-        'name' => 'quiz_mode',
-        'value' => 'exam',
-        'class' => 'mr-2 aitutor-mode-radio',
-    ] + $examchecked);
-    echo html_writer::tag('strong', '🏆 ' . s(get_string('quizgen_mode_exam_title', 'local_aitutor')));
-    echo html_writer::tag('div', s(get_string('quizgen_mode_exam_desc', 'local_aitutor')), [
-        'class' => 'small text-muted mt-1',
-    ]);
-    echo html_writer::end_tag('label');
-    echo html_writer::end_div();
-
-    $pracchecked = $mode === 'practice' ? ['checked' => 'checked'] : [];
-    echo html_writer::start_div('col-md-6 mb-2');
-    echo html_writer::start_tag('label', ['class' => 'aitutor-mode-option d-block p-3 mb-0']);
-    echo html_writer::empty_tag('input', [
-        'type' => 'radio',
-        'name' => 'quiz_mode',
-        'value' => 'practice',
-        'class' => 'mr-2 aitutor-mode-radio',
-    ] + $pracchecked);
-    echo html_writer::tag('strong', '📘 ' . s(get_string('quizgen_mode_practice_title', 'local_aitutor')));
-    echo html_writer::tag('div', s(get_string('quizgen_mode_practice_desc', 'local_aitutor')), [
-        'class' => 'small text-muted mt-1',
-    ]);
-    echo html_writer::end_tag('label');
-    echo html_writer::end_div();
-    echo html_writer::end_div();
-    echo html_writer::end_div();
-
-    echo html_writer::start_div('row');
-    echo html_writer::start_div('col-md-6 mb-3');
-    echo html_writer::tag('label', '2. ' . s(get_string('quizgen_field_file', 'local_aitutor')), [
+    echo html_writer::start_div('mb-2');
+    echo html_writer::tag('label', s(get_string('quizgen_field_file', 'local_aitutor')), [
         'for' => 'id_worksheet_file',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'file',
@@ -559,15 +508,61 @@ if ($step === 'done' && $created !== null) {
         'accept' => '.pdf,.docx,.txt,.md',
         'class' => 'form-control',
     ]);
-    echo html_writer::tag('div', s(get_string('quizgen_file_help', 'local_aitutor')), [
-        'class' => 'small text-muted mt-1',
-    ]);
+    echo html_writer::tag('div', s(get_string('quizgen_file_help', 'local_aitutor')), ['class' => 'aitutor-help']);
     echo html_writer::end_div();
 
+    $pasteattrs = ['class' => 'aitutor-more mb-4'];
+    if (trim($pastedtext) !== '') {
+        $pasteattrs['open'] = 'open';
+    }
+    echo html_writer::start_tag('details', $pasteattrs);
+    echo html_writer::tag('summary', s(get_string('quizgen_field_paste', 'local_aitutor')));
+    echo html_writer::tag('label', s(get_string('quizgen_field_paste', 'local_aitutor')), [
+        'for' => 'id_pasted_text',
+        'class' => 'sr-only',
+    ]);
+    echo html_writer::tag('textarea', s($pastedtext), [
+        'id' => 'id_pasted_text',
+        'name' => 'pasted_text',
+        'rows' => '5',
+        'class' => 'form-control mt-2',
+        'placeholder' => get_string('quizgen_paste_placeholder', 'local_aitutor'),
+    ]);
+    echo html_writer::end_tag('details');
+
+    echo html_writer::start_tag('fieldset', ['class' => 'mb-3']);
+    echo html_writer::tag('legend', s(get_string('quizgen_field_mode', 'local_aitutor')), [
+        'class' => 'aitutor-field-label',
+    ]);
+    echo html_writer::start_div('aitutor-mode-options');
+    foreach (['exam', 'practice'] as $modekey) {
+        $radio = [
+            'type' => 'radio',
+            'name' => 'quiz_mode',
+            'value' => $modekey,
+            'class' => 'aitutor-mode-radio',
+        ];
+        if ($mode === $modekey) {
+            $radio['checked'] = 'checked';
+        }
+        echo html_writer::start_tag('label', ['class' => 'aitutor-mode-option']);
+        echo html_writer::empty_tag('input', $radio);
+        echo html_writer::start_tag('span');
+        echo html_writer::tag('strong', s(get_string('quizgen_mode_' . $modekey . '_title', 'local_aitutor')));
+        echo html_writer::tag('span', s(get_string('quizgen_mode_' . $modekey . '_desc', 'local_aitutor')), [
+            'class' => 'aitutor-help d-block',
+        ]);
+        echo html_writer::end_tag('span');
+        echo html_writer::end_tag('label');
+    }
+    echo html_writer::end_div();
+    echo html_writer::end_tag('fieldset');
+
+    echo html_writer::start_div('row');
     echo html_writer::start_div('col-md-6 mb-3');
-    echo html_writer::tag('label', '3. ' . s(get_string('quizgen_field_name', 'local_aitutor')), [
+    echo html_writer::tag('label', s(get_string('quizgen_field_name', 'local_aitutor')), [
         'for' => 'id_upload_quiz_name',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'text',
@@ -579,71 +574,50 @@ if ($step === 'done' && $created !== null) {
         'placeholder' => get_string('quizgen_name_placeholder', 'local_aitutor'),
     ]);
     echo html_writer::end_div();
-    echo html_writer::end_div();
-
-    echo html_writer::start_div('row');
     echo html_writer::start_div('col-md-6 mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_section', 'local_aitutor')), [
         'for' => 'id_upload_section',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::select($sections, 'quiz_section', $sectionno, false, [
         'id' => 'id_upload_section',
-        'class' => 'form-control custom-select',
-    ]);
-    echo html_writer::end_div();
-
-    echo html_writer::start_div('col-md-3 mb-3');
-    echo html_writer::tag('label', s(get_string('quizgen_field_timelimit', 'local_aitutor')), [
-        'for' => 'id_upload_timelimit',
-        'class' => 'font-weight-bold',
-    ]);
-    echo html_writer::empty_tag('input', [
-        'type' => 'number',
-        'id' => 'id_upload_timelimit',
-        'name' => 'timelimit_minutes',
-        'value' => (string) $timelimit,
-        'min' => '0',
-        'max' => '240',
-        'class' => 'form-control',
-    ]);
-    echo html_writer::end_div();
-
-    echo html_writer::start_div('col-md-3 mb-3');
-    echo html_writer::tag('label', s(get_string('quizgen_field_attempts', 'local_aitutor')), [
-        'for' => 'id_upload_attempts',
-        'class' => 'font-weight-bold',
-    ]);
-    echo html_writer::empty_tag('input', [
-        'type' => 'number',
-        'id' => 'id_upload_attempts',
-        'name' => 'max_attempts',
-        'value' => (string) $attempts,
-        'min' => '0',
-        'max' => '20',
-        'class' => 'form-control',
+        'class' => 'custom-select w-100',
     ]);
     echo html_writer::end_div();
     echo html_writer::end_div();
 
-    echo html_writer::start_div('mb-3');
-    echo html_writer::tag('label', s(get_string('quizgen_field_paste', 'local_aitutor')), [
-        'for' => 'id_pasted_text',
-        'class' => 'font-weight-bold',
-    ]);
-    echo html_writer::tag('textarea', s($pastedtext), [
-        'id' => 'id_pasted_text',
-        'name' => 'pasted_text',
-        'rows' => '4',
-        'class' => 'form-control',
-        'placeholder' => get_string('quizgen_paste_placeholder', 'local_aitutor'),
-    ]);
+    $optionsattrs = ['class' => 'aitutor-more mb-4'];
+    if (trim($teachernote) !== '') {
+        $optionsattrs['open'] = 'open';
+    }
+    echo html_writer::start_tag('details', $optionsattrs);
+    echo html_writer::tag('summary', s(get_string('quizgen_more_options', 'local_aitutor')));
+    echo html_writer::start_div('row mt-2');
+    $numberfields = [
+        ['id_upload_timelimit', 'timelimit_minutes', $timelimit, 240, 'quizgen_field_timelimit'],
+        ['id_upload_attempts', 'max_attempts', $attempts, 20, 'quizgen_field_attempts'],
+    ];
+    foreach ($numberfields as [$fieldid, $fieldname, $fieldvalue, $fieldmax, $labelkey]) {
+        echo html_writer::start_div('col-md-6 mb-3');
+        echo html_writer::tag('label', s(get_string($labelkey, 'local_aitutor')), [
+            'for' => $fieldid,
+            'class' => 'aitutor-field-label',
+        ]);
+        echo html_writer::empty_tag('input', [
+            'type' => 'number',
+            'id' => $fieldid,
+            'name' => $fieldname,
+            'value' => (string) $fieldvalue,
+            'min' => '0',
+            'max' => (string) $fieldmax,
+            'class' => 'form-control',
+        ]);
+        echo html_writer::end_div();
+    }
     echo html_writer::end_div();
-
-    echo html_writer::start_div('mb-3');
     echo html_writer::tag('label', s(get_string('quizgen_field_note', 'local_aitutor')), [
         'for' => 'id_teacher_note',
-        'class' => 'font-weight-bold',
+        'class' => 'aitutor-field-label',
     ]);
     echo html_writer::empty_tag('input', [
         'type' => 'text',
@@ -654,23 +628,23 @@ if ($step === 'done' && $created !== null) {
         'class' => 'form-control',
         'placeholder' => get_string('quizgen_note_placeholder', 'local_aitutor'),
     ]);
-    echo html_writer::end_div();
+    echo html_writer::end_tag('details');
 
-    echo html_writer::start_div('d-flex flex-wrap align-items-center gap-3 mt-3');
-    echo html_writer::tag('button', '🤖 ' . s(get_string('quizgen_btn_extract', 'local_aitutor')), [
+    echo html_writer::start_div('aitutor-actions');
+    echo html_writer::tag('button', s(get_string('quizgen_btn_extract', 'local_aitutor')), [
         'type' => 'submit',
         'id' => 'local-aitutor-extract-btn',
-        'class' => 'btn btn-primary btn-lg font-weight-bold',
+        'class' => 'btn btn-primary',
     ]);
-    echo html_writer::tag('span', '⏳ ' . s(get_string('quizgen_extracting_wait', 'local_aitutor')), [
+    echo html_writer::tag('span', s(get_string('quizgen_extracting_wait', 'local_aitutor')), [
         'id' => 'local-aitutor-extract-spinner',
-        'class' => 'text-primary font-weight-bold',
+        'class' => 'aitutor-help',
+        'role' => 'status',
         'hidden' => 'hidden',
     ]);
     echo html_writer::end_div();
 
     echo html_writer::end_tag('form');
 }
-
 echo html_writer::end_div();
 echo $OUTPUT->footer();
