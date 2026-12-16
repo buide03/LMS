@@ -534,12 +534,20 @@ final class study_planner {
             ? (string) $next->location
             : $courseurl;
 
+        $tzobj = core_date::get_user_timezone_object($user);
+        $nowdt = (new DateTimeImmutable('@' . $now))->setTimezone($tzobj);
+
         return [
             'actionurl' => (new moodle_url('/local/aitutor/study_plan.php'))->out(false),
             'sesskey' => sesskey(),
             'courseid' => (int) $course->id,
             'coursename' => format_string($course->fullname),
             'returnurl' => $returnurl->out_as_local_url(false),
+            'todayday' => $nowdt->format('d'),
+            'todaymonth' => userdate($now, '%m/%Y', $tz),
+            'todayfull' => userdate($now, get_string('strftimedaydate', 'langconfig'), $tz),
+            'todayclock' => $nowdt->format('H:i:s'),
+            'todaytz' => $tzobj->getName(),
             'notify' => $notify,
             'totalsessions' => $total,
             'hasnext' => $next !== null,
