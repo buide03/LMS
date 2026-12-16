@@ -125,7 +125,8 @@ if ($userid > 0 && $canreports) {
             get_string('report_card_reading', 'local_aitutor'),
             $fmtpct($student['read_pct']),
             $student['chapters_read'] . '/' . $student['total_chapters'] . ' '
-                . get_string('report_unit_chapters', 'local_aitutor'),
+                . get_string('report_unit_chapters', 'local_aitutor') . ' · '
+                . course_report::format_duration((int) ($student['reading_seconds'] ?? 0)),
             'aitutor-kpi--reading',
         ],
         [
@@ -203,19 +204,56 @@ if ($userid > 0 && $canreports) {
         $lessontable->head = [
             get_string('report_col_lesson', 'local_aitutor'),
             get_string('report_col_reading', 'local_aitutor'),
+            get_string('report_col_duration', 'local_aitutor'),
             get_string('report_col_attempts', 'local_aitutor'),
             get_string('report_col_best_score', 'local_aitutor'),
+            get_string('gaps_col_recommendation', 'local_aitutor'),
         ];
         foreach ($student['lessons'] as $lesson) {
             $readcell = $lesson['total_chapters'] > 0
                 ? ($lesson['chapters_read'] . ' / ' . $lesson['total_chapters'] . ' '
                     . get_string('report_unit_chapters', 'local_aitutor'))
                 : '—';
+            $ldur = course_report::format_duration((int) ($lesson['reading_seconds'] ?? 0));
+            $theorydone = $lesson['total_chapters'] === 0 || $lesson['chapters_read'] >= $lesson['total_chapters'];
+            $hasquiz = $lesson['quiz_cmid'] !== null;
+            $qdone = $lesson['quiz_attempts'] > 0;
+            $low = $qdone && $lesson['quiz_best_pct'] !== null && $lesson['quiz_best_pct'] < 70.0;
+            $targetcmid = (!$theorydone && $lesson['book_cmid'])
+                ? $lesson['book_cmid']
+                : ($lesson['quiz_cmid'] ?? $lesson['book_cmid']);
+            $targetmod = ($targetcmid === $lesson['book_cmid']) ? 'book' : 'quiz';
+
+            if ($low) {
+                $statuslabel = get_string('gaps_lesson_relearn', 'local_aitutor');
+                $pillcls = 'aitutor-gap-pill--urgent';
+            } else if ($theorydone && (!$hasquiz || ($qdone && $lesson['quiz_best_pct'] >= 70.0))) {
+                $statuslabel = get_string('gaps_level_mastered', 'local_aitutor');
+                $pillcls = 'aitutor-gap-pill--mastered';
+            } else if ($lesson['book_viewed'] || $lesson['chapters_read'] > 0 || $qdone) {
+                $statuslabel = !$theorydone
+                    ? get_string('gaps_lesson_finish_theory', 'local_aitutor')
+                    : get_string('gaps_todo_quiz', 'local_aitutor');
+                $pillcls = 'aitutor-gap-pill--incomplete';
+            } else {
+                $statuslabel = get_string('gaps_lesson_unstarted', 'local_aitutor');
+                $pillcls = 'aitutor-gap-pill--no_data';
+            }
+            $actionhtml = html_writer::tag('span', s($statuslabel), ['class' => 'aitutor-status-pill ' . $pillcls]);
+            if ($targetcmid && $pillcls !== 'aitutor-gap-pill--mastered') {
+                $actionhtml .= ' · ' . html_writer::link(
+                    new moodle_url('/mod/' . $targetmod . '/view.php', ['id' => $targetcmid]),
+                    s(get_string('planner_open_lesson', 'local_aitutor')) . ' →'
+                );
+            }
+
             $lessontable->data[] = [
                 s($lesson['title']),
                 s($readcell),
+                s($ldur),
                 $lesson['quiz_cmid'] ? (string) $lesson['quiz_attempts'] : '—',
                 $lesson['quiz_cmid'] ? s($fmtpct($lesson['quiz_best_pct'])) : '—',
+                $actionhtml,
             ];
         }
         echo html_writer::table($lessontable);
@@ -384,7 +422,9 @@ if ($tab === 'results') {
         [
             get_string('report_card_reading', 'local_aitutor'),
             $fmtpct($summary['avg_read_pct']),
-            $summary['total_chapters'] . ' ' . get_string('report_unit_chapters', 'local_aitutor'),
+            $summary['total_chapters'] . ' ' . get_string('report_unit_chapters', 'local_aitutor')
+                . ' · TB ' . str_replace('.', ',', number_format((float) ($summary['avg_reading_minutes'] ?? 0), 1))
+                . ' ' . get_string('report_unit_minutes', 'local_aitutor'),
             'aitutor-kpi--reading',
         ],
         [
@@ -425,7 +465,9 @@ if ($tab === 'results') {
                 s($student['fullname'])
             );
             $readcell = $student['total_chapters'] > 0
-                ? ($student['chapters_read'] . '/' . $student['total_chapters'] . ' (' . $fmtpct($student['read_pct']) . ')')
+                ? ($student['chapters_read'] . '/' . $student['total_chapters']
+                    . ' (' . $fmtpct($student['read_pct']) . ') · '
+                    . course_report::format_duration((int) ($student['reading_seconds'] ?? 0)))
                 : '—';
             $practicecell = $student['practice_quizzes_done'] . '/' . $student['total_practice_quizzes']
                 . ' (' . $student['practice_attempts'] . ' ' . get_string('report_unit_attempts', 'local_aitutor') . ')';
@@ -478,23 +520,28 @@ if ($tab === 'results') {
         echo $OUTPUT->notification(get_string('report_agent_offline', 'local_aitutor'), 'warning');
     }
 
+    $incompleteall = $gsummary['incomplete_count'] + $gsummary['no_data_count'];
+    $avgmin = str_replace('.', ',', number_format((float) $gsummary['avg_reading_minutes'], 1));
     $renderkpis([
         [
             get_string('gaps_card_students', 'local_aitutor'),
             $gsummary['students_with_gaps'] . ' / ' . $gsummary['student_count'],
-            get_string('gaps_card_students_sub', 'local_aitutor'),
-            'aitutor-kpi--students',
-        ],
-        [
-            get_string('gaps_card_urgent', 'local_aitutor'),
-            (string) $gsummary['urgent_count'],
-            get_string('gaps_level_urgent', 'local_aitutor'),
+            get_string('gaps_level_urgent', 'local_aitutor') . ': ' . $gsummary['urgent_count'],
             'aitutor-kpi--exams',
         ],
         [
-            get_string('gaps_card_total', 'local_aitutor'),
-            (string) $gsummary['total_gaps'],
-            get_string('gaps_card_total_sub', 'local_aitutor'),
+            get_string('gaps_card_incomplete', 'local_aitutor'),
+            $incompleteall . ' / ' . $gsummary['student_count'],
+            get_string('gaps_card_incomplete_sub', 'local_aitutor', (object) [
+                'partial' => $gsummary['incomplete_count'],
+                'nodata' => $gsummary['no_data_count'],
+            ]),
+            'aitutor-kpi--students',
+        ],
+        [
+            get_string('gaps_card_theory_avg', 'local_aitutor'),
+            $fmtpct($gsummary['avg_read_pct']),
+            'TB ' . $avgmin . ' ' . get_string('report_unit_minutes', 'local_aitutor') . ' / HS',
             'aitutor-kpi--reading',
         ],
         [
@@ -530,6 +577,8 @@ if ($tab === 'results') {
         $gtable->head = [
             get_string('report_col_code', 'local_aitutor'),
             get_string('report_col_student', 'local_aitutor'),
+            get_string('gaps_col_theory', 'local_aitutor'),
+            get_string('gaps_col_scores', 'local_aitutor'),
             get_string('gaps_col_level', 'local_aitutor'),
             get_string('gaps_col_topics', 'local_aitutor'),
             get_string('gaps_col_misconceptions', 'local_aitutor'),
@@ -556,13 +605,43 @@ if ($tab === 'results') {
                 $mishtml = html_writer::tag('ul', implode('', $mlis), ['class' => 'aitutor-gap-list mb-0']);
             }
 
+            $roadmapparts = [];
+            foreach (($st['roadmap_items'] ?? []) as $ritem) {
+                $line = '';
+                if (!empty($ritem['prefix'])) {
+                    $line .= html_writer::tag('strong', s($ritem['prefix']), [
+                        'class' => 'aitutor-roadmap-tag aitutor-roadmap-tag--' . $ritem['kind'],
+                    ]) . ' ';
+                }
+                if (!empty($ritem['links'])) {
+                    $renderedlinks = [];
+                    foreach ($ritem['links'] as $lnk) {
+                        $renderedlinks[] = !empty($lnk['url'])
+                            ? html_writer::link($lnk['url'], s($lnk['text']))
+                            : s($lnk['text']);
+                    }
+                    $line .= implode(', ', $renderedlinks);
+                    if (!empty($ritem['extra'])) {
+                        $line .= ' ' . s('(+' . $ritem['extra'] . ')');
+                    }
+                } else if (!empty($ritem['text'])) {
+                    $line .= html_writer::tag('span', s($ritem['text']), ['class' => 'text-muted']);
+                }
+                if ($line !== '') {
+                    $roadmapparts[] = html_writer::div($line, 'aitutor-roadmap-line');
+                }
+            }
+            $roadmaphtml = $roadmapparts ? implode('', $roadmapparts) : s($st['recommendation']);
+
             $gtable->data[] = [
                 html_writer::tag('code', s($st['code']), ['class' => 'aitutor-code-chip']),
                 $studentlink,
+                s($st['theory_summary']),
+                s($st['score_summary']),
                 $levelpill,
                 $topicshtml,
                 $mishtml,
-                s($st['recommendation']),
+                $roadmaphtml,
             ];
         }
         echo html_writer::div(html_writer::table($gtable), '', ['data-region' => 'report-filterable']);

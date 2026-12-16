@@ -28,6 +28,7 @@ use context_course;
 use core\dataformat;
 use curl;
 use moodle_exception;
+use moodle_url;
 use stdClass;
 
 /**
@@ -161,6 +162,7 @@ final class course_report {
 
         $rows = [];
         $readpcts = [];
+        $readingsecs = [];
         $accuracypcts = [];
         $examscores = [];
         $examsubmitted = 0;
@@ -170,9 +172,11 @@ final class course_report {
         $activestudents = 0;
 
         foreach ($students as $uid => $student) {
-            $bookinfo = $views[$uid] ?? ['books' => [], 'chapters' => []];
+            $bookinfo = $views[$uid] ?? ['books' => [], 'chapters' => [], 'reading_seconds' => 0, 'by_book_seconds' => []];
             $chaptersread = count($bookinfo['chapters']);
             $booksviewed = count($bookinfo['books']);
+            $readseconds = (int) ($bookinfo['reading_seconds'] ?? 0);
+            $readingsecs[] = $readseconds;
             $readpct = $totalchapters > 0 ? round(100.0 * $chaptersread / $totalchapters, 1) : null;
             if ($readpct !== null) {
                 $readpcts[] = $readpct;
@@ -250,6 +254,8 @@ final class course_report {
                 'chapters_read' => $chaptersread,
                 'total_chapters' => $totalchapters,
                 'read_pct' => $readpct,
+                'reading_seconds' => $readseconds,
+                'reading_minutes' => round($readseconds / 60.0, 1),
                 'practice_quizzes_done' => $pinfo['quizzes_done'],
                 'total_practice_quizzes' => $totalpractice,
                 'practice_attempts' => $pinfo['attempts'],
@@ -283,6 +289,9 @@ final class course_report {
                 'total_books' => $totalbooks,
                 'total_chapters' => $totalchapters,
                 'avg_read_pct' => $readpcts ? round(array_sum($readpcts) / count($readpcts), 1) : null,
+                'avg_reading_minutes' => $readingsecs
+                    ? round((array_sum($readingsecs) / count($readingsecs)) / 60.0, 1)
+                    : 0.0,
                 'total_practice_quizzes' => $totalpractice,
                 'total_practice_attempts' => $practiceattempts,
                 'avg_practice_accuracy_pct' => $accuracypcts
@@ -345,7 +354,8 @@ final class course_report {
 
         foreach ($report['students'] as $student) {
             $reading = $student['read_pct'] !== null
-                ? $student['chapters_read'] . '/' . $student['total_chapters'] . ' (' . $student['read_pct'] . '%)'
+                ? $student['chapters_read'] . '/' . $student['total_chapters'] . ' (' . $student['read_pct'] . '%) · '
+                    . self::format_duration((int) ($student['reading_seconds'] ?? 0))
                 : '0/0';
             $practicedone = $student['practice_quizzes_done'] . '/' . $student['total_practice_quizzes'];
             $accuracy = $student['practice_accuracy_pct'] !== null
@@ -493,6 +503,23 @@ final class course_report {
                 }
             }
 
+            foreach ($student['lessons'] as $ls) {
+                if ($ls['quiz_attempts'] > 0 && $ls['quiz_best_pct'] !== null && $ls['quiz_best_pct'] < 70.0) {
+                    $lkey = 'lesson_' . ($ls['quiz_cmid'] ?? $ls['book_cmid']);
+                    $score10 = str_replace('.', ',', number_format($ls['quiz_best_pct'] / 10.0, 1));
+                    if (!isset($weakmap[$lkey])) {
+                        $weakmap[$lkey] = [
+                            'code' => '',
+                            'name' => $ls['title'],
+                            'lesson' => $ls['title'],
+                            'detail' => $ls['title'] . ' (' . $score10 . '/10)',
+                            'critical' => $ls['quiz_best_pct'] < 50.0,
+                        ];
+                    }
+                    $lessons[$ls['title']] = true;
+                }
+            }
+
             $reasons = array_values(array_unique($reasons));
             if (!$reasons && $weakmap) {
                 $first = reset($weakmap);
@@ -518,29 +545,77 @@ final class course_report {
                 $classcounts[$ckey]['student_count']++;
             }
 
-            $hasactivity = $student['practice_attempts'] > 0
-                || $student['exam_status'] === 'finished'
+            $readsecs = (int) ($student['reading_seconds'] ?? 0);
+            $durlabel = self::format_duration($readsecs);
+            $readpct = $student['read_pct'] ?? 0.0;
+            $minexpectedsecs = $student['chapters_read'] > 0 ? max(45, $student['chapters_read'] * 15) : 0;
+            $skimmed = $student['chapters_read'] >= 2 && $readsecs < $minexpectedsecs;
+
+            $theoryready = $student['total_chapters'] === 0 || ($readpct >= 70.0 && !$skimmed);
+            $practicepct = $student['total_practice_quizzes'] > 0
+                ? (100.0 * $student['practice_quizzes_done'] / $student['total_practice_quizzes'])
+                : 0.0;
+            $examready = $student['exam_status'] === 'finished'
+                && $student['exam_score_10'] !== null
+                && $student['exam_score_10'] >= 7.0;
+            $scoreready = ($student['total_practice_quizzes'] > 0
+                    && $practicepct >= 70.0
+                    && $student['practice_accuracy_pct'] !== null
+                    && $student['practice_accuracy_pct'] >= 70.0
+                    && ($student['exam_status'] !== 'finished' || $examready))
+                || ($student['total_practice_quizzes'] === 0 && $examready);
+
+            $anyengagement = $student['chapters_read'] > 0
+                || $student['books_viewed'] > 0
+                || $student['practice_attempts'] > 0
+                || $student['exam_status'] !== 'not_started'
                 || $student['tutor_turns'] > 0
                 || !empty($student['mastery_items']);
 
-            if ($weakmap) {
+            $haslowoverall = ($student['practice_accuracy_pct'] !== null && $student['practice_accuracy_pct'] < 70.0)
+                || ($student['exam_score_10'] !== null && $student['exam_score_10'] < 7.0);
+
+            if ($weakmap || $haslowoverall) {
                 $level = $hascritical ? 'urgent' : 'reinforce';
                 $withgaps++;
                 if ($level === 'urgent') {
                     $urgentcount++;
                 }
-                $totalgaps += count($weakmap);
-                $lessonlist = implode(', ', array_slice(array_keys($lessons), 0, 3));
-                $recommendation = $lessonlist !== ''
-                    ? get_string('gaps_rec_review_lessons', 'local_aitutor', $lessonlist)
-                    : get_string('gaps_rec_practice_tutor', 'local_aitutor');
-            } else if ($hasactivity) {
-                $level = 'mastered';
-                $recommendation = get_string('gaps_rec_mastered', 'local_aitutor');
-            } else {
+                $totalgaps += max(1, count($weakmap));
+            } else if (!$anyengagement) {
                 $level = 'no_data';
-                $recommendation = get_string('gaps_rec_no_data', 'local_aitutor');
+            } else if ($theoryready && $scoreready) {
+                $level = 'mastered';
+            } else {
+                $level = 'incomplete';
+                if ($student['total_chapters'] > 0 && $readpct < 70.0) {
+                    $reasons[] = get_string('gaps_reason_low_theory', 'local_aitutor', (object) [
+                        'read' => $student['chapters_read'],
+                        'total' => $student['total_chapters'],
+                        'duration' => $durlabel,
+                    ]);
+                } else if ($skimmed) {
+                    $reasons[] = get_string('gaps_reason_skimmed', 'local_aitutor', (object) [
+                        'read' => $student['chapters_read'],
+                        'duration' => $durlabel,
+                    ]);
+                }
+                if ($student['practice_quizzes_done'] === 0 && $student['exam_status'] !== 'finished') {
+                    $reasons[] = get_string('gaps_reason_no_scores', 'local_aitutor');
+                } else if ($student['total_practice_quizzes'] > 0 && $practicepct < 70.0) {
+                    $reasons[] = get_string('gaps_reason_few_quizzes', 'local_aitutor', (object) [
+                        'done' => $student['practice_quizzes_done'],
+                        'total' => $student['total_practice_quizzes'],
+                    ]);
+                }
             }
+
+            $roadmap = self::student_roadmap($student, $lessons);
+            $theorysummary = $student['total_chapters'] > 0
+                ? ($student['chapters_read'] . '/' . $student['total_chapters']
+                    . ' (' . str_replace('.', ',', number_format((float) $readpct, 1)) . '%) · ' . $durlabel)
+                : $durlabel;
+            $scoresummary = self::format_score_summary($student);
 
             $studentrows[$uid] = [
                 'userid' => $uid,
@@ -548,11 +623,26 @@ final class course_report {
                 'fullname' => $student['fullname'],
                 'username' => $student['username'],
                 'level' => $level,
+                'theory_summary' => $theorysummary,
+                'reading_seconds' => $readsecs,
+                'reading_duration' => $durlabel,
+                'score_summary' => $scoresummary,
                 'gap_count' => count($weakmap),
                 'weak_items' => array_values(array_map(fn($w) => $w['detail'], $weakmap)),
                 'misconceptions' => $reasons,
-                'recommendation' => $recommendation,
+                'roadmap_items' => $roadmap['items'],
+                'recommendation' => $roadmap['plain'],
             ];
+        }
+
+        $incompletecount = 0;
+        $nodatacount = 0;
+        foreach ($studentrows as $sr) {
+            if ($sr['level'] === 'incomplete') {
+                $incompletecount++;
+            } else if ($sr['level'] === 'no_data') {
+                $nodatacount++;
+            }
         }
 
         usort($classcounts, static function (array $a, array $b): int {
@@ -561,7 +651,7 @@ final class course_report {
         $top = $classcounts[0] ?? null;
         $toplabel = $top
             ? ($top['name'] . ' (' . $top['student_count'] . ' HS)')
-            : get_string('gaps_none_detected', 'local_aitutor');
+            : get_string('gaps_top_start_ch1', 'local_aitutor');
 
         return [
             'courseid' => $base['courseid'],
@@ -571,6 +661,10 @@ final class course_report {
                 'student_count' => $base['summary']['student_count'],
                 'students_with_gaps' => $withgaps,
                 'urgent_count' => $urgentcount,
+                'incomplete_count' => $incompletecount,
+                'no_data_count' => $nodatacount,
+                'avg_read_pct' => $base['summary']['avg_read_pct'],
+                'avg_reading_minutes' => $base['summary']['avg_reading_minutes'],
                 'total_gaps' => $totalgaps,
                 'top_gap_label' => $toplabel,
             ],
@@ -680,6 +774,8 @@ final class course_report {
             $columns = [
                 'code' => get_string('report_col_code', 'local_aitutor'),
                 'student' => get_string('report_col_student', 'local_aitutor'),
+                'theory' => get_string('gaps_col_theory', 'local_aitutor'),
+                'scores' => get_string('gaps_col_scores', 'local_aitutor'),
                 'level' => get_string('gaps_col_level', 'local_aitutor'),
                 'gaps' => get_string('gaps_col_topics', 'local_aitutor'),
                 'misconceptions' => get_string('gaps_col_misconceptions', 'local_aitutor'),
@@ -690,6 +786,8 @@ final class course_report {
                 $rows[] = [
                     'code' => self::safe_csv_cell($st['code']),
                     'student' => self::safe_csv_cell($st['fullname']),
+                    'theory' => self::safe_csv_cell($st['theory_summary']),
+                    'scores' => self::safe_csv_cell($st['score_summary']),
                     'level' => self::safe_csv_cell(get_string('gaps_level_' . $st['level'], 'local_aitutor')),
                     'gaps' => self::safe_csv_cell($st['weak_items'] ? implode('; ', $st['weak_items']) : '—'),
                     'misconceptions' => self::safe_csv_cell($st['misconceptions'] ? implode('; ', $st['misconceptions']) : '—'),
@@ -742,7 +840,8 @@ final class course_report {
         $rows = [];
         foreach ($payload['students'] as $st) {
             $reading = $st['read_pct'] !== null
-                ? $st['chapters_read'] . '/' . $st['total_chapters'] . ' (' . $st['read_pct'] . '%)'
+                ? $st['chapters_read'] . '/' . $st['total_chapters'] . ' (' . $st['read_pct'] . '%) · '
+                    . self::format_duration((int) ($st['reading_seconds'] ?? 0))
                 : '0/0';
             $accuracy = $st['practice_accuracy_pct'] !== null ? ($st['practice_accuracy_pct'] . '%') : '-';
             $examscore = $st['exam_score_10'] !== null
@@ -948,12 +1047,12 @@ final class course_report {
     }
 
     /**
-     * Collect viewed Books and distinct visible chapters per student from standard logs.
+     * Collect viewed Books, distinct chapters, and active reading dwell time per student.
      *
      * @param int $courseid Course ID.
      * @param array $students Active students indexed by user ID.
      * @param array $books Book metadata indexed by course module ID.
-     * @return array Per-student viewed book and chapter sets.
+     * @return array Per-student viewed book sets, chapter sets, and reading seconds.
      */
     private static function book_progress(int $courseid, array $students, array $books): array {
         global $DB;
@@ -963,34 +1062,60 @@ final class course_report {
         }
         $rows = $DB->get_records_select(
             'logstore_standard_log',
-            'courseid = :courseid AND eventname IN (:bookview, :chapterview)',
-            [
-                'courseid' => $courseid,
-                'bookview' => '\mod_book\event\course_module_viewed',
-                'chapterview' => '\mod_book\event\chapter_viewed',
-            ],
-            'id ASC',
-            'id, userid, contextinstanceid, objectid, objecttable, timecreated'
+            'courseid = :courseid',
+            ['courseid' => $courseid],
+            'timecreated ASC, id ASC',
+            'id, userid, eventname, contextinstanceid, objectid, objecttable, timecreated'
         );
         $chaptersets = [];
         foreach ($books as $cmid => $book) {
             $chaptersets[$cmid] = array_fill_keys($book['chapter_ids'], true);
         }
-        $progress = [];
+        $bookevents = [
+            '\mod_book\event\course_module_viewed' => true,
+            '\mod_book\event\chapter_viewed' => true,
+        ];
+
+        $byuser = [];
         foreach ($rows as $row) {
             $uid = (int) $row->userid;
-            $cmid = (int) $row->contextinstanceid;
-            if (!isset($students[$uid], $books[$cmid])) {
-                continue;
+            if (isset($students[$uid])) {
+                $byuser[$uid][] = $row;
             }
-            $progress[$uid]['books'][$cmid] = true;
-            $progress[$uid]['last_at'] = max($progress[$uid]['last_at'] ?? 0, (int) $row->timecreated);
-            if ($row->objecttable === 'book_chapters') {
-                $chapterid = (int) $row->objectid;
-                if (isset($chaptersets[$cmid][$chapterid])) {
-                    $progress[$uid]['chapters'][$chapterid] = true;
-                    $progress[$uid]['by_book'][$cmid][$chapterid] = true;
+        }
+
+        $progress = [];
+        foreach ($byuser as $uid => $urows) {
+            $count = count($urows);
+            for ($i = 0; $i < $count; $i++) {
+                $row = $urows[$i];
+                if (!isset($bookevents[$row->eventname])) {
+                    continue;
                 }
+                $cmid = (int) $row->contextinstanceid;
+                if (!isset($books[$cmid])) {
+                    continue;
+                }
+                $curtime = (int) $row->timecreated;
+                $progress[$uid]['books'][$cmid] = true;
+                $progress[$uid]['last_at'] = max($progress[$uid]['last_at'] ?? 0, $curtime);
+                if ($row->objecttable === 'book_chapters') {
+                    $chapterid = (int) $row->objectid;
+                    if (isset($chaptersets[$cmid][$chapterid])) {
+                        $progress[$uid]['chapters'][$chapterid] = true;
+                        $progress[$uid]['by_book'][$cmid][$chapterid] = true;
+                    }
+                }
+
+                $next = $urows[$i + 1] ?? null;
+                if ($next !== null) {
+                    $delta = max(0, (int) $next->timecreated - $curtime);
+                    $dwell = $delta === 0 ? 0 : ($delta <= 900 ? $delta : 45);
+                } else {
+                    $dwell = 45;
+                }
+                $progress[$uid]['reading_seconds'] = ($progress[$uid]['reading_seconds'] ?? 0) + $dwell;
+                $progress[$uid]['by_book_seconds'][$cmid] = ($progress[$uid]['by_book_seconds'][$cmid] ?? 0) + $dwell;
             }
         }
         return $progress;
@@ -1195,11 +1320,15 @@ final class course_report {
                 }
             }
             $qstats = $match ? ($quizbycmid[$match['cmid']] ?? []) : [];
+            $lid = (string) ($book['lesson_id'] ?? ($match['lesson_id'] ?? ''));
             $items[] = [
                 'title' => $book['name'],
+                'lesson_id' => $lid,
+                'chapter_num' => self::extract_chapter_number($lid),
                 'book_cmid' => $bookcmid,
                 'chapters_read' => count($bookinfo['by_book'][$bookcmid] ?? []),
                 'total_chapters' => count($book['chapter_ids']),
+                'reading_seconds' => (int) ($bookinfo['by_book_seconds'][$bookcmid] ?? 0),
                 'book_viewed' => isset($bookinfo['books'][$bookcmid]),
                 'quiz_cmid' => $match['cmid'] ?? null,
                 'quiz_name' => $match['name'] ?? null,
@@ -1213,11 +1342,15 @@ final class course_report {
                 continue;
             }
             $qstats = $quizbycmid[$quizcmid] ?? [];
+            $lid = (string) ($quiz['lesson_id'] ?? '');
             $items[] = [
                 'title' => $quiz['name'],
+                'lesson_id' => $lid,
+                'chapter_num' => self::extract_chapter_number($lid),
                 'book_cmid' => null,
                 'chapters_read' => 0,
                 'total_chapters' => 0,
+                'reading_seconds' => 0,
                 'book_viewed' => false,
                 'quiz_cmid' => $quizcmid,
                 'quiz_name' => $quiz['name'],
@@ -1226,6 +1359,241 @@ final class course_report {
             ];
         }
         return $items;
+    }
+
+    /**
+     * Format active reading duration in seconds into localized minutes text.
+     *
+     * @param int $seconds Total active reading seconds.
+     * @return string Human-readable duration label.
+     */
+    public static function format_duration(int $seconds): string {
+        $unit = get_string('report_unit_minutes', 'local_aitutor');
+        if ($seconds <= 0) {
+            return '0 ' . $unit;
+        }
+        if ($seconds < 60) {
+            return '< 1 ' . $unit;
+        }
+        return max(1, (int) round($seconds / 60)) . ' ' . $unit;
+    }
+
+    /**
+     * Extract a 1-based chapter number from a lesson ID such as ontap-lt.C3.L2.
+     *
+     * @param string $lessonid Lesson identifier.
+     * @return int Chapter number, or 0 when unmapped.
+     */
+    private static function extract_chapter_number(string $lessonid): int {
+        if (preg_match('/\.C(\d+)\./i', $lessonid, $m)) {
+            return (int) $m[1];
+        }
+        return 0;
+    }
+
+    /**
+     * Format a compact summary of practice quiz and final exam scores for a student.
+     *
+     * @param array $student Student report row.
+     * @return string Localized score summary.
+     */
+    private static function format_score_summary(array $student): string {
+        $unit = get_string('report_unit_quizzes', 'local_aitutor');
+        $practice = $student['practice_quizzes_done'] . '/' . $student['total_practice_quizzes'] . ' ' . $unit;
+        if ($student['practice_accuracy_pct'] !== null) {
+            $p10 = str_replace('.', ',', number_format($student['practice_accuracy_pct'] / 10.0, 1));
+            $practice .= ' (TB ' . $p10 . '/10)';
+        } else {
+            $practice .= ' (' . get_string('gaps_no_score_yet', 'local_aitutor') . ')';
+        }
+
+        if ($student['exam_status'] === 'finished' && $student['exam_score_10'] !== null) {
+            $e10 = str_replace('.', ',', number_format((float) $student['exam_score_10'], 2));
+            $exam = get_string('gaps_exam_short', 'local_aitutor') . ': ' . $e10 . '/10';
+        } else {
+            $exam = get_string('gaps_exam_short', 'local_aitutor') . ': '
+                . get_string('report_exam_' . $student['exam_status'], 'local_aitutor');
+        }
+
+        return $practice . ' · ' . $exam;
+    }
+
+    /**
+     * Determine the exact course lessons and chapters a student needs to review, finish, or study next.
+     *
+     * @param array $student Student report row with per-lesson progress.
+     * @param array $weaklessons Map of lesson titles flagged by AI Tutor or missed quiz KCs.
+     * @return array Structured roadmap items with direct URLs and plain-text summary.
+     */
+    private static function student_roadmap(array $student, array $weaklessons): array {
+        $relearn = [];
+        $finish = [];
+        $unstarted = [];
+        $missingbychapter = [];
+
+        foreach ($student['lessons'] as $ls) {
+            $title = $ls['title'];
+            $bookurl = $ls['book_cmid']
+                ? (new moodle_url('/mod/book/view.php', ['id' => $ls['book_cmid']]))->out(false)
+                : null;
+            $quizurl = $ls['quiz_cmid']
+                ? (new moodle_url('/mod/quiz/view.php', ['id' => $ls['quiz_cmid']]))->out(false)
+                : null;
+            $primaryurl = $bookurl ?? $quizurl;
+
+            $theorydone = $ls['total_chapters'] === 0 || $ls['chapters_read'] >= $ls['total_chapters'];
+            $hasquiz = $ls['quiz_cmid'] !== null;
+            $quizattempted = $ls['quiz_attempts'] > 0;
+            $lowscore = $quizattempted && $ls['quiz_best_pct'] !== null && $ls['quiz_best_pct'] < 70.0;
+            $isweak = $lowscore || isset($weaklessons[$title]);
+
+            if ($isweak) {
+                $suffix = '';
+                if ($lowscore) {
+                    $s10 = str_replace('.', ',', number_format($ls['quiz_best_pct'] / 10.0, 1));
+                    $suffix = ' (' . $s10 . '/10)';
+                }
+                $relearn[] = [
+                    'text' => $title . $suffix,
+                    'url' => $quizurl ?? $primaryurl,
+                ];
+                continue;
+            }
+
+            $started = $ls['book_viewed'] || $ls['chapters_read'] > 0 || $quizattempted;
+            if ($started && (!$theorydone || ($hasquiz && !$quizattempted))) {
+                $notes = [];
+                if (!$theorydone) {
+                    $notes[] = $ls['chapters_read'] . '/' . $ls['total_chapters'] . ' '
+                        . get_string('report_unit_chapters', 'local_aitutor');
+                }
+                if ($hasquiz && !$quizattempted) {
+                    $notes[] = get_string('gaps_todo_quiz', 'local_aitutor');
+                }
+                $targeturl = !$theorydone ? ($bookurl ?? $primaryurl) : ($quizurl ?? $primaryurl);
+                $finish[] = [
+                    'text' => $title . ' (' . implode(', ', $notes) . ')',
+                    'url' => $targeturl,
+                ];
+                continue;
+            }
+
+            if (!$started) {
+                $unstarted[] = [
+                    'text' => $title,
+                    'url' => $primaryurl,
+                    'chapter_num' => $ls['chapter_num'],
+                ];
+                $cnum = (int) $ls['chapter_num'];
+                $ckey = $cnum > 0 ? $cnum : 0;
+                $missingbychapter[$ckey] = ($missingbychapter[$ckey] ?? 0) + 1;
+            }
+        }
+
+        $items = [];
+        $plainparts = [];
+
+        if ($relearn) {
+            $slice = array_slice($relearn, 0, 3);
+            $extra = count($relearn) - count($slice);
+            $prefix = get_string('gaps_step_relearn', 'local_aitutor');
+            $names = implode(', ', array_map(fn($x) => $x['text'], $slice));
+            if ($extra > 0) {
+                $names .= ' (+' . $extra . ')';
+            }
+            $items[] = [
+                'kind' => 'relearn',
+                'prefix' => $prefix,
+                'links' => $slice,
+                'extra' => $extra,
+            ];
+            $plainparts[] = $prefix . ' ' . $names;
+        }
+
+        if ($finish) {
+            $slice = array_slice($finish, 0, 2);
+            $extra = count($finish) - count($slice);
+            $prefix = get_string('gaps_step_finish', 'local_aitutor');
+            $names = implode(', ', array_map(fn($x) => $x['text'], $slice));
+            if ($extra > 0) {
+                $names .= ' (+' . $extra . ')';
+            }
+            $items[] = [
+                'kind' => 'finish',
+                'prefix' => $prefix,
+                'links' => $slice,
+                'extra' => $extra,
+            ];
+            $plainparts[] = $prefix . ' ' . $names;
+        }
+
+        if ($unstarted) {
+            $slice = array_slice($unstarted, 0, 2);
+            $prefix = get_string('gaps_step_next', 'local_aitutor');
+            $names = implode(', ', array_map(fn($x) => $x['text'], $slice));
+            $items[] = [
+                'kind' => 'next',
+                'prefix' => $prefix,
+                'links' => $slice,
+                'extra' => 0,
+            ];
+            $plainparts[] = $prefix . ' ' . $names;
+
+            if (count($unstarted) > count($slice)) {
+                $chchunks = [];
+                ksort($missingbychapter);
+                foreach ($missingbychapter as $cnum => $cnt) {
+                    if ($cnum > 0) {
+                        $chchunks[] = get_string('gaps_chapter_short', 'local_aitutor', (object) [
+                            'num' => $cnum,
+                            'count' => $cnt,
+                        ]);
+                    } else {
+                        $chchunks[] = $cnt . ' ' . get_string('gaps_unit_lessons', 'local_aitutor');
+                    }
+                }
+                $chprefix = get_string('gaps_step_remaining', 'local_aitutor');
+                $chtext = implode(', ', $chchunks);
+                $items[] = [
+                    'kind' => 'chapters',
+                    'prefix' => $chprefix,
+                    'links' => [],
+                    'text' => $chtext,
+                    'extra' => 0,
+                ];
+                $plainparts[] = $chprefix . ' ' . $chtext;
+            }
+        }
+
+        if (!$relearn && !$finish && !$unstarted) {
+            if ($student['exam_status'] !== 'finished' && !empty($student['exams'])) {
+                $ex = $student['exams'][0];
+                $exurl = (new moodle_url('/mod/quiz/view.php', ['id' => $ex['cmid']]))->out(false);
+                $prefix = get_string('gaps_step_exam', 'local_aitutor');
+                $items[] = [
+                    'kind' => 'exam',
+                    'prefix' => $prefix,
+                    'links' => [['text' => $ex['name'], 'url' => $exurl]],
+                    'extra' => 0,
+                ];
+                $plainparts[] = $prefix . ' ' . $ex['name'];
+            } else {
+                $done = get_string('gaps_rec_mastered', 'local_aitutor');
+                $items[] = [
+                    'kind' => 'done',
+                    'prefix' => '',
+                    'links' => [],
+                    'text' => $done,
+                    'extra' => 0,
+                ];
+                $plainparts[] = $done;
+            }
+        }
+
+        return [
+            'items' => $items,
+            'plain' => implode(' | ', $plainparts),
+        ];
     }
 
     /**
