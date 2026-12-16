@@ -37,8 +37,13 @@ def test_moodle_hardening_sets_production_preferences(name, value):
 def test_moodle_theme_sets_friendly_brand_and_course_banner():
     theme = (PROD / "theme.php").read_text(encoding="utf-8")
     assert "set_config('brandcolor', '#4f46e5', 'theme_boost');" in theme
+    assert "'fullname' => 'VCS'" in theme
+    assert "'shortname' => 'VCS'" in theme
+    assert "vcs-logo-compact.svg" in theme
+    assert "vcs-logo.svg" in theme
+    assert "vcs-favicon.svg" in theme
     assert "aitutor-course-hero" in theme
-    assert "toan-ontap-cover.svg" in theme
+    assert "vcs-toan-ontap-cover.svg" in theme
 
 
 def test_init_env_from_template_is_private_and_silent(tmp_path, monkeypatch, capsys):
