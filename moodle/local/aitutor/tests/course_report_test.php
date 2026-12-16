@@ -589,6 +589,7 @@ final class course_report_test extends \advanced_testcase {
         }
 
         $now = time();
+        $courseid = (int) $course->id;
         $insertlog = static function (
             int $userid,
             string $eventname,
@@ -598,7 +599,8 @@ final class course_report_test extends \advanced_testcase {
             int $timecreated,
             ?string $table = null,
             int $objid = 0
-        ) use ($DB, $course): void {
+        ) use ($courseid): void {
+            global $DB;
             $DB->insert_record('logstore_standard_log', [
                 'eventname' => $eventname,
                 'component' => $table ? 'mod_book' : 'core',
@@ -612,7 +614,7 @@ final class course_report_test extends \advanced_testcase {
                 'contextlevel' => $ctxlevel,
                 'contextinstanceid' => $ctxinstance,
                 'userid' => $userid,
-                'courseid' => $course->id,
+                'courseid' => $courseid,
                 'anonymous' => 0,
                 'timecreated' => $timecreated,
             ]);
