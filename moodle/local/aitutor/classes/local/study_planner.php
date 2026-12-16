@@ -148,7 +148,7 @@ final class study_planner {
      * @param string $studytime Preferred daily time in HH:MM format.
      * @param stdClass $user Target Moodle user for timezone and language formatting.
      * @param int $now Reference Unix timestamp, or 0 for current clock time.
-     * @return array<int, array<string, mixed>> Planned calendar milestones.
+     * @return array Planned calendar milestones.
      */
     public static function build_sessions(
         stdClass $course,
@@ -246,7 +246,7 @@ final class study_planner {
      * @param bool $notify Whether reminder notifications are enabled.
      * @param int $courseid Optional explicit course ID.
      * @param int $now Optional reference Unix timestamp.
-     * @return array<string, mixed> Summary of created events.
+     * @return array Summary of created events.
      */
     public static function apply_plan(
         int $userid,
@@ -468,7 +468,7 @@ final class study_planner {
      * @param int $userid Logged-in user ID.
      * @param moodle_url $returnurl Page URL to return to after form submission.
      * @param int $now Optional reference Unix timestamp.
-     * @return array<string, mixed>|null Mustache context or null when no course is available.
+     * @return array|null Mustache context or null when no course is available.
      */
     public static function template_context(int $userid, moodle_url $returnurl, int $now = 0): ?array {
         global $DB;
@@ -577,7 +577,7 @@ final class study_planner {
      *
      * @param stdClass $course Moodle course record.
      * @param int $userid Target user ID for visibility checks.
-     * @return array{0: array<int, array{title: string, url: string}>, 1: array{title: string, url: string}|null}
+     * @return array Study topics list and optional exam item.
      */
     private static function extract_course_topics(stdClass $course, int $userid): array {
         $modinfo = get_fast_modinfo($course, $userid);
@@ -635,9 +635,9 @@ final class study_planner {
     /**
      * Partition ordered topics evenly into N contiguous study groups.
      *
-     * @param array<int, array{title: string, url: string}> $topics Ordered topics.
-     * @param int $buckets Number of target groups (>= 1).
-     * @return array<int, array<int, array{title: string, url: string}>> Grouped topics.
+     * @param array $topics Ordered topics.
+     * @param int $buckets Number of target groups.
+     * @return array Grouped topics.
      */
     private static function partition_topics(array $topics, int $buckets): array {
         $total = count($topics);
@@ -659,7 +659,7 @@ final class study_planner {
      * Format rich HTML guidance inside each calendar milestone popup.
      *
      * @param stdClass $course Moodle course record.
-     * @param array<int, array{title: string, url: string}> $items Topics in this milestone.
+     * @param array $items Topics in this milestone.
      * @param string $url Primary destination URL.
      * @param bool $isexam Whether this milestone is the comprehensive exam.
      * @return string Sanitized HTML description.
