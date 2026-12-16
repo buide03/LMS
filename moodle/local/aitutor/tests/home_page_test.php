@@ -66,7 +66,12 @@ final class home_page_test extends \advanced_testcase {
             $bookgen->create_chapter(['bookid' => $book1->id, 'title' => 'Định nghĩa']),
             $bookgen->create_chapter(['bookid' => $book1->id, 'title' => 'Ví dụ']),
         ];
-        $practice = $quizgen->create_instance(['course' => $course->id, 'name' => 'Luyện tập 1', 'grade' => 10, 'sumgrades' => 1]);
+        $practice = $quizgen->create_instance([
+            'course' => $course->id,
+            'name' => 'Luyện tập 1',
+            'grade' => 10,
+            'sumgrades' => 1,
+        ]);
         quiz_add_quiz_question($question->id, $practice, 0, 1);
         $book2 = $generator->create_module('book', ['course' => $course->id, 'name' => 'Phân số']);
         $bookgen->create_chapter(['bookid' => $book2->id, 'title' => 'Phân số bằng nhau']);
