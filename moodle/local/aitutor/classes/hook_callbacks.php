@@ -128,7 +128,9 @@ class hook_callbacks {
         $page = $hook->renderer->get_page();
         $pagetype = (string) $page->pagetype;
 
-        if ($pagetype === 'report-view' && $page->course && (int) $page->course->id !== (int) SITEID) {
+        $isreportindex = $pagetype === 'report-view'
+            || ($page->has_set_url() && $page->url->compare(new moodle_url('/report/view.php'), URL_MATCH_BASE));
+        if ($isreportindex && $page->course && (int) $page->course->id !== (int) SITEID) {
             $context = context_course::instance($page->course->id);
             $canreports = course_report::can_view($context);
             $canalerts = escalation::can_review($context);
