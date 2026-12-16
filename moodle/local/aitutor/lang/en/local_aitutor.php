@@ -86,6 +86,51 @@ $string['exam_section'] = 'Exam';
 $string['jwt_secret'] = 'JWT shared secret';
 $string['jwt_secret_desc'] = 'Shared HS256 secret used to sign short-lived tokens for the Agent service.';
 $string['messageprovider:escalation'] = 'AI Tutor course escalations';
+$string['messageprovider:study_reminder'] = 'VCS study schedule reminders';
+$string['planner_applied_toast'] = 'Applied "{$a->plan}" ({$a->count} sessions at {$a->time}) to your Calendar.';
+$string['planner_apply_btn'] = 'Apply to Calendar & Enable Reminders';
+$string['planner_badge_balanced'] = 'Recommended · 7 days';
+$string['planner_badge_intensive'] = 'Fast track · Today';
+$string['planner_badge_relaxed'] = 'Steady · 14 days';
+$string['planner_confirm_body'] =
+    'Your "{$a->plan}" schedule for {$a->course} ({$a->count} sessions at {$a->time}) is now on your Calendar.';
+$string['planner_confirm_subject'] = 'VCS study schedule enabled: {$a}';
+$string['planner_desc_balanced'] =
+    '45 min/day across 7 thematic sessions (Theory + Practice with AI Tutor), ending with the final exam.';
+$string['planner_desc_intensive'] =
+    'Splits all course topics into 2 focused review blocks today followed by the comprehensive exam.';
+$string['planner_desc_relaxed'] =
+    '30 min/day across 14 bite-sized sessions to master each topic step by step before the exam.';
+$string['planner_event_exam_guide'] = 'Complete the comprehensive assessment independently (AI Tutor pauses during exam).';
+$string['planner_event_study_guide'] = 'Read the theory summary, solve practice exercises, and ask AI Tutor for hints.';
+$string['planner_heading'] = 'Suggested Study Schedule & Reminders';
+$string['planner_legend_exam'] = 'Comprehensive exam';
+$string['planner_legend_practice'] = 'Topic practice';
+$string['planner_legend_theory'] = 'Theory & AI Tutor';
+$string['planner_legend_today'] = 'Today';
+$string['planner_next_label'] = 'Upcoming study reminder';
+$string['planner_notify_active'] = 'Reminders ON';
+$string['planner_notify_muted'] = 'Reminders OFF';
+$string['planner_notify_toggle'] = 'Notify me 30 minutes before each scheduled session';
+$string['planner_open_lesson'] = 'Start studying';
+$string['planner_plan_balanced'] = '7-Day Balanced Plan';
+$string['planner_plan_intensive'] = 'Same-Day Intensive Review';
+$string['planner_plan_relaxed'] = '14-Day Steady Mastery';
+$string['planner_reminder_body'] = 'Upcoming VCS study session: {$a->session} ({$a->time}). Open lesson: {$a->url}';
+$string['planner_reminder_subject'] = 'Study reminder: {$a}';
+$string['planner_session_title'] = 'Session {$a->num}: {$a->topic}';
+$string['planner_subheading'] =
+    'Pick a study pace to automatically place milestones onto your Calendar and receive bell reminders.';
+$string['planner_tag_exam'] = '[Exam]';
+$string['planner_tag_practice'] = '[Practice]';
+$string['planner_tag_theory'] = '[Theory]';
+$string['planner_task_send_reminders'] = 'Send VCS study schedule reminder notifications';
+$string['planner_time_0800'] = '08:00 (Morning)';
+$string['planner_time_1430'] = '14:30 (Afternoon)';
+$string['planner_time_1930'] = '19:30 (Evening · Recommended)';
+$string['planner_time_2030'] = '20:30 (Late evening)';
+$string['planner_time_label'] = 'Daily reminder slot';
+$string['planner_view_calendar'] = 'View study calendar';
 $string['pluginname'] = 'AI Tutor';
 $string['report_agent_offline'] =
     'AI Tutor statistics are temporarily offline. Moodle reading, practice, and exam data are still shown.';

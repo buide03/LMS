@@ -1,0 +1,134 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_aitutor/study_planner
+
+    Suggested study schedule breakdown and reminder controls mounted inside Moodle Calendar.
+
+    Example context (json):
+    {
+        "actionurl": "/local/aitutor/study_plan.php",
+        "sesskey": "abc123",
+        "courseid": 2,
+        "coursename": "Toán THCS – Ôn tập tổng hợp",
+        "returnurl": "/my/",
+        "notify": true,
+        "totalsessions": 8,
+        "hasnext": true,
+        "nextname": "[Lý thuyết & AI] Buổi 1: Các loại số khác nhau",
+        "nexttime": "Thứ Tư, 16 Tháng 12 2026, 7:30 PM",
+        "nexturl": "/mod/book/view.php?id=2",
+        "plans": [],
+        "times": []
+    }
+}}
+<section id="local-aitutor-study-planner" class="aitutor-study-planner mb-3" hidden
+    aria-label="{{#str}}planner_heading, local_aitutor{{/str}}">
+    {{#hasnext}}
+    <div class="aitutor-planner-alert">
+        <div class="aitutor-planner-alert-main">
+            <span class="aitutor-planner-bell" aria-hidden="true">🔔</span>
+            <div>
+                <div class="aitutor-planner-alert-kicker">
+                    {{#str}}planner_next_label, local_aitutor{{/str}}
+                    {{#notify}}
+                    <span class="aitutor-notify-pill aitutor-notify-pill--on">
+                        {{#str}}planner_notify_active, local_aitutor{{/str}}
+                    </span>
+                    {{/notify}}
+                    {{^notify}}
+                    <span class="aitutor-notify-pill aitutor-notify-pill--off">
+                        {{#str}}planner_notify_muted, local_aitutor{{/str}}
+                    </span>
+                    {{/notify}}
+                </div>
+                <div class="aitutor-planner-alert-title">{{nextname}}</div>
+                <div class="aitutor-planner-alert-meta">{{nexttime}} · {{coursename}}</div>
+            </div>
+        </div>
+        <a href="{{nexturl}}" class="btn btn-sm aitutor-planner-cta">
+            {{#str}}planner_open_lesson, local_aitutor{{/str}} →
+        </a>
+    </div>
+    {{/hasnext}}
+
+    <form method="post" action="{{actionurl}}" class="aitutor-planner-box">
+        <input type="hidden" name="sesskey" value="{{sesskey}}">
+        <input type="hidden" name="courseid" value="{{courseid}}">
+        <input type="hidden" name="returnurl" value="{{returnurl}}">
+
+        <div class="aitutor-planner-header">
+            <div>
+                <h4 class="aitutor-planner-title mb-1">{{#str}}planner_heading, local_aitutor{{/str}}</h4>
+                <p class="aitutor-planner-subtitle mb-0">{{#str}}planner_subheading, local_aitutor{{/str}}</p>
+            </div>
+            <span class="aitutor-planner-course-chip">{{coursename}}</span>
+        </div>
+
+        <div class="aitutor-planner-tracks">
+            {{#plans}}
+            <label class="aitutor-track-card{{#selected}} is-selected{{/selected}}{{#recommended}} is-recommended{{/recommended}}">
+                <input type="radio" name="plan" value="{{key}}" class="aitutor-track-radio"{{#selected}} checked{{/selected}}>
+                <span class="aitutor-track-badge">{{badge}}</span>
+                <span class="aitutor-track-title">{{title}}</span>
+                <span class="aitutor-track-desc">{{desc}}</span>
+            </label>
+            {{/plans}}
+        </div>
+
+        <div class="aitutor-planner-controls">
+            <div class="aitutor-planner-control-group">
+                <label for="aitutor-studytime" class="aitutor-planner-label">
+                    {{#str}}planner_time_label, local_aitutor{{/str}}
+                </label>
+                <select id="aitutor-studytime" name="studytime" class="form-select form-select-sm aitutor-time-select">
+                    {{#times}}
+                    <option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>
+                    {{/times}}
+                </select>
+            </div>
+
+            <label class="aitutor-notify-check">
+                <input type="checkbox" name="notify" value="1"{{#notify}} checked{{/notify}}>
+                <span>{{#str}}planner_notify_toggle, local_aitutor{{/str}}</span>
+            </label>
+
+            <button type="submit" class="btn btn-primary btn-sm aitutor-planner-submit">
+                {{#str}}planner_apply_btn, local_aitutor{{/str}}
+            </button>
+        </div>
+    </form>
+
+    <div class="aitutor-calendar-legend" aria-hidden="true">
+        <span class="aitutor-legend-item">
+            <i class="aitutor-legend-dot aitutor-legend-dot--theory"></i>
+            {{#str}}planner_legend_theory, local_aitutor{{/str}}
+        </span>
+        <span class="aitutor-legend-item">
+            <i class="aitutor-legend-dot aitutor-legend-dot--practice"></i>
+            {{#str}}planner_legend_practice, local_aitutor{{/str}}
+        </span>
+        <span class="aitutor-legend-item">
+            <i class="aitutor-legend-dot aitutor-legend-dot--exam"></i>
+            {{#str}}planner_legend_exam, local_aitutor{{/str}}
+        </span>
+        <span class="aitutor-legend-item">
+            <i class="aitutor-legend-dot aitutor-legend-dot--today"></i>
+            {{#str}}planner_legend_today, local_aitutor{{/str}}
+        </span>
+    </div>
+</section>

@@ -86,6 +86,51 @@ $string['exam_section'] = 'Kiểm tra';
 $string['jwt_secret'] = 'Khoá bí mật JWT';
 $string['jwt_secret_desc'] = 'Khoá bí mật dùng chung chuẩn HS256 để ký token ngắn hạn gửi tới dịch vụ Agent.';
 $string['messageprovider:escalation'] = 'Cảnh báo khoá học từ Trợ giảng AI';
+$string['messageprovider:study_reminder'] = 'Thông báo nhắc lịch học VCS';
+$string['planner_applied_toast'] = 'Đã gắn "{$a->plan}" ({$a->count} buổi · khung {$a->time}) lên Lịch học của bạn.';
+$string['planner_apply_btn'] = 'Áp dụng lên Lịch & Bật thông báo';
+$string['planner_badge_balanced'] = 'Khuyên dùng · 7 ngày';
+$string['planner_badge_intensive'] = 'Cấp tốc · Trong ngày';
+$string['planner_badge_relaxed'] = 'Chắc gốc · 14 ngày';
+$string['planner_confirm_body'] =
+    'Lộ trình "{$a->plan}" cho khoá {$a->course} ({$a->count} buổi, khung {$a->time}) đã gắn lên Lịch kèm nhắc giờ.';
+$string['planner_confirm_subject'] = 'Đã bật lịch học VCS: {$a}';
+$string['planner_desc_balanced'] =
+    '45 phút/ngày chia đều 7 chuyên đề (Lý thuyết + Bài tập cùng Trợ giảng AI) và ngày cuối Kiểm tra tổng hợp.';
+$string['planner_desc_intensive'] =
+    'Chia gọn kiến thức thành 2 ca ôn trọng tâm kèm 1 ca Kiểm tra tổng hợp ngay trong hôm nay.';
+$string['planner_desc_relaxed'] =
+    '30 phút/ngày trong 14 buổi nhỏ giúp nắm chắc từng dạng bài và luyện kỹ trước khi thi tổng hợp.';
+$string['planner_event_exam_guide'] = 'Làm đề kiểm tra tổng hợp độc lập (Trợ giảng AI tạm khoá trong lúc làm bài).';
+$string['planner_event_study_guide'] = 'Đọc lý thuyết trọng tâm, làm bài tập tự luyện và hỏi Trợ giảng AI khi vướng.';
+$string['planner_heading'] = 'Gợi ý phân chia lịch học & Thông báo nhắc học';
+$string['planner_legend_exam'] = 'Kiểm tra tổng hợp';
+$string['planner_legend_practice'] = 'Luyện tập chuyên đề';
+$string['planner_legend_theory'] = 'Lý thuyết & Trợ giảng AI';
+$string['planner_legend_today'] = 'Hôm nay';
+$string['planner_next_label'] = 'Nhắc lịch học sắp tới';
+$string['planner_notify_active'] = 'Thông báo: Đang bật';
+$string['planner_notify_muted'] = 'Thông báo: Đang tắt';
+$string['planner_notify_toggle'] = 'Gửi thông báo nhắc trước giờ học 30 phút';
+$string['planner_open_lesson'] = 'Vào học ngay';
+$string['planner_plan_balanced'] = 'Lộ trình 7 ngày cân bằng';
+$string['planner_plan_intensive'] = 'Ôn cấp tốc trong ngày';
+$string['planner_plan_relaxed'] = 'Lộ trình 14 ngày chắc gốc';
+$string['planner_reminder_body'] = 'Sắp đến giờ học trên VCS: {$a->session} ({$a->time}). Vào bài học: {$a->url}';
+$string['planner_reminder_subject'] = 'Nhắc lịch học VCS: {$a}';
+$string['planner_session_title'] = 'Buổi {$a->num}: {$a->topic}';
+$string['planner_subheading'] =
+    'Chọn nhịp độ phù hợp để hệ thống tự chia buổi học lên Lịch tháng và gửi thông báo nhắc trước giờ học.';
+$string['planner_tag_exam'] = '[Kiểm tra]';
+$string['planner_tag_practice'] = '[Luyện tập]';
+$string['planner_tag_theory'] = '[Lý thuyết]';
+$string['planner_task_send_reminders'] = 'Gửi thông báo nhắc lịch học VCS';
+$string['planner_time_0800'] = '08:00 (Buổi sáng)';
+$string['planner_time_1430'] = '14:30 (Buổi chiều)';
+$string['planner_time_1930'] = '19:30 (Buổi tối · Gợi ý)';
+$string['planner_time_2030'] = '20:30 (Buổi tối muộn)';
+$string['planner_time_label'] = 'Khung giờ nhắc học';
+$string['planner_view_calendar'] = 'Xem Lịch học VCS';
 $string['pluginname'] = 'Trợ giảng AI';
 $string['report_agent_offline'] =
     'Chưa kết nối được số liệu Trợ giảng AI; vẫn hiển thị đầy đủ kết quả đọc bài, luyện tập và thi trên Moodle.';

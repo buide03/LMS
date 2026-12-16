@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Apply friendly middle-school branding, course banner, and cover illustration.
+ * Apply VCS branding, SVG logos, course banner, cover illustration, and initial study schedules.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -32,13 +32,109 @@ require_once($CFG->libdir . '/clilib.php');
 set_config('brandcolor', '#4f46e5', 'theme_boost');
 
 $site = $DB->get_record('course', ['id' => SITEID], '*', MUST_EXIST);
-if ($site->fullname === 'LMS Toán THCS' || $site->shortname === 'LMS') {
+$legacyfullnames = ['LMS Toán THCS', 'Toán THCS · Học Cùng Trợ Giảng AI'];
+$legacyshortnames = ['LMS', 'Toán THCS AI'];
+if (
+    in_array($site->fullname, $legacyfullnames, true)
+    || in_array($site->shortname, $legacyshortnames, true)
+) {
     $DB->update_record('course', (object) [
         'id' => $site->id,
-        'fullname' => 'Toán THCS · Học Cùng Trợ Giảng AI',
-        'shortname' => 'Toán THCS AI',
+        'fullname' => 'VCS',
+        'shortname' => 'VCS',
         'timemodified' => time(),
     ]);
+}
+
+$logocompactsvg = <<<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 48" width="184" height="48" role="img" aria-label="VCS">
+  <defs>
+    <linearGradient id="vcsGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="vcsSpark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="3" width="42" height="42" rx="12" fill="url(#vcsGrad)"/>
+  <path d="M12.5 16.5L21.5 34.5C22.2 35.8 23.8 35.8 24.5 34.5L33.5 16.5"
+        fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M17.5 16.5L23 27.5L28.5 16.5"
+        fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34.5" cy="12.5" r="3.4" fill="url(#vcsSpark)"/>
+  <text x="56" y="33" fill="#1e1b4b" font-family="Inter, Segoe UI, Arial, sans-serif"
+        font-size="28" font-weight="900" letter-spacing="0.5">VCS</text>
+  <circle cx="128" cy="29" r="4" fill="#0d9488"/>
+</svg>
+SVG;
+
+$logosvg = <<<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 82" width="330" height="82" role="img" aria-label="VCS">
+  <defs>
+    <linearGradient id="vcsFullGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="vcsFullSpark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="9" width="64" height="64" rx="18" fill="url(#vcsFullGrad)"/>
+  <path d="M20 28L34 55C35.1 57 36.9 57 38 55L52 28"
+        fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M27.5 28L36 44.5L44.5 28"
+        fill="none" stroke="rgba(255,255,255,0.42)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="53" cy="22" r="5" fill="url(#vcsFullSpark)"/>
+  <text x="84" y="47" fill="#1e1b4b" font-family="Inter, Segoe UI, Arial, sans-serif"
+        font-size="38" font-weight="900" letter-spacing="1">VCS</text>
+  <circle cx="176" cy="41" r="5" fill="#0d9488"/>
+  <text x="85" y="67" fill="#4f46e5" font-family="Inter, Segoe UI, Arial, sans-serif"
+        font-size="12.5" font-weight="700" letter-spacing="1.4">HỆ THỐNG HỌC TẬP THÔNG MINH</text>
+</svg>
+SVG;
+
+$faviconsvg = <<<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="vcsFavGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#vcsFavGrad)"/>
+  <path d="M17 21L30 47C31 49 33 49 34 47L47 21"
+        fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="48" cy="16" r="4.8" fill="#fde047"/>
+</svg>
+SVG;
+
+$fs = get_file_storage();
+$sysctx = context_system::instance();
+$brandfiles = [
+    'logocompact' => ['vcs-logo-compact.svg', $logocompactsvg],
+    'logo' => ['vcs-logo.svg', $logosvg],
+    'favicon' => ['vcs-favicon.svg', $faviconsvg],
+];
+foreach ($brandfiles as $area => [$filename, $svgcontent]) {
+    $existing = $fs->get_file($sysctx->id, 'core_admin', $area, 0, '/', $filename);
+    if (!$existing || $existing->get_content() !== $svgcontent) {
+        $fs->delete_area_files($sysctx->id, 'core_admin', $area);
+        $fs->create_file_from_string([
+            'contextid' => $sysctx->id,
+            'component' => 'core_admin',
+            'filearea' => $area,
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => $filename,
+        ], $svgcontent);
+    }
+    set_config($area, '/' . $filename, 'core_admin');
 }
 
 $shortname = trim((string) (getenv('LMS_COURSE_SHORTNAME') ?: getenv('DEMO_COURSE_SHORTNAME') ?: 'TOAN-ONTAP'));
@@ -47,27 +143,27 @@ $course = $shortname !== '' ? $DB->get_record('course', ['shortname' => $shortna
 if ($course) {
     $hero = <<<'HTML'
 <div class="aitutor-course-hero">
-    <h3>Chào mừng các em đến với lớp Toán THCS – Ôn tập tổng hợp!</h3>
-    <p class="mb-0">Hệ thống bài đọc, bài tập tự luyện và <strong>Trợ giảng AI</strong> đồng hành từng bước giúp em tự hiểu bản chất và tự tin giải Toán.</p>
+    <h3>Chào mừng các em đến với lớp Toán THCS – Ôn tập tổng hợp trên VCS!</h3>
+    <p class="mb-0">Hệ thống bài đọc, bài tập tự luyện, lịch học thông minh và <strong>Trợ giảng AI</strong> đồng hành từng bước giúp em tự hiểu bản chất và tự tin giải Toán.</p>
     <div class="aitutor-hero-steps">
         <div class="aitutor-hero-step">
-            <strong>1. Đọc Lý thuyết</strong>
-            Mở bài đọc của từng chủ đề để ôn lại định nghĩa, công thức và ví dụ mẫu.
+            <strong>1. Đọc Lý thuyết theo Lịch</strong>
+            Mở bài đọc của từng chủ đề theo lịch gợi ý để ôn lại định nghĩa, công thức và ví dụ mẫu.
         </div>
         <div class="aitutor-hero-step">
             <strong>2. Luyện tập &amp; Hỏi Trợ giảng AI</strong>
             Làm bài tập tự luyện; khi vướng bước nào, bấm nút <em>✦ Trợ giảng AI</em> góc phải dưới để nhận gợi ý.
         </div>
         <div class="aitutor-hero-step">
-            <strong>3. Kiểm tra cuối buổi</strong>
-            Cuối giờ, kéo xuống mục <em>Kiểm tra</em> dưới cùng để làm đề tổng hợp (Trợ giảng AI tự tạm khoá trong lúc thi).
+            <strong>3. Kiểm tra cuối lộ trình</strong>
+            Cuối buổi, kéo xuống mục <em>Kiểm tra</em> dưới cùng để làm đề tổng hợp (Trợ giảng AI tự tạm khoá trong lúc thi).
         </div>
     </div>
 </div>
 HTML;
 
     $section0 = $DB->get_record('course_sections', ['course' => $course->id, 'section' => 0]);
-    if ($section0 && strpos((string) $section0->summary, 'aitutor-course-hero') === false) {
+    if ($section0 && strpos((string) $section0->summary, 'trên VCS!') === false) {
         course_update_section($course, $section0, [
             'name' => 'Hướng dẫn học tập',
             'summary' => $hero,
@@ -75,12 +171,12 @@ HTML;
         ]);
     }
 
-    $svg = <<<'SVG'
+    $coversvg = <<<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#4f46e5"/>
-      <stop offset="55%" stop-color="#6366f1"/>
+      <stop offset="55%" stop-color="#2563eb"/>
       <stop offset="100%" stop-color="#0d9488"/>
     </linearGradient>
   </defs>
@@ -97,13 +193,13 @@ HTML;
   <rect x="490" y="210" width="170" height="110" rx="18" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.35)" stroke-width="3"/>
   <text x="575" y="278" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="44" font-weight="bold">y = ax + b</text>
   <text x="670" y="126" text-anchor="middle" fill="#ffffff" font-family="Georgia, serif" font-size="54" font-weight="bold">π · √x</text>
-  <text x="68" y="88" fill="#e0e7ff" font-family="Arial, sans-serif" font-size="28" font-weight="bold">TOÁN THCS · TRỢ GIẢNG AI</text>
+  <text x="68" y="88" fill="#e0e7ff" font-family="Arial, sans-serif" font-size="28" font-weight="bold">VCS · TOÁN THCS &amp; TRỢ GIẢNG AI</text>
 </svg>
 SVG;
 
-    $fs = get_file_storage();
     $ctx = context_course::instance($course->id);
-    if (!$fs->file_exists($ctx->id, 'course', 'overviewfiles', 0, '/', 'toan-ontap-cover.svg')) {
+    $coverfile = $fs->get_file($ctx->id, 'course', 'overviewfiles', 0, '/', 'vcs-toan-ontap-cover.svg');
+    if (!$coverfile || $coverfile->get_content() !== $coversvg) {
         $fs->delete_area_files($ctx->id, 'course', 'overviewfiles');
         $fs->create_file_from_string([
             'contextid' => $ctx->id,
@@ -111,8 +207,12 @@ SVG;
             'filearea' => 'overviewfiles',
             'itemid' => 0,
             'filepath' => '/',
-            'filename' => 'toan-ontap-cover.svg',
-        ], $svg);
+            'filename' => 'vcs-toan-ontap-cover.svg',
+        ], $coversvg);
+    }
+
+    if (class_exists(\local_aitutor\local\study_planner::class)) {
+        \local_aitutor\local\study_planner::seed_active_users($course);
     }
 
     rebuild_course_cache($course->id, true);

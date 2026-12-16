@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Moodle output hook callbacks for the Tutor widget.
+ * Moodle output hook callbacks for the Tutor widget and Calendar Study Planner.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -26,11 +26,13 @@ namespace local_aitutor;
 
 use context_module;
 use core\hook\output\before_footer_html_generation;
+use core\hook\output\before_http_headers;
 use local_aitutor\local\exam_access;
+use local_aitutor\local\study_planner;
 use moodle_url;
 
 /**
- * Renders the Tutor widget on supported activity pages.
+ * Renders the Tutor widget on supported activity pages and the Study Planner on Calendar views.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -38,23 +40,53 @@ use moodle_url;
  */
 class hook_callbacks {
     /**
-     * Add the chat template before Moodle finalises the footer and JavaScript.
+     * Ensure first-time visitors on Dashboard or Calendar receive a default suggested study schedule.
+     *
+     * @param before_http_headers $hook Pre-header output hook.
+     */
+    public static function before_headers(before_http_headers $hook): void {
+        global $USER;
+
+        if (!isloggedin() || isguestuser()) {
+            return;
+        }
+        $pagetype = (string) $hook->renderer->get_page()->pagetype;
+        if ($pagetype === 'my-index' || str_starts_with($pagetype, 'calendar-')) {
+            study_planner::ensure_default_plan((int) $USER->id);
+        }
+    }
+
+    /**
+     * Add the Study Planner or Tutor chat template before Moodle finalises the footer.
      *
      * @param before_footer_html_generation $hook Footer output hook.
      */
     public static function before_footer(before_footer_html_generation $hook): void {
         global $DB, $USER;
 
-        if (
-            !get_config('local_aitutor', 'enabled')
-            || trim((string) get_config('local_aitutor', 'agent_url')) === ''
-            || !isloggedin() || isguestuser()
-        ) {
+        if (!isloggedin() || isguestuser()) {
             return;
         }
 
         $page = $hook->renderer->get_page();
-        $mode = match ($page->pagetype) {
+        $pagetype = (string) $page->pagetype;
+        if ($pagetype === 'my-index' || str_starts_with($pagetype, 'calendar-')) {
+            $context = study_planner::template_context((int) $USER->id, $page->url);
+            if ($context !== null) {
+                $page->requires->js_call_amd('local_aitutor/study_planner', 'init');
+                $hook->add_html($hook->renderer->render_from_template('local_aitutor/study_planner', $context));
+            }
+            return;
+        }
+
+        if (
+            !get_config('local_aitutor', 'enabled')
+            || trim((string) get_config('local_aitutor', 'agent_url')) === ''
+        ) {
+            return;
+        }
+
+        $mode = match ($pagetype) {
             'mod-book-view' => 'reading',
             'mod-quiz-attempt', 'mod-quiz-review' => 'exercise',
             default => null,
