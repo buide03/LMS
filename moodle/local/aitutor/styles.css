@@ -469,6 +469,96 @@ body.pagelayout-mydashboard {
     margin-bottom: 1.15rem;
 }
 
+.aitutor-live-today-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1.1rem;
+    margin-bottom: 0.85rem;
+    border-radius: 1rem;
+    background: #ffffff;
+    border: 1.5px solid #dbe4ff;
+    box-shadow: 0 4px 14px rgba(30, 41, 59, 0.05);
+}
+
+.aitutor-live-today-left {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+}
+
+.aitutor-date-flip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.45rem;
+    border-radius: 0.8rem;
+    overflow: hidden;
+    border: 1.5px solid #c7d2fe;
+    background: #ffffff;
+    box-shadow: 0 4px 10px rgba(79, 70, 229, 0.12);
+    flex-shrink: 0;
+}
+
+.aitutor-date-flip-month {
+    display: block;
+    width: 100%;
+    text-align: center;
+    background: var(--aitutor-indigo);
+    color: #ffffff;
+    font-size: 0.64rem;
+    font-weight: 800;
+    padding: 0.14rem 0.35rem;
+    letter-spacing: 0.02em;
+}
+
+.aitutor-date-flip-day {
+    display: block;
+    font-size: 1.28rem;
+    font-weight: 900;
+    line-height: 1.25;
+    padding: 0.15rem 0.4rem 0.2rem;
+    color: #1e1b4b;
+}
+
+.aitutor-live-today-title {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #1e1b4b;
+}
+
+.aitutor-live-today-sub {
+    font-size: 0.8rem;
+    color: #475569;
+    font-weight: 600;
+}
+
+.aitutor-live-clock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.42rem 0.9rem;
+    border-radius: 999px;
+    background: #1e1b4b;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 0.92rem;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 4px 12px rgba(30, 27, 75, 0.18);
+}
+
+.aitutor-live-tz {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.1rem 0.42rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    color: #c7d2fe;
+}
+
 .aitutor-planner-alert {
     display: flex;
     align-items: center;
@@ -839,8 +929,9 @@ body.pagelayout-mydashboard {
     letter-spacing: 0.02em;
 }
 
-.maincalendar .calendarmonth thead th.header:nth-child(6),
-.maincalendar .calendarmonth thead th.header:nth-child(7) {
+.maincalendar .calendarmonth thead th.header:first-child,
+.maincalendar .calendarmonth thead th.header:last-child,
+.maincalendar .calendarmonth thead th.header.is-weekend-header {
     background: #fff1f2;
     color: #be123c;
 }
@@ -886,17 +977,26 @@ body.pagelayout-mydashboard {
 }
 
 .maincalendar .calendarmonth td.day .day-number-circle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.85rem;
-    height: 1.85rem;
-    padding: 0 0.4rem;
-    border-radius: 999px;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: auto !important;
+    min-width: 1.95rem !important;
+    height: 1.95rem !important;
+    line-height: 1 !important;
+    padding: 0 0.48rem !important;
+    border-radius: 999px !important;
     font-weight: 800;
-    font-size: 0.86rem;
+    font-size: 0.88rem;
     color: #1e293b;
     background: #f1f5f9;
+}
+
+.maincalendar .calendarmonth td.day .day-number-circle .day-number {
+    display: inline !important;
+    padding: 0 !important;
+    width: auto !important;
+    line-height: 1 !important;
 }
 
 .maincalendar .calendarmonth td.day.weekend .day-number-circle {
@@ -908,6 +1008,13 @@ body.pagelayout-mydashboard {
     background: var(--aitutor-indigo) !important;
     color: #ffffff !important;
     box-shadow: 0 3px 10px rgba(79, 70, 229, 0.35);
+}
+
+.maincalendar .calendarmonth td.day.today .day-number-circle::after {
+    content: "· Hôm nay";
+    margin-left: 0.32rem;
+    font-size: 0.72rem;
+    font-weight: 700;
 }
 
 .maincalendar .calendarmonth td.day [data-region="day-content"] ul {

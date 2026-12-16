@@ -175,5 +175,7 @@ final class study_planner_test extends \advanced_testcase {
         $footerhook = new before_footer_html_generation($renderer);
         hook_callbacks::before_footer($footerhook);
         $this->assertStringContainsString('id="local-aitutor-study-planner"', $footerhook->get_output());
+        $this->assertStringContainsString('data-region="live-clock"', $footerhook->get_output());
+        $this->assertStringContainsString('data-region="live-date"', $footerhook->get_output());
     }
 }

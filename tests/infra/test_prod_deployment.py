@@ -37,6 +37,7 @@ def test_moodle_hardening_sets_production_preferences(name, value):
 def test_moodle_theme_sets_friendly_brand_and_course_banner():
     theme = (PROD / "theme.php").read_text(encoding="utf-8")
     assert "set_config('brandcolor', '#4f46e5', 'theme_boost');" in theme
+    assert "set_config('calendar_startwday', 0);" in theme
     assert "'fullname' => 'VCS'" in theme
     assert "'shortname' => 'VCS'" in theme
     assert "vcs-logo-compact.svg" in theme

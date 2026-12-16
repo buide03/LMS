@@ -30,6 +30,8 @@ require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->libdir . '/clilib.php');
 
 set_config('brandcolor', '#4f46e5', 'theme_boost');
+set_config('calendar_startwday', 0);
+$DB->delete_records('user_preferences', ['name' => 'calendar_startwday']);
 
 $site = $DB->get_record('course', ['id' => SITEID], '*', MUST_EXIST);
 $legacyfullnames = ['LMS Toán THCS', 'Toán THCS · Học Cùng Trợ Giảng AI'];

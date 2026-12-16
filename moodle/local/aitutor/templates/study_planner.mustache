@@ -37,7 +37,29 @@
     }
 }}
 <section id="local-aitutor-study-planner" class="aitutor-study-planner mb-3" hidden
+    data-timezone="{{todaytz}}"
     aria-label="{{#str}}planner_heading, local_aitutor{{/str}}">
+    <div class="aitutor-live-today-bar">
+        <div class="aitutor-live-today-left">
+            <div class="aitutor-date-flip" aria-hidden="true">
+                <span class="aitutor-date-flip-month" data-region="live-month">{{todaymonth}}</span>
+                <span class="aitutor-date-flip-day" data-region="live-day">{{todayday}}</span>
+            </div>
+            <div>
+                <div class="aitutor-live-today-title">
+                    {{#str}}planner_today_prefix, local_aitutor{{/str}}:
+                    <span data-region="live-date">{{todayfull}}</span>
+                </div>
+                <div class="aitutor-live-today-sub">{{#str}}planner_today_synced, local_aitutor{{/str}}</div>
+            </div>
+        </div>
+        <div class="aitutor-live-clock-pill">
+            <span aria-hidden="true">🕒</span>
+            <span data-region="live-clock">{{todayclock}}</span>
+            <span class="aitutor-live-tz">GMT+7</span>
+        </div>
+    </div>
+
     {{#hasnext}}
     <div class="aitutor-planner-alert">
         <div class="aitutor-planner-alert-main">
