@@ -631,6 +631,11 @@ final class course_report {
                 ];
             }
 
+            $reasonkey = 'escalation_reason_' . $record->reason;
+            $reasonlabel = get_string_manager()->string_exists($reasonkey, 'local_aitutor')
+                ? get_string($reasonkey, 'local_aitutor')
+                : (string) $record->reason;
+
             $items[] = [
                 'id' => (int) $record->id,
                 'userid' => (int) $record->userid,
@@ -638,7 +643,7 @@ final class course_report {
                 'student' => $studentname,
                 'activity' => $activity !== '' ? format_string($activity) : get_string('escalation_noactivity', 'local_aitutor'),
                 'reason' => (string) $record->reason,
-                'reason_label' => get_string('escalation_reason_' . $record->reason, 'local_aitutor'),
+                'reason_label' => $reasonlabel,
                 'urgency' => (string) $record->urgency,
                 'urgency_label' => get_string('escalation_urgency_' . $record->urgency, 'local_aitutor'),
                 'status' => (string) $record->status,

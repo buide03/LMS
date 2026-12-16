@@ -400,7 +400,7 @@ final class course_report_test extends \advanced_testcase {
         $this->assertSame('no_data', $gaps['students'][(int) $bob->id]['level']);
 
         escalation::record(
-            ['courseid' => (int) $course->id, 'userid' => (int) $bob->id, 'reason' => 'repeated_struggle'],
+            ['courseid' => (int) $course->id, 'userid' => (int) $bob->id, 'reason' => 'persistent_struggle'],
             'high',
             '=CMD Cần hỗ trợ bài số nguyên tố',
             'Em không hiểu vì sao sai',
@@ -492,14 +492,14 @@ final class course_report_test extends \advanced_testcase {
         $reportsnode = $sec->get('coursereports');
         $this->assertNotNull($reportsnode);
         $this->assertStringContainsString('/local/aitutor/reports.php', $reportsnode->action->out(false));
-        $this->assertNull($sec->get('badgesview'));
-        $this->assertNull($sec->get('competencies'));
+        $this->assertFalse($sec->get('badgesview'));
+        $this->assertFalse($sec->get('competencies'));
         $this->assertSame(4, $sec->children->count());
 
         $this->setUser($student);
         $ssec = $buildsecondary();
         hook_callbacks::secondary_extend(new secondary_extend($ssec));
-        $this->assertNull($ssec->get('coursereports'));
-        $this->assertNull($ssec->get('badgesview'));
+        $this->assertFalse($ssec->get('coursereports'));
+        $this->assertFalse($ssec->get('badgesview'));
     }
 }
