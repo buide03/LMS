@@ -1375,3 +1375,78 @@ body.pagelayout-mydashboard {
     background: #ccfbf1;
     color: #0f766e;
 }
+
+/* Teacher AI Quiz Generator Banner & Form */
+.aitutor-teacher-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border-radius: 1rem;
+    background: linear-gradient(135deg, #eef2ff 0%, #f0fdfa 100%);
+    border: 1.5px solid #c7d2fe;
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.08);
+}
+
+.aitutor-teacher-bar__title {
+    font-weight: 800;
+    font-size: 1rem;
+    color: #1e1b4b;
+}
+
+.aitutor-teacher-bar__desc {
+    font-size: 0.85rem;
+    color: #475569;
+    margin-top: 0.15rem;
+}
+
+.aitutor-teacher-bar__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.aitutor-quizgen-card {
+    background: #ffffff;
+    border-radius: 1rem;
+    border: 1.5px solid #e2e8f0;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.05);
+}
+
+.aitutor-quizgen-success {
+    background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+    border-radius: 1rem;
+    border: 1.5px solid #86efac;
+}
+
+.aitutor-mode-option {
+    border-radius: 0.85rem;
+    border: 1.5px solid #dbe2f4;
+    background: #f8fafc;
+    cursor: pointer;
+    height: 100%;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.aitutor-mode-option:hover {
+    border-color: #6366f1;
+    background: #ffffff;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.08);
+}
+
+.aitutor-quizgen-qcard {
+    background: #ffffff;
+    border-radius: 0.9rem;
+    border: 1.5px solid #dbe2f4;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+.aitutor-quizgen-preview {
+    padding: 0.65rem 0.9rem;
+    border-radius: 0.65rem;
+    background: #f8fafc;
+    border-left: 3.5px solid #6366f1;
+    font-size: 0.93rem;
+}

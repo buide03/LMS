@@ -26,6 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['agent_url'] = 'URL dịch vụ Agent';
 $string['agent_url_desc'] = 'URL gốc của dịch vụ FastAPI AI Tutor (ví dụ: http://localhost/agent).';
+$string['aitutor:createquiz'] = 'Tải tệp đề bài và tạo Quiz trong khoá học bằng AI';
 $string['aitutor:manage'] = 'Quản trị cấu hình và dịch vụ web AI Tutor';
 $string['aitutor:use'] = 'Sử dụng Trợ giảng AI';
 $string['aitutor:viewescalations'] = 'Xem và xử lý cảnh báo Trợ giảng AI trong khoá học';
@@ -201,6 +202,80 @@ $string['planner_today_prefix'] = 'Hôm nay';
 $string['planner_today_synced'] = 'Đồng bộ đúng theo lịch thực tế bên ngoài (CN → T2..T7 · Giờ Việt Nam)';
 $string['planner_view_calendar'] = 'Xem Lịch học VCS';
 $string['pluginname'] = 'Trợ giảng AI';
+$string['quizgen_add_question'] = 'Thêm câu hỏi mới';
+$string['quizgen_back_course'] = 'Quay lại khoá học';
+$string['quizgen_banner_desc'] =
+    'Tải lên đề PDF hoặc Word (.docx) để AI tự tách câu hỏi, giải đáp án và tạo đề kiểm tra giữa kỳ, cuối khoá hoặc bài luyện tập.';
+$string['quizgen_banner_title'] = 'Công cụ AI tạo đề Kiểm tra & Bài tập dành cho Giảng viên';
+$string['quizgen_btn_extract'] = 'Phân tích đề bằng AI';
+$string['quizgen_btn_publish'] = 'Tạo đề Quiz ngay trong khoá học';
+$string['quizgen_btn_reupload'] = 'Tải lại tệp khác';
+$string['quizgen_create_another'] = 'Tạo thêm đề khác';
+$string['quizgen_diff_easy'] = 'Nhận biết / Dễ';
+$string['quizgen_diff_hard'] = 'Vận dụng cao / Khó';
+$string['quizgen_diff_medium'] = 'Thông hiểu - Vận dụng';
+$string['quizgen_err_agent_failed'] = 'AI chưa phân tích được tệp đề này. Vui lòng kiểm tra lại tệp và thử lại.';
+$string['quizgen_err_agent_unconfigured'] = 'Chưa cấu hình kết nối tới dịch vụ AI Agent.';
+$string['quizgen_err_agent_unreachable'] = 'Không kết nối được tới dịch vụ AI Agent. Vui lòng thử lại sau ít giây.';
+$string['quizgen_err_course_locked'] = 'Khoá học đang được cập nhật dữ liệu. Vui lòng thử lại sau vài giây.';
+$string['quizgen_err_empty_input'] = 'Vui lòng chọn tệp đề bài (.pdf, .docx, .txt, .md) hoặc dán nội dung câu hỏi.';
+$string['quizgen_err_empty_stem'] = 'Mọi câu hỏi được tích chọn đều phải có nội dung câu hỏi.';
+$string['quizgen_err_file_too_large'] = 'Tệp tải lên vượt quá giới hạn 15 MB.';
+$string['quizgen_err_invalid_name'] = 'Vui lòng nhập tên đề hợp lệ (tối đa 255 ký tự).';
+$string['quizgen_err_invalid_qtype'] = 'Loại câu hỏi không hợp lệ.';
+$string['quizgen_err_mcq_answer'] = 'Câu hỏi trắc nghiệm phải có đáp án đúng thuộc một trong các lựa chọn đã điền (A, B, C, D).';
+$string['quizgen_err_mcq_choices'] = 'Câu hỏi trắc nghiệm cần ít nhất 2 phương án trả lời không trống.';
+$string['quizgen_err_no_questions'] = 'AI không tìm thấy câu hỏi nào trong tài liệu đã tải lên.';
+$string['quizgen_err_none_selected'] = 'Vui lòng tích chọn ít nhất 1 câu hỏi để đưa vào đề Quiz.';
+$string['quizgen_err_numeric_answer'] = 'Câu hỏi điền số phải có đáp án là một giá trị số hợp lệ.';
+$string['quizgen_err_short_answer'] = 'Câu hỏi trả lời ngắn phải có đáp án chuẩn không trống.';
+$string['quizgen_err_upload_failed'] = 'Tải tệp lên không thành công. Vui lòng chọn lại tệp.';
+$string['quizgen_extracting_wait'] = 'AI đang đọc tài liệu, bóc tách câu hỏi và giải kiểm tra đáp án (khoảng 15-45 giây)...';
+$string['quizgen_field_answer'] = 'Đáp án đúng';
+$string['quizgen_field_attempts'] = 'Số lượt làm tối đa (0 = không giới hạn)';
+$string['quizgen_field_file'] = 'Tải tệp đề kiểm tra / bài tập (.pdf, .docx, .txt, .md)';
+$string['quizgen_field_kc'] = 'Chủ đề kiến thức (KC)';
+$string['quizgen_field_mode'] = 'Mục đích bài tập / bài kiểm tra';
+$string['quizgen_field_name'] = 'Tên hiển thị trong khoá học';
+$string['quizgen_field_note'] = 'Ghi chú yêu cầu thêm cho AI (tuỳ chọn)';
+$string['quizgen_field_paste'] = 'Hoặc dán trực tiếp nội dung câu hỏi vào đây (tuỳ chọn)';
+$string['quizgen_field_section'] = 'Đặt vào mục / chương trong khoá học';
+$string['quizgen_field_solution'] = 'Lời giải tham khảo / Hướng dẫn chấm';
+$string['quizgen_field_stem'] = 'Nội dung câu hỏi (hỗ trợ công thức LaTeX $...$)';
+$string['quizgen_field_timelimit'] = 'Thời gian làm bài - phút (0 = không giới hạn)';
+$string['quizgen_field_tolerance'] = 'Sai số cho phép';
+$string['quizgen_file_help'] =
+    'Hỗ trợ PDF (bản gõ máy hoặc bản scan ảnh), Word 2007+ (.docx có công thức Equation) và tệp văn bản tối đa 15 MB.';
+$string['quizgen_heading'] = 'Tạo đề Quiz từ tệp PDF / Word bằng AI';
+$string['quizgen_kc_none'] = '— Không gắn mã KC cụ thể —';
+$string['quizgen_mode_exam_desc'] =
+    'Tự động khoá Trợ giảng AI trong lúc học sinh làm bài và tổng hợp điểm (/10) ngay vào mục Điểm kiểm tra ở trang Báo cáo.';
+$string['quizgen_mode_exam_short'] = 'Bài kiểm tra lấy điểm (Giữa kỳ / Cuối khoá — khoá Trợ giảng AI, tổng hợp vào Báo cáo thi)';
+$string['quizgen_mode_exam_title'] = 'Bài kiểm tra đánh giá (Giữa kỳ / Cuối khoá / Kiểm tra định kỳ)';
+$string['quizgen_mode_practice_desc'] =
+    'Học sinh làm bài có Trợ giảng AI gợi ý từng bước (vẫn ẩn đáp án khi đang làm dở) và tự động thống kê lỗ hổng kiến thức.';
+$string['quizgen_mode_practice_short'] = 'Bài tập tự luyện (có Trợ giảng AI đồng hành gợi mở, rèn luyện nhiều lần)';
+$string['quizgen_mode_practice_title'] = 'Bài tập tự luyện có Trợ giảng AI hỗ trợ';
+$string['quizgen_name_placeholder'] = 'Ví dụ: Kiểm tra giữa kỳ Toán 9';
+$string['quizgen_note_placeholder'] = 'Ví dụ: Chỉ lấy 10 câu trắc nghiệm đầu tiên...';
+$string['quizgen_open_quiz'] = 'Mở đề Quiz vừa tạo';
+$string['quizgen_open_reports'] = 'Xem Báo cáo kết quả lớp';
+$string['quizgen_paste_placeholder'] = 'Bạn cũng có thể copy/dán trực tiếp đề bài từ Word, Google Docs hoặc Zalo vào đây...';
+$string['quizgen_qtype_essay'] = 'Tự luận (giáo viên chấm)';
+$string['quizgen_qtype_mcq'] = 'Trắc nghiệm 4 lựa chọn (A/B/C/D)';
+$string['quizgen_qtype_numeric'] = 'Điền đáp số (kiểu số)';
+$string['quizgen_qtype_short'] = 'Trả lời ngắn';
+$string['quizgen_question_num'] = 'Câu {$a}';
+$string['quizgen_review_heading'] = 'Xem trước & chỉnh sửa câu hỏi AI đã tách ({$a} câu)';
+$string['quizgen_section_exam_end'] = 'Cuối khoá học — Mục Đề kiểm tra & Đánh giá';
+$string['quizgen_settings_heading'] = 'Cấu hình đề trong khoá học';
+$string['quizgen_subheading'] =
+    'Tải tệp PDF hoặc Word (.docx) để AI tự tách câu hỏi & giải đáp án; thầy cô duyệt lại rồi xuất bản ngay vào khoá học.';
+$string['quizgen_success_body'] =
+    'Đã tạo và mở đề "{$a->name}" ({$a->count} câu · {$a->mode}). Học sinh trong khoá có thể vào làm bài ngay lập tức.';
+$string['quizgen_success_heading'] = 'Đã xuất bản đề Quiz vào khoá học thành công!';
+$string['quizgen_title'] = 'Tạo đề Quiz bằng AI';
+$string['quizgen_toolbar_btn'] = 'Tạo đề Quiz bằng AI (PDF / Word)';
 $string['report_agent_offline'] =
     'Chưa kết nối được số liệu Trợ giảng AI; vẫn hiển thị đầy đủ kết quả đọc bài, luyện tập và thi trên Moodle.';
 $string['report_back_to_class'] = 'Quay lại thống kê cả lớp';

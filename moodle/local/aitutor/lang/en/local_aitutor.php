@@ -26,6 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['agent_url'] = 'Agent service URL';
 $string['agent_url_desc'] = 'Base URL of the AI Tutor FastAPI service (for example, http://localhost/agent).';
+$string['aitutor:createquiz'] = 'Upload worksheets and generate course quizzes with AI';
 $string['aitutor:manage'] = 'Manage AI Tutor settings and web services';
 $string['aitutor:use'] = 'Use AI Tutor';
 $string['aitutor:viewescalations'] = 'Review AI Tutor escalations for a course';
@@ -201,6 +202,80 @@ $string['planner_today_prefix'] = 'Today';
 $string['planner_today_synced'] = 'Synced with real-world calendar (Sun → Sat · Vietnam GMT+7)';
 $string['planner_view_calendar'] = 'View study calendar';
 $string['pluginname'] = 'AI Tutor';
+$string['quizgen_add_question'] = 'Add new question';
+$string['quizgen_back_course'] = 'Back to course';
+$string['quizgen_banner_desc'] =
+    'Upload a PDF or Word (.docx) worksheet/exam so AI extracts questions, solves answers, and builds a course Quiz.';
+$string['quizgen_banner_title'] = 'AI Exam & Worksheet Builder for Teachers';
+$string['quizgen_btn_extract'] = 'Analyze worksheet with AI';
+$string['quizgen_btn_publish'] = 'Create Quiz in course now';
+$string['quizgen_btn_reupload'] = 'Upload another file';
+$string['quizgen_create_another'] = 'Create another Quiz';
+$string['quizgen_diff_easy'] = 'Easy';
+$string['quizgen_diff_hard'] = 'Hard';
+$string['quizgen_diff_medium'] = 'Medium';
+$string['quizgen_err_agent_failed'] = 'AI could not analyze this worksheet. Please review the file and try again.';
+$string['quizgen_err_agent_unconfigured'] = 'The AI Agent service is not configured yet.';
+$string['quizgen_err_agent_unreachable'] = 'Could not reach the AI Agent service. Please try again in a moment.';
+$string['quizgen_err_course_locked'] = 'This course is currently being updated. Please retry in a few seconds.';
+$string['quizgen_err_empty_input'] = 'Please upload a worksheet file (.pdf, .docx, .txt, .md) or paste question text.';
+$string['quizgen_err_empty_stem'] = 'Every selected question must have non-empty question text.';
+$string['quizgen_err_file_too_large'] = 'The uploaded file exceeds the 15 MB limit.';
+$string['quizgen_err_invalid_name'] = 'Please enter a valid Quiz title (up to 255 characters).';
+$string['quizgen_err_invalid_qtype'] = 'Unsupported question type selected.';
+$string['quizgen_err_mcq_answer'] = 'Each multiple-choice question must specify a valid correct option (A, B, C, or D).';
+$string['quizgen_err_mcq_choices'] = 'Each multiple-choice question requires at least two non-empty choices.';
+$string['quizgen_err_no_questions'] = 'AI did not find any valid questions in the uploaded document.';
+$string['quizgen_err_none_selected'] = 'Please select at least one question to include in the Quiz.';
+$string['quizgen_err_numeric_answer'] = 'Numeric questions must have a valid number as the answer.';
+$string['quizgen_err_short_answer'] = 'Short-answer questions must have a non-empty expected answer.';
+$string['quizgen_err_upload_failed'] = 'File upload failed. Please choose the file again.';
+$string['quizgen_extracting_wait'] = 'AI is reading the file, extracting questions, and verifying answers (15-45s)...';
+$string['quizgen_field_answer'] = 'Correct answer';
+$string['quizgen_field_attempts'] = 'Max attempts (0 = unlimited)';
+$string['quizgen_field_file'] = 'Upload exam / worksheet file (.pdf, .docx, .txt, .md)';
+$string['quizgen_field_kc'] = 'Knowledge component (KC)';
+$string['quizgen_field_mode'] = 'Quiz purpose in course';
+$string['quizgen_field_name'] = 'Quiz title in course';
+$string['quizgen_field_note'] = 'Extra instructions for AI (optional)';
+$string['quizgen_field_paste'] = 'Or paste question text directly (optional)';
+$string['quizgen_field_section'] = 'Target section in course';
+$string['quizgen_field_solution'] = 'Reference solution / grading guide';
+$string['quizgen_field_stem'] = 'Question stem (supports LaTeX $...$)';
+$string['quizgen_field_timelimit'] = 'Time limit in minutes (0 = none)';
+$string['quizgen_field_tolerance'] = 'Numeric tolerance';
+$string['quizgen_file_help'] =
+    'Supports PDF (typed or scanned), Word 2007+ (.docx with Equation formulas), and UTF-8 text up to 15 MB.';
+$string['quizgen_heading'] = 'Create Course Quiz from PDF / Word with AI';
+$string['quizgen_kc_none'] = '— Not linked to a specific KC —';
+$string['quizgen_mode_exam_desc'] =
+    'Locks AI Tutor during the test to prevent cheating and records scores (/10) directly into Teacher Exam Reports.';
+$string['quizgen_mode_exam_short'] = 'Graded Exam (Midterm / Final — AI Tutor locked, counted in Exam Reports)';
+$string['quizgen_mode_exam_title'] = 'Graded Assessment (Midterm / Final / Periodic Test)';
+$string['quizgen_mode_practice_desc'] =
+    'Allows AI Tutor step-by-step Socratic hints while hiding answers during active attempts; feeds Knowledge Gap stats.';
+$string['quizgen_mode_practice_short'] = 'Practice Worksheet (AI Tutor hints enabled, unlimited practice)';
+$string['quizgen_mode_practice_title'] = 'Practice Exercise with AI Tutor';
+$string['quizgen_name_placeholder'] = 'e.g. Midterm Exam - Grade 9 Math';
+$string['quizgen_note_placeholder'] = 'e.g. Extract only the first 10 multiple-choice questions...';
+$string['quizgen_open_quiz'] = 'Open created Quiz';
+$string['quizgen_open_reports'] = 'View class grade report';
+$string['quizgen_paste_placeholder'] = 'You can also paste questions from Word, Google Docs, or Zalo here...';
+$string['quizgen_qtype_essay'] = 'Essay (manual grading)';
+$string['quizgen_qtype_mcq'] = 'Multiple choice (A/B/C/D)';
+$string['quizgen_qtype_numeric'] = 'Numeric answer';
+$string['quizgen_qtype_short'] = 'Short answer';
+$string['quizgen_question_num'] = 'Question {$a}';
+$string['quizgen_review_heading'] = 'Review & edit extracted questions ({$a} questions)';
+$string['quizgen_section_exam_end'] = 'End of course — Assessments & Exams section';
+$string['quizgen_settings_heading'] = 'Quiz configuration';
+$string['quizgen_subheading'] =
+    'Upload an exam or worksheet file so AI extracts questions & answers for your review before publishing.';
+$string['quizgen_success_body'] =
+    'Published "{$a->name}" ({$a->count} questions · {$a->mode}). Students can start taking it immediately.';
+$string['quizgen_success_heading'] = 'Quiz created and published to the course!';
+$string['quizgen_title'] = 'Create Quiz with AI';
+$string['quizgen_toolbar_btn'] = 'Create Quiz with AI (PDF / Word)';
 $string['report_agent_offline'] =
     'AI Tutor statistics are temporarily offline. Moodle reading, practice, and exam data are still shown.';
 $string['report_back_to_class'] = 'Back to class summary';

@@ -824,6 +824,9 @@ final class course_report {
             return ['columns' => $columns, 'rows' => $rows];
         }
 
+        $multiexams = isset($payload['exams']) && is_array($payload['exams']) && count($payload['exams']) > 1
+            ? $payload['exams']
+            : [];
         $columns = [
             'code' => get_string('report_col_code', 'local_aitutor'),
             'student' => get_string('report_col_student', 'local_aitutor'),
@@ -833,6 +836,11 @@ final class course_report {
             'practice_accuracy' => get_string('report_col_practice_accuracy', 'local_aitutor'),
             'exam_status' => get_string('report_col_exam_status', 'local_aitutor'),
             'exam_score' => get_string('report_col_exam_score', 'local_aitutor'),
+        ];
+        foreach ($multiexams as $exmeta) {
+            $columns['exam_' . $exmeta['cmid']] = self::safe_csv_cell((string) $exmeta['name']) . ' (/10)';
+        }
+        $columns += [
             'tutor_turns' => get_string('report_col_tutor_turns', 'local_aitutor'),
             'mastery' => get_string('report_col_mastery', 'local_aitutor'),
             'alerts' => get_string('report_col_alerts', 'local_aitutor'),
@@ -852,7 +860,7 @@ final class course_report {
                 ? ($st['avg_mastery_pct'] . '%')
                 : '-';
 
-            $rows[] = [
+            $row = [
                 'code' => self::safe_csv_cell($st['code']),
                 'student' => self::safe_csv_cell($st['fullname']),
                 'reading' => $reading,
@@ -861,10 +869,32 @@ final class course_report {
                 'practice_accuracy' => $accuracy,
                 'exam_status' => self::safe_csv_cell(get_string('report_exam_' . $st['exam_status'], 'local_aitutor')),
                 'exam_score' => $examscore,
+            ];
+            if ($multiexams) {
+                $bycmid = [];
+                foreach (($st['exams'] ?? []) as $stex) {
+                    $bycmid[(int) $stex['cmid']] = $stex;
+                }
+                foreach ($multiexams as $exmeta) {
+                    $ecmid = (int) $exmeta['cmid'];
+                    $stex = $bycmid[$ecmid] ?? null;
+                    if ($stex && $stex['score_10'] !== null) {
+                        $row['exam_' . $ecmid] = number_format((float) $stex['score_10'], 2, '.', '');
+                    } else if ($stex) {
+                        $row['exam_' . $ecmid] = self::safe_csv_cell(
+                            get_string('report_exam_' . $stex['status'], 'local_aitutor')
+                        );
+                    } else {
+                        $row['exam_' . $ecmid] = '-';
+                    }
+                }
+            }
+            $row += [
                 'tutor_turns' => $tutor,
                 'mastery' => $mastery,
                 'alerts' => (string) $st['escalations_open'],
             ];
+            $rows[] = $row;
         }
         return ['columns' => $columns, 'rows' => $rows];
     }
