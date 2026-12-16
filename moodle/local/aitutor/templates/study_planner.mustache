@@ -17,7 +17,7 @@
 {{!
     @template local_aitutor/study_planner
 
-    Suggested study schedule breakdown and reminder controls mounted inside Moodle Calendar.
+    Today, the next study session and a collapsed form to change the study plan, shown above the Moodle Calendar.
 
     Example context (json):
     {
@@ -26,131 +26,94 @@
         "courseid": 2,
         "coursename": "Toán THCS – Ôn tập tổng hợp",
         "returnurl": "/my/",
+        "todayfull": "Thứ Tư, 16 tháng 12 2026",
+        "todayclock": "19:05",
+        "todaytz": "Asia/Ho_Chi_Minh",
         "notify": true,
         "totalsessions": 8,
         "hasnext": true,
-        "nextname": "[Lý thuyết & AI] Buổi 1: Các loại số khác nhau",
-        "nexttime": "Thứ Tư, 16 Tháng 12 2026, 7:30 PM",
+        "nextname": "[Lý thuyết] Buổi 1: Các loại số khác nhau",
+        "nexttime": "Thứ Tư, 16 tháng 12 2026, 7:30 PM",
         "nexturl": "/mod/book/view.php?id=2",
-        "plans": [],
-        "times": []
+        "plans": [{"key": "balanced", "selected": true, "recommended": true, "badge": "Khuyên dùng",
+            "title": "Lộ trình 7 ngày", "desc": "7 buổi, 45 phút mỗi ngày."}],
+        "times": [{"value": "19:30", "selected": true, "label": "19:30 tối"}]
     }
 }}
-<section id="local-aitutor-study-planner" class="aitutor-study-planner mb-3" hidden
+<section id="local-aitutor-study-planner" class="aitutor-planner mb-3" hidden
     data-timezone="{{todaytz}}"
     aria-label="{{#str}}planner_heading, local_aitutor{{/str}}">
-    <div class="aitutor-live-today-bar">
-        <div class="aitutor-live-today-left">
-            <div class="aitutor-date-flip" aria-hidden="true">
-                <span class="aitutor-date-flip-month" data-region="live-month">{{todaymonth}}</span>
-                <span class="aitutor-date-flip-day" data-region="live-day">{{todayday}}</span>
-            </div>
-            <div>
-                <div class="aitutor-live-today-title">
-                    {{#str}}planner_today_prefix, local_aitutor{{/str}}:
-                    <span data-region="live-date">{{todayfull}}</span>
-                </div>
-                <div class="aitutor-live-today-sub">{{#str}}planner_today_synced, local_aitutor{{/str}}</div>
-            </div>
+    <div class="aitutor-planner-now">
+        <div class="aitutor-planner-today">
+            <span data-region="live-date">{{todayfull}}</span>
+            <span class="aitutor-planner-clock" data-region="live-clock">{{todayclock}}</span>
         </div>
-        <div class="aitutor-live-clock-pill">
-            <span aria-hidden="true">🕒</span>
-            <span data-region="live-clock">{{todayclock}}</span>
-            <span class="aitutor-live-tz">GMT+7</span>
+        {{#hasnext}}
+        <div class="aitutor-planner-next">
+            <div class="aitutor-planner-next-text">
+                <span class="aitutor-planner-next-label">{{#str}}planner_next_label, local_aitutor{{/str}}</span>
+                <span class="aitutor-planner-next-name">{{nextname}}</span>
+                <span class="aitutor-planner-next-time">{{nexttime}}</span>
+            </div>
+            <a href="{{nexturl}}" class="btn btn-primary btn-sm">{{#str}}planner_open_lesson, local_aitutor{{/str}}</a>
         </div>
+        {{/hasnext}}
     </div>
 
-    {{#hasnext}}
-    <div class="aitutor-planner-alert">
-        <div class="aitutor-planner-alert-main">
-            <span class="aitutor-planner-bell" aria-hidden="true">🔔</span>
-            <div>
-                <div class="aitutor-planner-alert-kicker">
-                    {{#str}}planner_next_label, local_aitutor{{/str}}
-                    {{#notify}}
-                    <span class="aitutor-notify-pill aitutor-notify-pill--on">
-                        {{#str}}planner_notify_active, local_aitutor{{/str}}
+    <details class="aitutor-planner-edit">
+        <summary>
+            <span class="aitutor-planner-summary">
+                <strong>{{#str}}planner_heading, local_aitutor{{/str}}:</strong>
+                {{#plans}}{{#selected}}{{title}}{{/selected}}{{/plans}},
+                {{#times}}{{#selected}}{{value}}{{/selected}}{{/times}},
+                {{#notify}}{{#str}}planner_notify_active, local_aitutor{{/str}}{{/notify}}{{^notify}}{{#str}}planner_notify_muted, local_aitutor{{/str}}{{/notify}}
+            </span>
+            <span class="aitutor-planner-change">{{#str}}planner_change, local_aitutor{{/str}}</span>
+        </summary>
+        <form method="post" action="{{actionurl}}" class="aitutor-planner-form">
+            <input type="hidden" name="sesskey" value="{{sesskey}}">
+            <input type="hidden" name="courseid" value="{{courseid}}">
+            <input type="hidden" name="returnurl" value="{{returnurl}}">
+
+            <fieldset class="aitutor-planner-tracks">
+                <legend class="sr-only">{{#str}}planner_heading, local_aitutor{{/str}}</legend>
+                {{#plans}}
+                <label class="aitutor-track-card{{#selected}} is-selected{{/selected}}">
+                    <input type="radio" name="plan" value="{{key}}" class="aitutor-track-radio"{{#selected}} checked{{/selected}}>
+                    <span class="aitutor-track-text">
+                        <span class="aitutor-track-title">
+                            {{title}}
+                            {{#recommended}}<span class="aitutor-track-badge">{{badge}}</span>{{/recommended}}
+                        </span>
+                        <span class="aitutor-track-desc">{{desc}}</span>
                     </span>
-                    {{/notify}}
-                    {{^notify}}
-                    <span class="aitutor-notify-pill aitutor-notify-pill--off">
-                        {{#str}}planner_notify_muted, local_aitutor{{/str}}
-                    </span>
-                    {{/notify}}
-                </div>
-                <div class="aitutor-planner-alert-title">{{nextname}}</div>
-                <div class="aitutor-planner-alert-meta">{{nexttime}} · {{coursename}}</div>
-            </div>
-        </div>
-        <a href="{{nexturl}}" class="btn btn-sm aitutor-planner-cta">
-            {{#str}}planner_open_lesson, local_aitutor{{/str}} →
-        </a>
-    </div>
-    {{/hasnext}}
+                </label>
+                {{/plans}}
+            </fieldset>
 
-    <form method="post" action="{{actionurl}}" class="aitutor-planner-box">
-        <input type="hidden" name="sesskey" value="{{sesskey}}">
-        <input type="hidden" name="courseid" value="{{courseid}}">
-        <input type="hidden" name="returnurl" value="{{returnurl}}">
-
-        <div class="aitutor-planner-header">
-            <div>
-                <h4 class="aitutor-planner-title mb-1">{{#str}}planner_heading, local_aitutor{{/str}}</h4>
-                <p class="aitutor-planner-subtitle mb-0">{{#str}}planner_subheading, local_aitutor{{/str}}</p>
-            </div>
-            <span class="aitutor-planner-course-chip">{{coursename}}</span>
-        </div>
-
-        <div class="aitutor-planner-tracks">
-            {{#plans}}
-            <label class="aitutor-track-card{{#selected}} is-selected{{/selected}}{{#recommended}} is-recommended{{/recommended}}">
-                <input type="radio" name="plan" value="{{key}}" class="aitutor-track-radio"{{#selected}} checked{{/selected}}>
-                <span class="aitutor-track-badge">{{badge}}</span>
-                <span class="aitutor-track-title">{{title}}</span>
-                <span class="aitutor-track-desc">{{desc}}</span>
-            </label>
-            {{/plans}}
-        </div>
-
-        <div class="aitutor-planner-controls">
-            <div class="aitutor-planner-control-group">
+            <div class="aitutor-planner-controls">
                 <label for="aitutor-studytime" class="aitutor-planner-label">
                     {{#str}}planner_time_label, local_aitutor{{/str}}
                 </label>
-                <select id="aitutor-studytime" name="studytime" class="form-select form-select-sm aitutor-time-select">
+                <select id="aitutor-studytime" name="studytime" class="custom-select custom-select-sm aitutor-time-select">
                     {{#times}}
                     <option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>
                     {{/times}}
                 </select>
+                <label class="aitutor-notify-check">
+                    <input type="checkbox" name="notify" value="1"{{#notify}} checked{{/notify}}>
+                    {{#str}}planner_notify_toggle, local_aitutor{{/str}}
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm">
+                    {{#str}}planner_apply_btn, local_aitutor{{/str}}
+                </button>
             </div>
-
-            <label class="aitutor-notify-check">
-                <input type="checkbox" name="notify" value="1"{{#notify}} checked{{/notify}}>
-                <span>{{#str}}planner_notify_toggle, local_aitutor{{/str}}</span>
-            </label>
-
-            <button type="submit" class="btn btn-primary btn-sm aitutor-planner-submit">
-                {{#str}}planner_apply_btn, local_aitutor{{/str}}
-            </button>
-        </div>
-    </form>
+        </form>
+    </details>
 
     <div class="aitutor-calendar-legend" aria-hidden="true">
-        <span class="aitutor-legend-item">
-            <i class="aitutor-legend-dot aitutor-legend-dot--theory"></i>
-            {{#str}}planner_legend_theory, local_aitutor{{/str}}
-        </span>
-        <span class="aitutor-legend-item">
-            <i class="aitutor-legend-dot aitutor-legend-dot--practice"></i>
-            {{#str}}planner_legend_practice, local_aitutor{{/str}}
-        </span>
-        <span class="aitutor-legend-item">
-            <i class="aitutor-legend-dot aitutor-legend-dot--exam"></i>
-            {{#str}}planner_legend_exam, local_aitutor{{/str}}
-        </span>
-        <span class="aitutor-legend-item">
-            <i class="aitutor-legend-dot aitutor-legend-dot--today"></i>
-            {{#str}}planner_legend_today, local_aitutor{{/str}}
-        </span>
+        <span class="aitutor-legend-item"><i class="aitutor-legend-dot aitutor-legend-dot--theory"></i>{{#str}}planner_legend_theory, local_aitutor{{/str}}</span>
+        <span class="aitutor-legend-item"><i class="aitutor-legend-dot aitutor-legend-dot--practice"></i>{{#str}}planner_legend_practice, local_aitutor{{/str}}</span>
+        <span class="aitutor-legend-item"><i class="aitutor-legend-dot aitutor-legend-dot--exam"></i>{{#str}}planner_legend_exam, local_aitutor{{/str}}</span>
     </div>
 </section>

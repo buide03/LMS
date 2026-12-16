@@ -25,17 +25,14 @@
 }}
 <div id="local-aitutor-participant-search" class="aitutor-participant-search" hidden
     data-result-template="{{#str}}participants_search_result, local_aitutor, {"shown": "__SHOWN__", "total": "__TOTAL__"}{{/str}}">
-    <label for="local-aitutor-participant-search-input" class="aitutor-participant-search-label">
+    <label for="local-aitutor-participant-search-input" class="sr-only">
         {{#str}}participants_search_label, local_aitutor{{/str}}
     </label>
-    <div class="aitutor-participant-search-box">
-        <span class="aitutor-participant-search-icon" aria-hidden="true">🔍</span>
-        <input type="search" id="local-aitutor-participant-search-input" class="form-control"
-            autocomplete="off" spellcheck="false"
-            placeholder="{{#str}}participants_search_placeholder, local_aitutor{{/str}}">
-    </div>
-    <div class="aitutor-participant-search-meta" data-region="search-result" aria-live="polite"></div>
-    <div class="aitutor-participant-search-empty" data-region="search-empty" hidden>
+    <input type="search" id="local-aitutor-participant-search-input" class="form-control aitutor-search-input"
+        autocomplete="off" spellcheck="false"
+        placeholder="{{#str}}participants_search_placeholder, local_aitutor{{/str}}">
+    <span class="aitutor-participant-search-meta" data-region="search-result" aria-live="polite"></span>
+    <span class="aitutor-participant-search-empty" data-region="search-empty" hidden>
         {{#str}}participants_search_empty, local_aitutor{{/str}}
-    </div>
+    </span>
 </div>
