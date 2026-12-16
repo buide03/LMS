@@ -27,6 +27,7 @@ namespace local_aitutor;
 
 use context_course;
 use context_module;
+use core\hook\navigation\secondary_extend;
 use core\navigation\views\secondary;
 use local_aitutor\local\course_report;
 use local_aitutor\local\escalation;
@@ -428,38 +429,77 @@ final class course_report_test extends \advanced_testcase {
      * Course secondary navigation points Reports to reports.php and removes overflow clutter tabs.
      */
     public function test_secondary_navigation_points_to_report_hub_without_overflow(): void {
-        global $CFG;
-
         $this->resetAfterTest();
         $generator = $this->getDataGenerator();
         $course = $generator->create_course();
         $teacher = $generator->create_and_enrol($course, 'teacher');
         $student = $generator->create_and_enrol($course, 'student');
 
-        $this->setUser($teacher);
-        $page = new moodle_page();
-        $page->set_course($course);
-        $page->set_context(context_course::instance($course->id));
-        $page->set_url(new moodle_url($CFG->wwwroot . '/course/view.php', ['id' => $course->id]));
-        $page->set_pagelayout('course');
+        $buildsecondary = static function () use ($course): secondary {
+            $page = new moodle_page();
+            $page->set_course($course);
+            $page->set_context(context_course::instance($course->id));
+            $page->set_url(new moodle_url('/course/view.php', ['id' => $course->id]));
+            $sec = new secondary($page);
+            $sec->add_node(navigation_node::create(
+                'Course',
+                new moodle_url('/course/view.php', ['id' => $course->id]),
+                navigation_node::TYPE_COURSE,
+                null,
+                'coursehome'
+            ));
+            $sec->add_node(navigation_node::create(
+                'Participants',
+                new moodle_url('/user/index.php', ['id' => $course->id]),
+                navigation_node::TYPE_CONTAINER,
+                null,
+                'participants'
+            ));
+            $sec->add_node(navigation_node::create(
+                'Grades',
+                new moodle_url('/grade/report/index.php', ['id' => $course->id]),
+                navigation_node::TYPE_SETTING,
+                null,
+                'grades'
+            ));
+            $sec->add_node(navigation_node::create(
+                'Reports',
+                new moodle_url('/report/view.php', ['courseid' => $course->id]),
+                navigation_node::TYPE_CONTAINER,
+                null,
+                'coursereports'
+            ));
+            $sec->add_node(navigation_node::create(
+                'Badges',
+                new moodle_url('/badges/view.php', ['type' => 2, 'id' => $course->id]),
+                navigation_node::TYPE_SETTING,
+                null,
+                'badgesview'
+            ));
+            $sec->add_node(navigation_node::create(
+                'Competencies',
+                new moodle_url('/admin/tool/lp/coursecompetencies.php', ['courseid' => $course->id]),
+                navigation_node::TYPE_SETTING,
+                null,
+                'competencies'
+            ));
+            return $sec;
+        };
 
-        $sec = new secondary($page);
-        $sec->initialise();
+        $this->setUser($teacher);
+        $sec = $buildsecondary();
+        hook_callbacks::secondary_extend(new secondary_extend($sec));
         $reportsnode = $sec->get('coursereports');
         $this->assertNotNull($reportsnode);
         $this->assertStringContainsString('/local/aitutor/reports.php', $reportsnode->action->out(false));
         $this->assertNull($sec->get('badgesview'));
         $this->assertNull($sec->get('competencies'));
-        $this->assertLessThanOrEqual(5, $sec->children->count());
+        $this->assertSame(4, $sec->children->count());
 
         $this->setUser($student);
-        $spage = new moodle_page();
-        $spage->set_course($course);
-        $spage->set_context(context_course::instance($course->id));
-        $spage->set_url(new moodle_url($CFG->wwwroot . '/course/view.php', ['id' => $course->id]));
-        $spage->set_pagelayout('course');
-        $ssec = new secondary($spage);
-        $ssec->initialise();
+        $ssec = $buildsecondary();
+        hook_callbacks::secondary_extend(new secondary_extend($ssec));
         $this->assertNull($ssec->get('coursereports'));
+        $this->assertNull($ssec->get('badgesview'));
     }
 }
