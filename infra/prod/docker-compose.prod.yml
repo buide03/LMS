@@ -38,6 +38,7 @@ x-moodle: &moodle
     - moodle_data:/var/www/moodledata
     - ../../moodle/local/aitutor:/var/www/html/local/aitutor:ro
     - ./hardening.php:/opt/lms-prod/hardening.php:ro
+    - ./theme.php:/opt/lms-prod/theme.php:ro
     - ./accounts.php:/opt/lms-prod/accounts.php:ro
     - ../dev/provision_moodle.php:/opt/lms-prod/provision_moodle.php:ro
   depends_on:

@@ -1,0 +1,121 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Apply friendly middle-school branding, course banner, and cover illustration.
+ *
+ * @package    local_aitutor
+ * @copyright  2026 LMS
+ * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+define('CLI_SCRIPT', true);
+define('NO_DEBUG_DISPLAY', true);
+
+require('/var/www/html/config.php');
+require_once($CFG->dirroot . '/course/lib.php');
+require_once($CFG->libdir . '/clilib.php');
+
+set_config('brandcolor', '#4f46e5', 'theme_boost');
+
+$site = $DB->get_record('course', ['id' => SITEID], '*', MUST_EXIST);
+if ($site->fullname === 'LMS Toán THCS' || $site->shortname === 'LMS') {
+    $DB->update_record('course', (object) [
+        'id' => $site->id,
+        'fullname' => 'Toán THCS · Học Cùng Trợ Giảng AI',
+        'shortname' => 'Toán THCS AI',
+        'timemodified' => time(),
+    ]);
+}
+
+$shortname = trim((string) (getenv('LMS_COURSE_SHORTNAME') ?: getenv('DEMO_COURSE_SHORTNAME') ?: 'TOAN-ONTAP'));
+$course = $shortname !== '' ? $DB->get_record('course', ['shortname' => $shortname]) : false;
+
+if ($course) {
+    $hero = <<<'HTML'
+<div class="aitutor-course-hero">
+    <h3>Chào mừng các em đến với lớp Toán THCS – Ôn tập tổng hợp!</h3>
+    <p class="mb-0">Hệ thống bài đọc, bài tập tự luyện và <strong>Trợ giảng AI</strong> đồng hành từng bước giúp em tự hiểu bản chất và tự tin giải Toán.</p>
+    <div class="aitutor-hero-steps">
+        <div class="aitutor-hero-step">
+            <strong>1. Đọc Lý thuyết</strong>
+            Mở bài đọc của từng chủ đề để ôn lại định nghĩa, công thức và ví dụ mẫu.
+        </div>
+        <div class="aitutor-hero-step">
+            <strong>2. Luyện tập &amp; Hỏi Trợ giảng AI</strong>
+            Làm bài tập tự luyện; khi vướng bước nào, bấm nút <em>✦ Trợ giảng AI</em> góc phải dưới để nhận gợi ý.
+        </div>
+        <div class="aitutor-hero-step">
+            <strong>3. Kiểm tra cuối buổi</strong>
+            Cuối giờ, kéo xuống mục <em>Kiểm tra</em> dưới cùng để làm đề tổng hợp (Trợ giảng AI tự tạm khoá trong lúc thi).
+        </div>
+    </div>
+</div>
+HTML;
+
+    $section0 = $DB->get_record('course_sections', ['course' => $course->id, 'section' => 0]);
+    if ($section0 && strpos((string) $section0->summary, 'aitutor-course-hero') === false) {
+        course_update_section($course, $section0, [
+            'name' => 'Hướng dẫn học tập',
+            'summary' => $hero,
+            'summaryformat' => FORMAT_HTML,
+        ]);
+    }
+
+    $svg = <<<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="420" fill="url(#bg)"/>
+  <g stroke="rgba(255,255,255,0.12)" stroke-width="1">
+    <line x1="0" y1="70" x2="800" y2="70"/><line x1="0" y1="140" x2="800" y2="140"/>
+    <line x1="0" y1="210" x2="800" y2="210"/><line x1="0" y1="280" x2="800" y2="280"/>
+    <line x1="0" y1="350" x2="800" y2="350"/><line x1="160" y1="0" x2="160" y2="420"/>
+    <line x1="320" y1="0" x2="320" y2="420"/><line x1="480" y1="0" x2="480" y2="420"/>
+    <line x1="640" y1="0" x2="640" y2="420"/>
+  </g>
+  <circle cx="670" cy="110" r="78" fill="rgba(255,255,255,0.14)"/>
+  <polygon points="110,320 230,130 310,320" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="490" y="210" width="170" height="110" rx="18" fill="rgba(255,255,255,0.16)" stroke="rgba(255,255,255,0.35)" stroke-width="3"/>
+  <text x="575" y="278" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="44" font-weight="bold">y = ax + b</text>
+  <text x="670" y="126" text-anchor="middle" fill="#ffffff" font-family="Georgia, serif" font-size="54" font-weight="bold">π · √x</text>
+  <text x="68" y="88" fill="#e0e7ff" font-family="Arial, sans-serif" font-size="28" font-weight="bold">TOÁN THCS · TRỢ GIẢNG AI</text>
+</svg>
+SVG;
+
+    $fs = get_file_storage();
+    $ctx = context_course::instance($course->id);
+    if (!$fs->file_exists($ctx->id, 'course', 'overviewfiles', 0, '/', 'toan-ontap-cover.svg')) {
+        $fs->delete_area_files($ctx->id, 'course', 'overviewfiles');
+        $fs->create_file_from_string([
+            'contextid' => $ctx->id,
+            'component' => 'course',
+            'filearea' => 'overviewfiles',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'toan-ontap-cover.svg',
+        ], $svg);
+    }
+
+    rebuild_course_cache($course->id, true);
+}
+
+theme_reset_all_caches();

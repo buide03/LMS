@@ -111,6 +111,7 @@ compose cp "$work_dir/export/." "moodle:$moodle_stage"
 compose exec -T --user root moodle chown -R www-data:www-data "$moodle_stage"
 compose exec -T --user www-data moodle php /var/www/html/local/aitutor/cli/import_course.php \
     --courseid="$course_id" --export="$moodle_stage"
+compose exec -T --user www-data moodle php /opt/lms-prod/theme.php
 compose cp "moodle:$moodle_stage/moodle_map.json" "$work_dir/moodle_map.json"
 python3 -m infra.prod.deploy_files publish-map "$work_dir/moodle_map.json" \
     "data/export/$export_book/moodle_map.json"
