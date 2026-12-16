@@ -33,6 +33,7 @@ use local_aitutor\local\course_report;
 use local_aitutor\local\escalation;
 use local_aitutor\local\exam_access;
 use local_aitutor\local\study_planner;
+use local_aitutor\local\teacher_quiz_creator;
 use moodle_url;
 use navigation_node;
 
@@ -178,6 +179,20 @@ class hook_callbacks {
             ) {
                 $page->requires->js_call_amd('local_aitutor/participant_search', 'init');
                 $hook->add_html($hook->renderer->render_from_template('local_aitutor/participant_search', []));
+            }
+            return;
+        }
+
+        if (str_starts_with($pagetype, 'course-view-') && $page->course && (int) $page->course->id !== (int) SITEID) {
+            $courseid = (int) $page->course->id;
+            $coursecontext = context_course::instance($courseid);
+            if (teacher_quiz_creator::can_create($coursecontext)) {
+                $page->requires->js_call_amd('local_aitutor/course_teacher_bar', 'init');
+                $hook->add_html($hook->renderer->render_from_template('local_aitutor/course_teacher_bar', [
+                    'createurl' => (new moodle_url('/local/aitutor/create_quiz.php', ['id' => $courseid]))->out(false),
+                    'reportsurl' => (new moodle_url('/local/aitutor/reports.php', ['id' => $courseid]))->out(false),
+                    'canreports' => course_report::can_view($coursecontext),
+                ]));
             }
             return;
         }

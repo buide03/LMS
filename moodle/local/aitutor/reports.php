@@ -24,6 +24,7 @@
 
 use local_aitutor\local\course_report;
 use local_aitutor\local\escalation;
+use local_aitutor\local\teacher_quiz_creator;
 
 require_once(__DIR__ . '/../../config.php');
 
@@ -387,6 +388,12 @@ echo html_writer::empty_tag('input', [
 echo html_writer::end_div();
 
 echo html_writer::start_div('aitutor-report-export-group');
+if (teacher_quiz_creator::can_create($context)) {
+    $createquizurl = new moodle_url('/local/aitutor/create_quiz.php', ['id' => $course->id]);
+    echo html_writer::link($createquizurl, '✨ ' . s(get_string('quizgen_toolbar_btn', 'local_aitutor')), [
+        'class' => 'btn btn-primary aitutor-export-btn font-weight-bold',
+    ]);
+}
 echo html_writer::link($csvurl, '⬇ ' . s(get_string('report_download_csv', 'local_aitutor')), [
     'class' => 'btn btn-outline-primary aitutor-export-btn',
 ]);
@@ -482,6 +489,22 @@ if ($tab === 'results') {
                     new moodle_url('/mod/quiz/review.php', ['attempt' => $student['exams'][0]['attempt_id']]),
                     get_string('report_review_attempt', 'local_aitutor')
                 );
+            } else if (count($student['exams']) > 1) {
+                $ebreak = [];
+                foreach ($student['exams'] as $exitem) {
+                    $exval = $exitem['score_10'] !== null
+                        ? (str_replace('.', ',', number_format((float) $exitem['score_10'], 2)) . '/10')
+                        : get_string('report_exam_' . $exitem['status'], 'local_aitutor');
+                    $exline = s($exitem['name'] . ': ' . $exval);
+                    if (!empty($exitem['attempt_id'])) {
+                        $exline .= ' (' . html_writer::link(
+                            new moodle_url('/mod/quiz/review.php', ['attempt' => $exitem['attempt_id']]),
+                            s(get_string('report_review_attempt', 'local_aitutor'))
+                        ) . ')';
+                    }
+                    $ebreak[] = html_writer::div($exline, 'small text-muted');
+                }
+                $examscorecell .= implode('', $ebreak);
             }
             $tutorcell = $agentok
                 ? ($student['tutor_turns'] . ' (' . $student['tutor_sessions'] . ' '

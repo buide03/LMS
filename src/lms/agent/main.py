@@ -19,6 +19,7 @@ from lms.agent.analytics.course_summary import router as course_summary_router
 from lms.agent.memory.consolidator import consolidate_weekly
 from lms.agent.memory.events import router as memory_events_router
 from lms.agent.memory.writer import sweep_sessions
+from lms.agent.quiz_import import router as quiz_import_router
 from lms.agent.rag.retrieve import warmup_models
 from lms.agent.tutor.api import active_session_ids
 from lms.agent.tutor.api import router as tutor_router
@@ -83,6 +84,7 @@ app.add_middleware(
 app.include_router(tutor_router)
 app.include_router(memory_events_router)
 app.include_router(course_summary_router)
+app.include_router(quiz_import_router)
 
 
 @lru_cache

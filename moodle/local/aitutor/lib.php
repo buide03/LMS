@@ -46,4 +46,10 @@ function local_aitutor_extend_navigation_course(
             new moodle_url('/local/aitutor/escalations.php', ['id' => $course->id]),
         );
     }
+    if (\local_aitutor\local\teacher_quiz_creator::can_create($context)) {
+        $navigation->add(
+            get_string('quizgen_title', 'local_aitutor'),
+            new moodle_url('/local/aitutor/create_quiz.php', ['id' => $course->id]),
+        );
+    }
 }
