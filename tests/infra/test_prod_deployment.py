@@ -34,6 +34,17 @@ def test_moodle_hardening_sets_production_preferences(name, value):
     assert re.findall(rf"(?m)^\s*'{name}'\s*=>\s*([^,\n]+),", settings) == [value]
 
 
+def test_moodle_hardening_limits_participant_list_to_teachers():
+    script = (PROD / "hardening.php").read_text(encoding="utf-8")
+    assert "'showuseridentity' => 'idnumber'," in script
+    assert "set_config('participantsperpage', 100, 'moodlecourse');" in script
+    assert "'moodle/course:viewparticipants', 'moodle/user:viewdetails'" in script
+    assert (
+        "assign_capability($capability, CAP_PREVENT, $studentroleid, $syscontext->id, true);"
+        in script
+    )
+
+
 def test_moodle_theme_sets_friendly_brand_and_course_banner():
     theme = (PROD / "theme.php").read_text(encoding="utf-8")
     assert "set_config('brandcolor', '#4f46e5', 'theme_boost');" in theme

@@ -62,9 +62,18 @@ try {
         'debugdisplay' => 0,
         'cookiesecure' => 1,
         'cronclionly' => 1,
+        'showuseridentity' => 'idnumber',
     ];
     foreach ($settings as $name => $value) {
         set_config($name, $value);
+    }
+    // Show a whole class on one Participants page so the name search covers every student.
+    set_config('participantsperpage', 100, 'moodlecourse');
+    // Only teachers may list classmates or open their profiles.
+    $syscontext = context_system::instance();
+    $studentroleid = (int) $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST);
+    foreach (['moodle/course:viewparticipants', 'moodle/user:viewdetails'] as $capability) {
+        assign_capability($capability, CAP_PREVENT, $studentroleid, $syscontext->id, true);
     }
     // Disable guest enrolment as well as the login button.
     $enrolplugins = explode(',', (string) $CFG->enrol_plugins_enabled);
