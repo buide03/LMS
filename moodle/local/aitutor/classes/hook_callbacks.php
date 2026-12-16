@@ -50,18 +50,21 @@ class hook_callbacks {
      * @param secondary_extend $hook Secondary navigation extension hook.
      */
     public static function secondary_extend(secondary_extend $hook): void {
+        global $PAGE;
+
         $secondary = $hook->get_secondaryview();
-        $context = $secondary->get_context();
-        $page = $secondary->get_page();
-        if (
-            $context->contextlevel !== CONTEXT_COURSE
-            || !$page->course
-            || (int) $page->course->id === (int) SITEID
-        ) {
+        $coursehome = $secondary->get('coursehome');
+        $courseid = 0;
+        if ($coursehome && $coursehome->action instanceof moodle_url) {
+            $courseid = (int) ($coursehome->action->get_param('id') ?? 0);
+        }
+        if ($courseid <= 0 && $PAGE->course) {
+            $courseid = (int) $PAGE->course->id;
+        }
+        if ($courseid <= 0 || $courseid === (int) SITEID) {
             return;
         }
-
-        $courseid = (int) $page->course->id;
+        $context = context_course::instance($courseid);
         $canreports = course_report::can_view($context);
         $canalerts = escalation::can_review($context);
 
