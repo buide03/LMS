@@ -15,7 +15,8 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Apply VCS branding, SVG logos, course welcome note, cover illustration, and initial study schedules.
+ * Apply VCS branding, SVG logos, navigation wording, home page and dashboard layout, course welcome note,
+ * cover illustration, and initial study schedules.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -30,6 +31,40 @@ require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->libdir . '/clilib.php');
 
 set_config('brandcolor', '#4f46e5', 'theme_boost');
+
+// The platform introduction on the home page replaces Moodle's default course list.
+set_config('frontpage', '');
+set_config('frontpageloggedin', '');
+
+// Navigation wording, saved with Moodle's language customisation mechanism (same files as tool_customlang).
+$overrides = [
+    'myhome' => 'Bảng điều khiển',
+    'mycourses' => 'Khóa học của tôi',
+];
+$langdir = $CFG->langlocalroot . '/vi_local';
+check_dir_exists($langdir);
+$langfile = $langdir . '/moodle.php';
+$current = (static function (string $file): array {
+    $string = [];
+    if (is_readable($file)) {
+        include($file);
+    }
+    return $string;
+})($langfile);
+$merged = array_merge($current, $overrides);
+if ($merged !== $current) {
+    $php = "<?php\n\ndefined('MOODLE_INTERNAL') || die();\n\n";
+    foreach ($merged as $key => $value) {
+        $php .= '$string[' . var_export($key, true) . '] = ' . var_export($value, true) . ";\n";
+    }
+    file_put_contents($langfile, $php);
+    get_string_manager()->reset_caches(true);
+}
+
+// The study plan sits at the top of the Dashboard; the empty "Timeline" block only adds noise there.
+foreach ($DB->get_records('block_instances', ['blockname' => 'timeline', 'pagetypepattern' => 'my-index']) as $instance) {
+    blocks_delete_instance($instance);
+}
 set_config('calendar_startwday', 0);
 $DB->delete_records('user_preferences', ['name' => 'calendar_startwday']);
 
@@ -142,10 +177,10 @@ $course = $shortname !== '' ? $DB->get_record('course', ['shortname' => $shortna
 
 if ($course) {
     $hero = <<<'HTML'
-<div class="aitutor-course-hero" data-vcs-hero="2">
+<div class="aitutor-course-hero" data-vcs-hero="3">
     <p class="aitutor-course-hero__title">Chào các em!</p>
     <p>Mỗi chủ đề có một bài đọc và một bài luyện tập. Khi học, vướng ở đâu thì bấm <strong>Trợ giảng AI</strong> ở góc phải dưới.
-    Đề kiểm tra nằm ở cuối khoá.</p>
+    Đề kiểm tra nằm ở cuối khóa.</p>
 </div>
 HTML;
 
@@ -154,7 +189,7 @@ HTML;
     $section0 = $DB->get_record('course_sections', ['course' => $course->id, 'section' => 0]);
     $summary = $section0 ? (string) $section0->summary : '';
     $generated = trim(strip_tags($summary)) === '' || strpos($summary, 'aitutor-course-hero') !== false;
-    if ($section0 && $generated && strpos($summary, 'data-vcs-hero="2"') === false) {
+    if ($section0 && $generated && strpos($summary, 'data-vcs-hero="3"') === false) {
         course_update_section($course, $section0, [
             'name' => 'Hướng dẫn học tập',
             'summary' => $hero,

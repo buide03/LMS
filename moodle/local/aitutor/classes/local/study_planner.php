@@ -502,11 +502,16 @@ final class study_planner {
             'timestart ASC, id ASC',
             '*',
             0,
-            1
+            3
         );
         $next = reset($upcoming) ?: null;
         $user = core_user::get_user($userid, '*', MUST_EXIST);
         $tz = core_date::get_user_timezone($user);
+        $passed = $DB->count_records_select(
+            'event',
+            "userid = :userid AND eventtype = 'user' AND {$like} AND (timestart + timeduration) < :now",
+            ['userid' => $userid, 'prefix' => self::UUID_PREFIX . '%', 'now' => $now]
+        );
 
         $plans = [];
         foreach (self::valid_plans() as $key) {
@@ -537,6 +542,19 @@ final class study_planner {
         $tzobj = core_date::get_user_timezone_object($user);
         $nowdt = (new DateTimeImmutable('@' . $now))->setTimezone($tzobj);
 
+        $sessions = [];
+        foreach ($upcoming as $event) {
+            $sessions[] = self::session_summary($event, $nowdt, $tzobj, $courseurl);
+        }
+        $reminder = '';
+        if ($next && $notify) {
+            $reminder = get_string('planner_reminder_tag', 'local_aitutor', self::relative_when(
+                (int) $next->timestart - self::REMINDER_LEAD,
+                $nowdt,
+                $tzobj
+            ));
+        }
+
         return [
             'actionurl' => (new moodle_url('/local/aitutor/study_plan.php'))->out(false),
             'sesskey' => sesskey(),
@@ -554,9 +572,85 @@ final class study_planner {
                 ? userdate((int) $next->timestart, get_string('strftimedaydatetime', 'langconfig'), $tz)
                 : '',
             'nexturl' => $nexturl,
+            'nextwhen' => $next ? self::relative_when((int) $next->timestart, $nowdt, $tzobj) : '',
+            'nexttitle' => $sessions ? $sessions[0]['title'] : '',
+            'nextkind' => $sessions ? $sessions[0]['kind'] : '',
+            'nextlabel' => $sessions ? $sessions[0]['label'] : '',
+            'reminder' => $reminder,
+            'sessions' => $sessions,
+            'latersessions' => array_slice($sessions, 1),
+            'haslater' => count($sessions) > 1,
+            'passedsessions' => $passed,
+            'progresspct' => $total > 0 ? (int) round(100 * $passed / $total) : 0,
             'plans' => $plans,
             'times' => $times,
         ];
+    }
+
+    /**
+     * Split a managed calendar event into its type tag, plain title, relative time and link.
+     *
+     * @param stdClass $event Calendar event created by the planner.
+     * @param DateTimeImmutable $now Current time in the user's timezone.
+     * @param \DateTimeZone $tz User timezone.
+     * @param string $fallbackurl Course URL used when the event has no lesson link.
+     * @return array Template data for one session.
+     */
+    private static function session_summary(
+        stdClass $event,
+        DateTimeImmutable $now,
+        \DateTimeZone $tz,
+        string $fallbackurl
+    ): array {
+        $name = trim((string) $event->name);
+        $kind = 'theory';
+        $label = '';
+        $title = $name;
+        if (preg_match('/^\[([^\]]+)\]\s*(.*)$/u', $name, $matches)) {
+            $label = $matches[1];
+            $title = $matches[2];
+            foreach (['exam', 'practice', 'theory'] as $candidate) {
+                foreach (['vi', 'en'] as $lang) {
+                    $tag = get_string_manager()->get_string('planner_tag_' . $candidate, 'local_aitutor', null, $lang);
+                    if (trim($tag, '[] ') === $label) {
+                        $kind = $candidate;
+                        break 2;
+                    }
+                }
+            }
+        }
+        $location = (string) ($event->location ?? '');
+        return [
+            'kind' => $kind,
+            'label' => $label,
+            'title' => $title,
+            'when' => self::relative_when((int) $event->timestart, $now, $tz),
+            'url' => str_starts_with($location, 'http') ? $location : $fallbackurl,
+        ];
+    }
+
+    /**
+     * Describe a timestamp as "today", "tomorrow" or a short weekday date, followed by the time.
+     *
+     * @param int $timestamp Unix timestamp.
+     * @param DateTimeImmutable $now Current time in the user's timezone.
+     * @param \DateTimeZone $tz User timezone.
+     * @return string Localised label such as "Hôm nay, 19:30".
+     */
+    private static function relative_when(int $timestamp, DateTimeImmutable $now, \DateTimeZone $tz): string {
+        $moment = (new DateTimeImmutable('@' . $timestamp))->setTimezone($tz);
+        $days = (int) $now->setTime(0, 0)->diff($moment->setTime(0, 0))->format('%r%a');
+        $clock = $moment->format('H:i');
+        if ($days === 0) {
+            return get_string('planner_when_today', 'local_aitutor', $clock);
+        }
+        if ($days === 1) {
+            return get_string('planner_when_tomorrow', 'local_aitutor', $clock);
+        }
+        return get_string('planner_when_date', 'local_aitutor', (object) [
+            'date' => $moment->format('d/m'),
+            'time' => $clock,
+        ]);
     }
 
     /**

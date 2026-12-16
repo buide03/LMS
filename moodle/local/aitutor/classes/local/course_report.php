@@ -329,6 +329,74 @@ final class course_report {
     }
 
     /**
+     * Summarise one learner's own progress in a course without contacting the AI agent.
+     *
+     * Used on the learner's "My courses" page, so it only reads Moodle logs and quiz attempts for that user.
+     *
+     * @param int $courseid Course ID.
+     * @param int $userid Learner user ID.
+     * @return array Lesson, theory, practice and exam progress plus the next activity to study.
+     */
+    public static function learner_progress(int $courseid, int $userid): array {
+        $catalog = self::course_modules($courseid);
+        $students = [$userid => ['userid' => $userid]];
+        $views = self::book_progress($courseid, $students, $catalog['books']);
+        $quizstats = self::quiz_progress($courseid, $students, $catalog['practice'], $catalog['exams']);
+        $bookinfo = $views[$userid] ?? ['books' => [], 'chapters' => [], 'by_book' => [], 'by_book_seconds' => []];
+        $practice = $quizstats['practice'][$userid] ?? [];
+        $lessons = self::student_lessons($catalog, $bookinfo, $practice['by_cmid'] ?? []);
+
+        $done = 0;
+        $next = null;
+        foreach ($lessons as $lesson) {
+            $theorydone = $lesson['total_chapters'] === 0 || $lesson['chapters_read'] >= $lesson['total_chapters'];
+            $practicedone = $lesson['quiz_cmid'] === null || $lesson['quiz_attempts'] > 0;
+            if ($theorydone && $practicedone) {
+                $done++;
+                continue;
+            }
+            if ($next === null) {
+                $usebook = !$theorydone && $lesson['book_cmid'] !== null;
+                $cmid = $usebook ? $lesson['book_cmid'] : $lesson['quiz_cmid'];
+                $next = [
+                    'title' => $lesson['title'],
+                    'url' => (new moodle_url('/mod/' . ($usebook ? 'book' : 'quiz') . '/view.php', ['id' => $cmid]))->out(false),
+                    'kind' => $usebook ? 'theory' : 'practice',
+                ];
+            }
+        }
+
+        $exam = null;
+        foreach ($catalog['exams'] as $examcmid => $exammeta) {
+            $record = $quizstats['exams'][$userid][$examcmid] ?? ['status' => 'not_started', 'score_10' => null];
+            if ($exam === null || $record['status'] === 'finished') {
+                $exam = [
+                    'name' => $exammeta['name'],
+                    'status' => $record['status'],
+                    'score_10' => $record['score_10'],
+                    'url' => (new moodle_url('/mod/quiz/view.php', ['id' => $examcmid]))->out(false),
+                ];
+            }
+        }
+        if ($next === null && $exam !== null && $exam['status'] !== 'finished') {
+            $next = ['title' => $exam['name'], 'url' => $exam['url'], 'kind' => 'exam'];
+        }
+
+        $total = count($lessons);
+        return [
+            'lessons_done' => $done,
+            'lessons_total' => $total,
+            'percent' => $total > 0 ? (int) round(100 * $done / $total) : 0,
+            'chapters_read' => count($bookinfo['chapters'] ?? []),
+            'chapters_total' => array_sum(array_map(fn($book) => count($book['chapter_ids']), $catalog['books'])),
+            'practice_done' => (int) ($practice['quizzes_done'] ?? 0),
+            'practice_total' => count($catalog['practice']),
+            'exam' => $exam,
+            'next' => $next,
+        ];
+    }
+
+    /**
      * Format the course report as a UTF-8 BOM CSV safe for spreadsheet import.
      *
      * @param array $report Output of build().
@@ -1090,10 +1158,16 @@ final class course_report {
         if (!$students || !$books) {
             return [];
         }
+        $where = 'courseid = :courseid';
+        $params = ['courseid' => $courseid];
+        if (count($students) === 1) {
+            $where .= ' AND userid = :userid';
+            $params['userid'] = (int) array_key_first($students);
+        }
         $rows = $DB->get_records_select(
             'logstore_standard_log',
-            'courseid = :courseid',
-            ['courseid' => $courseid],
+            $where,
+            $params,
             'timecreated ASC, id ASC',
             'id, userid, eventname, contextinstanceid, objectid, objecttable, timecreated'
         );
@@ -1169,13 +1243,19 @@ final class course_report {
             return ['practice' => [], 'exams' => [], 'last_at' => []];
         }
 
+        $params = ['courseid' => $courseid];
+        $userfilter = '';
+        if (count($students) === 1) {
+            $userfilter = ' AND a.userid = :userid';
+            $params['userid'] = (int) array_key_first($students);
+        }
         $sql = "SELECT a.id, a.userid, a.quiz, a.state, a.timestart, a.timefinish, a.timemodified,
                        a.sumgrades, a.uniqueid
                   FROM {quiz_attempts} a
                   JOIN {quiz} q ON q.id = a.quiz
-                 WHERE q.course = :courseid AND a.preview = 0
+                 WHERE q.course = :courseid AND a.preview = 0{$userfilter}
               ORDER BY a.id ASC";
-        $attempts = $DB->get_records_sql($sql, ['courseid' => $courseid]);
+        $attempts = $DB->get_records_sql($sql, $params);
 
         $practicestats = [];
         $examstats = [];

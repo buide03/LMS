@@ -1,0 +1,69 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_aitutor/my_courses
+
+    One progress card per course the learner studies, shown on "My courses".
+
+    Example context (json):
+    {
+        "courses": [{
+            "id": 7, "name": "Toán THCS – Ôn tập tổng hợp", "url": "/course/view.php?id=7",
+            "image": "", "hasimage": false, "percent": 16,
+            "lessons": "5/31 bài đã xong", "theory": "18/95", "practice": "2/31",
+            "hasexam": true, "exam": "Chưa làm", "examdone": false,
+            "hasnext": true, "nexttitle": "Số nguyên tố", "nexturl": "/mod/book/view.php?id=101",
+            "nextlabel": "Học tiếp", "complete": false
+        }]
+    }
+}}
+<section class="vcs-mycourses" id="local-aitutor-my-courses" aria-label="{{#str}}mycourses_progress, local_aitutor{{/str}}">
+    {{#courses}}
+    <article class="vcs-course-card">
+        <a class="vcs-course-card__cover" href="{{url}}" tabindex="-1" aria-hidden="true"
+            {{#hasimage}}style="background-image: url('{{image}}');"{{/hasimage}}></a>
+        <div class="vcs-course-card__body">
+            <h3 class="vcs-course-card__title"><a href="{{url}}">{{name}}</a></h3>
+            <div class="vcs-course-card__progress">
+                <div class="vcs-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{percent}}"
+                    aria-label="{{#str}}mycourses_progress, local_aitutor{{/str}}">
+                    <span style="width: {{percent}}%;"></span>
+                </div>
+                <span class="vcs-course-card__percent">{{percent}}%</span>
+            </div>
+            <p class="vcs-course-card__lessons">{{lessons}}</p>
+            <dl class="vcs-course-card__stats">
+                <div><dt>{{#str}}mycourses_theory, local_aitutor{{/str}}</dt><dd>{{theory}}</dd></div>
+                <div><dt>{{#str}}mycourses_practice, local_aitutor{{/str}}</dt><dd>{{practice}}</dd></div>
+                {{#hasexam}}
+                <div><dt>{{#str}}mycourses_exam, local_aitutor{{/str}}</dt><dd{{#examdone}} class="is-done"{{/examdone}}>{{exam}}</dd></div>
+                {{/hasexam}}
+            </dl>
+            <div class="vcs-course-card__next">
+                {{#hasnext}}
+                <span class="vcs-course-card__nexttitle">{{#str}}mycourses_next, local_aitutor, {{nexttitle}}{{/str}}</span>
+                <a class="btn btn-primary" href="{{nexturl}}">{{nextlabel}}</a>
+                {{/hasnext}}
+                {{#complete}}
+                <span class="vcs-course-card__nexttitle">{{#str}}mycourses_complete, local_aitutor{{/str}}</span>
+                <a class="btn btn-outline-primary" href="{{url}}">{{#str}}mycourses_review, local_aitutor{{/str}}</a>
+                {{/complete}}
+            </div>
+        </div>
+    </article>
+    {{/courses}}
+</section>

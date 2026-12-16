@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Moodle hook callbacks for navigation, study planner, participants search, and Tutor widget.
+ * Moodle hook callbacks for navigation, home page, dashboard, my courses, participants search, and Tutor widget.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -27,11 +27,13 @@ namespace local_aitutor;
 use context_course;
 use context_module;
 use core\hook\navigation\secondary_extend;
+use core\hook\output\after_http_headers;
 use core\hook\output\before_footer_html_generation;
 use core\hook\output\before_http_headers;
 use local_aitutor\local\course_report;
 use local_aitutor\local\escalation;
 use local_aitutor\local\exam_access;
+use local_aitutor\local\home_page;
 use local_aitutor\local\study_planner;
 use local_aitutor\local\teacher_quiz_creator;
 use moodle_url;
@@ -150,7 +152,41 @@ class hook_callbacks {
     }
 
     /**
-     * Add the Study Planner, Participants Search, or Tutor chat template before Moodle finalises the footer.
+     * Put the platform introduction, the dashboard study plan or the learner's course progress at the top of the page.
+     *
+     * Site home shows the introduction to everyone. "My courses" and the Dashboard share the my-index page type,
+     * so the page layout tells them apart.
+     *
+     * @param after_http_headers $hook Hook fired right after the page header, at the start of the main region.
+     */
+    public static function after_headers(after_http_headers $hook): void {
+        global $USER;
+
+        $page = $hook->renderer->get_page();
+        $pagetype = (string) $page->pagetype;
+        if ($pagetype === 'site-index') {
+            $user = isloggedin() && !isguestuser() ? $USER : null;
+            $hook->add_html($hook->renderer->render_from_template('local_aitutor/home_intro', home_page::intro_context($user)));
+            return;
+        }
+        if ($pagetype !== 'my-index' || !isloggedin() || isguestuser()) {
+            return;
+        }
+        if ($page->pagelayout === 'mycourses') {
+            $context = home_page::my_courses_context((int) $USER->id);
+            if ($context !== null) {
+                $hook->add_html($hook->renderer->render_from_template('local_aitutor/my_courses', $context));
+            }
+            return;
+        }
+        $context = study_planner::template_context((int) $USER->id, $page->url);
+        if ($context !== null) {
+            $hook->add_html($hook->renderer->render_from_template('local_aitutor/study_dashboard', $context));
+        }
+    }
+
+    /**
+     * Add the Calendar Study Planner, Participants Search, or Tutor chat template before Moodle finalises the footer.
      *
      * @param before_footer_html_generation $hook Footer output hook.
      */
@@ -163,7 +199,7 @@ class hook_callbacks {
 
         $page = $hook->renderer->get_page();
         $pagetype = (string) $page->pagetype;
-        if ($pagetype === 'my-index' || str_starts_with($pagetype, 'calendar-')) {
+        if (str_starts_with($pagetype, 'calendar-')) {
             $context = study_planner::template_context((int) $USER->id, $page->url);
             if ($context !== null) {
                 $page->requires->js_call_amd('local_aitutor/study_planner', 'init');

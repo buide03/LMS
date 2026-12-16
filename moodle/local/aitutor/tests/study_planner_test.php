@@ -130,6 +130,64 @@ final class study_planner_test extends \advanced_testcase {
     }
 
     /**
+     * The dashboard context describes the next session, the reminder tag and roadmap progress.
+     */
+    public function test_template_context_reports_next_session_reminder_and_progress(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course(['numsections' => 3]);
+        $student = $generator->create_and_enrol($course, 'student');
+        $generator->create_module('book', ['course' => $course->id, 'section' => 1, 'name' => 'Algebra']);
+        $generator->create_module('quiz', ['course' => $course->id, 'section' => 2, 'name' => 'Practice']);
+
+        study_planner::apply_plan((int) $student->id, study_planner::PLAN_BALANCED, '19:30', true, 0, 1765846800);
+        $events = array_values($DB->get_records_select(
+            'event',
+            "userid = :userid AND eventtype = 'user'",
+            ['userid' => $student->id],
+            'timestart ASC'
+        ));
+        $first = $events[0];
+        $tz = \core_date::get_user_timezone_object($student);
+        $clock = fn(int $time): string => (new \DateTimeImmutable('@' . $time))->setTimezone($tz)->format('H:i');
+        $url = new moodle_url('/my/');
+
+        $before = study_planner::template_context((int) $student->id, $url, (int) $first->timestart - 3600);
+        $this->assertSame(get_string('planner_when_today', 'local_aitutor', $clock((int) $first->timestart)), $before['nextwhen']);
+        $this->assertSame(
+            get_string('planner_reminder_tag', 'local_aitutor', get_string(
+                'planner_when_today',
+                'local_aitutor',
+                $clock((int) $first->timestart - 1800)
+            )),
+            $before['reminder']
+        );
+        $this->assertStringStartsNotWith('[', $before['nexttitle']);
+        $this->assertContains($before['nextkind'], ['theory', 'practice', 'exam']);
+        $this->assertSame(0, $before['passedsessions']);
+        $this->assertSame(0, $before['progresspct']);
+        $this->assertTrue($before['haslater']);
+        $this->assertSame(
+            get_string('planner_when_tomorrow', 'local_aitutor', $clock((int) $events[1]->timestart)),
+            $before['latersessions'][0]['when']
+        );
+
+        $after = study_planner::template_context(
+            (int) $student->id,
+            $url,
+            (int) $first->timestart + (int) $first->timeduration + 60
+        );
+        $this->assertSame(1, $after['passedsessions']);
+        $this->assertSame((int) round(100 / count($events)), $after['progresspct']);
+
+        set_user_preference('local_aitutor_study_notify', '0', $student->id);
+        $muted = study_planner::template_context((int) $student->id, $url, (int) $first->timestart - 3600);
+        $this->assertSame('', $muted['reminder']);
+    }
+
+    /**
      * Invalid plan identifiers and malformed study times are rejected.
      */
     public function test_rejects_invalid_plan_or_time(): void {
@@ -150,9 +208,9 @@ final class study_planner_test extends \advanced_testcase {
     }
 
     /**
-     * Dashboard hooks auto-seed the default plan and inject the planner card markup.
+     * Calendar hooks auto-seed the default plan and inject the planner card markup above the calendar.
      */
-    public function test_dashboard_hooks_seed_and_render_planner(): void {
+    public function test_calendar_hooks_seed_and_render_planner(): void {
         global $DB;
 
         $this->resetAfterTest();
@@ -164,8 +222,8 @@ final class study_planner_test extends \advanced_testcase {
         $this->setUser($student);
         $page = new \moodle_page();
         $page->set_context(\context_system::instance());
-        $page->set_url(new moodle_url('/my/'));
-        $page->set_pagetype('my-index');
+        $page->set_url(new moodle_url('/calendar/view.php', ['view' => 'month']));
+        $page->set_pagetype('calendar-month');
         $renderer = $page->get_renderer('core');
 
         $headerhook = new before_http_headers($renderer);
