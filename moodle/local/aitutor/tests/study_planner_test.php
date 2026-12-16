@@ -60,8 +60,7 @@ final class study_planner_test extends \advanced_testcase {
         $DB->insert_record('local_aitutor_exam', [
             'courseid' => $course->id,
             'cmid' => $exam->cmid,
-            'quizid' => $exam->id,
-            'timecreated' => 1700000000,
+            'created' => 1700000000,
         ]);
 
         calendar_event::create((object) [
@@ -106,7 +105,7 @@ final class study_planner_test extends \advanced_testcase {
         $generator->create_module('book', ['course' => $course->id, 'section' => 1, 'name' => 'Algebra']);
 
         $anchor = 1765846800;
-        study_planner::apply_plan((int) $student->id, study_planner::PLAN_BALANCED, '19:30', false, 0, $anchor);
+        study_planner::apply_plan((int) $student->id, study_planner::PLAN_BALANCED, '19:30', true, 0, $anchor);
         $event = $DB->get_record_select(
             'event',
             "userid = :userid AND eventtype = 'user'",
@@ -124,6 +123,10 @@ final class study_planner_test extends \advanced_testcase {
 
         $this->assertCount(1, $messages);
         $this->assertSame('study_reminder', $messages[0]->eventtype);
+
+        set_user_preference('local_aitutor_study_notify', '0', $student->id);
+        set_user_preference('local_aitutor_study_notified', '[]', $student->id);
+        $this->assertSame(0, study_planner::send_due_reminders((int) $event->timestart - 300));
     }
 
     /**
