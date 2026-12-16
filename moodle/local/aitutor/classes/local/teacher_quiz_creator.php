@@ -468,6 +468,8 @@ final class teacher_quiz_creator {
         if (!$course || $courseid === (int) SITEID || $name === '' || core_text::strlen($name) > 255) {
             throw new InvalidArgumentException(get_string('quizgen_err_invalid_name', 'local_aitutor'));
         }
+        $context = context_course::instance($courseid);
+        self::require_create($context);
         $mode = in_array($spec['mode'] ?? '', ['exam', 'practice'], true) ? (string) $spec['mode'] : 'exam';
         $timelimitmin = max(0, min(240, (int) ($spec['timelimit_minutes'] ?? 0)));
         $attempts = max(0, min(20, (int) ($spec['attempts'] ?? ($mode === 'exam' ? 1 : 0))));
@@ -517,6 +519,7 @@ final class teacher_quiz_creator {
             $transaction = $DB->start_delegated_transaction();
             try {
                 $section = self::resolve_target_section($course, $sectionno);
+                self::ensure_question_categories($context, 'ai_uploads', $slug);
                 $imported = question_importer::import($course, 'ai_uploads', $slug, $xmlquestions);
 
                 foreach ($imported as $qid => $qver) {
@@ -654,6 +657,60 @@ final class teacher_quiz_creator {
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Ensure the course question bank hierarchy exists for AI-uploaded quizzes.
+     *
+     * @param context_course $context Course context.
+     * @param string $parentname Top-level upload category name.
+     * @param string $childname Quiz-specific category name.
+     */
+    private static function ensure_question_categories(
+        context_course $context,
+        string $parentname,
+        string $childname
+    ): void {
+        global $CFG;
+        require_once($CFG->libdir . '/questionlib.php');
+
+        $root = question_get_top_category($context->id, true);
+        $parent = self::ensure_category($context, (int) $root->id, $parentname);
+        self::ensure_category($context, (int) $parent->id, $childname);
+    }
+
+    /**
+     * Match or insert a single question category under a parent category.
+     *
+     * @param context_course $context Course context.
+     * @param int $parentid Parent question category ID.
+     * @param string $name Category name.
+     * @return stdClass Question category record.
+     */
+    private static function ensure_category(context_course $context, int $parentid, string $name): stdClass {
+        global $DB;
+
+        $conditions = ['contextid' => $context->id, 'parent' => $parentid, 'name' => $name];
+        $existing = $DB->get_record('question_categories', $conditions);
+        if ($existing) {
+            return $existing;
+        }
+        $maxsort = (int) $DB->get_field_sql(
+            'SELECT COALESCE(MAX(sortorder), 0) FROM {question_categories} WHERE contextid = ? AND parent = ?',
+            [$context->id, $parentid]
+        );
+        $record = (object) [
+            'name' => $name,
+            'contextid' => $context->id,
+            'info' => '',
+            'infoformat' => FORMAT_HTML,
+            'stamp' => make_unique_id_code(),
+            'parent' => $parentid,
+            'sortorder' => $maxsort + 1,
+            'idnumber' => null,
+        ];
+        $record->id = (int) $DB->insert_record('question_categories', $record);
+        return $record;
     }
 
     /**
