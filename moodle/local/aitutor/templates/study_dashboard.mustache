@@ -1,0 +1,104 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_aitutor/study_dashboard
+
+    Study plan at the top of the Dashboard: reminder tag, next session, roadmap progress and plan settings.
+
+    Example context (json):
+    {
+        "coursename": "Toán THCS – Ôn tập tổng hợp",
+        "todayfull": "Thứ Năm, 17 tháng 12 2026",
+        "reminder": "Nhắc học: Hôm nay, 19:00",
+        "notify": true,
+        "hasnext": true,
+        "nextkind": "theory",
+        "nextlabel": "Lý thuyết",
+        "nexttitle": "Buổi 2: Số nguyên tố",
+        "nextwhen": "Hôm nay, 19:30",
+        "nexturl": "/mod/book/view.php?id=2",
+        "haslater": true,
+        "latersessions": [{"kind": "practice", "label": "Luyện tập", "title": "Buổi 3: Phân số", "when": "Ngày mai, 19:30",
+            "url": "/mod/quiz/view.php?id=3"}],
+        "passedsessions": 1,
+        "totalsessions": 8,
+        "progresspct": 13,
+        "actionurl": "/local/aitutor/study_plan.php",
+        "sesskey": "abc123",
+        "courseid": 2,
+        "returnurl": "/my/",
+        "plans": [],
+        "times": []
+    }
+}}
+<section class="vcs-study" id="local-aitutor-study-dashboard" aria-labelledby="vcs-study-title">
+    <div class="vcs-study-head">
+        <div>
+            <h2 class="vcs-study-title" id="vcs-study-title">{{#str}}planner_title_dashboard, local_aitutor{{/str}}</h2>
+            <p class="vcs-study-sub">{{todayfull}} · {{coursename}}</p>
+        </div>
+        {{#reminder}}
+        <span class="vcs-reminder-tag" role="status">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>
+            {{reminder}}
+        </span>
+        {{/reminder}}
+        {{^reminder}}
+        {{#hasnext}}<span class="vcs-reminder-tag is-off">{{#str}}planner_reminder_off, local_aitutor{{/str}}</span>{{/hasnext}}
+        {{/reminder}}
+    </div>
+
+    {{#hasnext}}
+    <div class="vcs-study-next">
+        <div class="vcs-study-next__text">
+            <span class="vcs-kind vcs-kind--{{nextkind}}">{{nextlabel}}</span>
+            <strong class="vcs-study-next__title">{{nexttitle}}</strong>
+            <span class="vcs-study-next__when">{{nextwhen}}</span>
+        </div>
+        <a class="btn btn-primary" href="{{nexturl}}">{{#str}}planner_open_lesson, local_aitutor{{/str}}</a>
+    </div>
+    {{/hasnext}}
+    {{^hasnext}}
+    <p class="aitutor-empty">{{#str}}planner_empty, local_aitutor{{/str}}</p>
+    {{/hasnext}}
+
+    <div class="vcs-study-grid">
+        <div class="vcs-study-roadmap">
+            <h3 class="vcs-study-heading">{{#str}}planner_roadmap, local_aitutor{{/str}}</h3>
+            <div class="vcs-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{progresspct}}"
+                aria-label="{{#str}}planner_roadmap, local_aitutor{{/str}}">
+                <span style="width: {{progresspct}}%;"></span>
+            </div>
+            <p class="vcs-study-count">{{#str}}planner_progress, local_aitutor, {"done": {{passedsessions}}, "total": {{totalsessions}} }{{/str}}</p>
+            {{#haslater}}
+            <h4 class="vcs-study-subheading">{{#str}}planner_upcoming, local_aitutor{{/str}}</h4>
+            <ol class="vcs-sessions">
+                {{#latersessions}}
+                <li class="vcs-session vcs-session--{{kind}}">
+                    <a href="{{url}}">{{title}}</a>
+                    <span>{{label}} · {{when}}</span>
+                </li>
+                {{/latersessions}}
+            </ol>
+            {{/haslater}}
+        </div>
+        <div class="vcs-study-setup">
+            <h3 class="vcs-study-heading">{{#str}}planner_setup, local_aitutor{{/str}}</h3>
+            {{> local_aitutor/study_plan_form }}
+        </div>
+    </div>
+</section>

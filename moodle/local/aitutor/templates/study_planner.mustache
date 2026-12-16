@@ -24,20 +24,17 @@
         "actionurl": "/local/aitutor/study_plan.php",
         "sesskey": "abc123",
         "courseid": 2,
-        "coursename": "Toán THCS – Ôn tập tổng hợp",
-        "returnurl": "/my/",
+        "returnurl": "/calendar/view.php",
         "todayfull": "Thứ Tư, 16 tháng 12 2026",
         "todayclock": "19:05",
         "todaytz": "Asia/Ho_Chi_Minh",
         "notify": true,
-        "totalsessions": 8,
         "hasnext": true,
         "nextname": "[Lý thuyết] Buổi 1: Các loại số khác nhau",
         "nexttime": "Thứ Tư, 16 tháng 12 2026, 7:30 PM",
         "nexturl": "/mod/book/view.php?id=2",
-        "plans": [{"key": "balanced", "selected": true, "recommended": true, "badge": "Khuyên dùng",
-            "title": "Lộ trình 7 ngày", "desc": "7 buổi, 45 phút mỗi ngày."}],
-        "times": [{"value": "19:30", "selected": true, "label": "19:30 tối"}]
+        "plans": [],
+        "times": []
     }
 }}
 <section id="local-aitutor-study-planner" class="aitutor-planner mb-3" hidden
@@ -70,45 +67,7 @@
             </span>
             <span class="aitutor-planner-change">{{#str}}planner_change, local_aitutor{{/str}}</span>
         </summary>
-        <form method="post" action="{{actionurl}}" class="aitutor-planner-form">
-            <input type="hidden" name="sesskey" value="{{sesskey}}">
-            <input type="hidden" name="courseid" value="{{courseid}}">
-            <input type="hidden" name="returnurl" value="{{returnurl}}">
-
-            <fieldset class="aitutor-planner-tracks">
-                <legend class="sr-only">{{#str}}planner_heading, local_aitutor{{/str}}</legend>
-                {{#plans}}
-                <label class="aitutor-track-card{{#selected}} is-selected{{/selected}}">
-                    <input type="radio" name="plan" value="{{key}}" class="aitutor-track-radio"{{#selected}} checked{{/selected}}>
-                    <span class="aitutor-track-text">
-                        <span class="aitutor-track-title">
-                            {{title}}
-                            {{#recommended}}<span class="aitutor-track-badge">{{badge}}</span>{{/recommended}}
-                        </span>
-                        <span class="aitutor-track-desc">{{desc}}</span>
-                    </span>
-                </label>
-                {{/plans}}
-            </fieldset>
-
-            <div class="aitutor-planner-controls">
-                <label for="aitutor-studytime" class="aitutor-planner-label">
-                    {{#str}}planner_time_label, local_aitutor{{/str}}
-                </label>
-                <select id="aitutor-studytime" name="studytime" class="custom-select custom-select-sm aitutor-time-select">
-                    {{#times}}
-                    <option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>
-                    {{/times}}
-                </select>
-                <label class="aitutor-notify-check">
-                    <input type="checkbox" name="notify" value="1"{{#notify}} checked{{/notify}}>
-                    {{#str}}planner_notify_toggle, local_aitutor{{/str}}
-                </label>
-                <button type="submit" class="btn btn-primary btn-sm">
-                    {{#str}}planner_apply_btn, local_aitutor{{/str}}
-                </button>
-            </div>
-        </form>
+        {{> local_aitutor/study_plan_form }}
     </details>
 
     <div class="aitutor-calendar-legend" aria-hidden="true">
