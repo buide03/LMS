@@ -82,6 +82,7 @@ if ($userid > 0) {
             $fmtpct($student['read_pct']),
             $student['chapters_read'] . '/' . $student['total_chapters'] . ' '
                 . get_string('report_unit_chapters', 'local_aitutor'),
+            'aitutor-kpi--reading',
         ],
         [
             get_string('report_card_practice', 'local_aitutor'),
@@ -89,11 +90,13 @@ if ($userid > 0) {
             $student['practice_quizzes_done'] . '/' . $student['total_practice_quizzes'] . ' '
                 . get_string('report_unit_quizzes', 'local_aitutor') . ' · '
                 . $student['practice_attempts'] . ' ' . get_string('report_unit_attempts', 'local_aitutor'),
+            'aitutor-kpi--practice',
         ],
         [
             get_string('report_card_exams', 'local_aitutor'),
             $fmtscore($student['exam_score_10']),
             get_string('report_exam_' . $student['exam_status'], 'local_aitutor'),
+            'aitutor-kpi--exams',
         ],
         [
             get_string('report_card_tutor', 'local_aitutor'),
@@ -102,12 +105,13 @@ if ($userid > 0) {
                 ? ($student['tutor_sessions'] . ' ' . get_string('report_unit_sessions', 'local_aitutor')
                     . ' · KC: ' . $fmtpct($student['avg_mastery_pct']))
                 : '—',
+            'aitutor-kpi--students',
         ],
     ];
     echo html_writer::start_div('row my-3');
-    foreach ($cards as [$label, $metric, $sub]) {
+    foreach ($cards as [$label, $metric, $sub, $accent]) {
         echo html_writer::start_div('col-md-3 mb-2');
-        echo html_writer::start_div('border rounded p-3 h-100');
+        echo html_writer::start_div('aitutor-kpi-card ' . $accent);
         echo html_writer::tag('div', s($label), ['class' => 'text-muted small']);
         echo html_writer::tag('div', s($metric), ['class' => 'h4 my-1']);
         echo html_writer::tag('div', s($sub), ['class' => 'small']);
@@ -292,28 +296,32 @@ $overviewcards = [
         get_string('report_card_students', 'local_aitutor'),
         $summary['active_students'] . ' / ' . $summary['student_count'],
         $summary['total_books'] . ' Book · ' . $summary['total_practice_quizzes'] . ' Quiz',
+        'aitutor-kpi--students',
     ],
     [
         get_string('report_card_reading', 'local_aitutor'),
         $fmtpct($summary['avg_read_pct']),
         $summary['total_chapters'] . ' ' . get_string('report_unit_chapters', 'local_aitutor'),
+        'aitutor-kpi--reading',
     ],
     [
         get_string('report_card_practice', 'local_aitutor'),
         $fmtpct($summary['avg_practice_accuracy_pct']),
         $summary['total_practice_attempts'] . ' ' . get_string('report_unit_attempts', 'local_aitutor'),
+        'aitutor-kpi--practice',
     ],
     [
         get_string('report_card_exams', 'local_aitutor'),
         $fmtscore($summary['avg_exam_score_10']),
         $summary['exam_submitted_count'] . '/' . $summary['student_count'] . ' '
             . get_string('report_exam_finished', 'local_aitutor'),
+        'aitutor-kpi--exams',
     ],
 ];
 echo html_writer::start_div('row my-3');
-foreach ($overviewcards as [$label, $metric, $sub]) {
+foreach ($overviewcards as [$label, $metric, $sub, $accent]) {
     echo html_writer::start_div('col-md-3 mb-2');
-    echo html_writer::start_div('border rounded p-3 h-100');
+    echo html_writer::start_div('aitutor-kpi-card ' . $accent);
     echo html_writer::tag('div', s($label), ['class' => 'text-muted small']);
     echo html_writer::tag('div', s($metric), ['class' => 'h4 my-1']);
     echo html_writer::tag('div', s($sub), ['class' => 'small']);
@@ -352,7 +360,11 @@ foreach ($report['students'] as $uid => $student) {
         : '—';
     $practicecell = $student['practice_quizzes_done'] . '/' . $student['total_practice_quizzes']
         . ' (' . $student['practice_attempts'] . ' ' . get_string('report_unit_attempts', 'local_aitutor') . ')';
-    $examstatus = get_string('report_exam_' . $student['exam_status'], 'local_aitutor');
+    $examstatus = html_writer::tag(
+        'span',
+        s(get_string('report_exam_' . $student['exam_status'], 'local_aitutor')),
+        ['class' => 'aitutor-status-pill aitutor-status--' . $student['exam_status']]
+    );
     $examscorecell = s($fmtscore($student['exam_score_10']));
     if (count($student['exams']) === 1 && !empty($student['exams'][0]['attempt_id'])) {
         $examscorecell .= ' · ' . html_writer::link(
@@ -377,7 +389,7 @@ foreach ($report['students'] as $uid => $student) {
         s($readcell),
         s($practicecell),
         s($fmtpct($student['practice_accuracy_pct'])),
-        s($examstatus),
+        $examstatus,
         $examscorecell,
         s($tutorcell),
         s($masterycell),

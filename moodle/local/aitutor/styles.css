@@ -1,19 +1,435 @@
-/* Floating chat stays clear of the page content and fits narrow viewports. */
+/* Friendly, vibrant educational UI for middle-school Math learners and teachers. */
+
+:root {
+    --aitutor-indigo: #4f46e5;
+    --aitutor-indigo-dark: #4338ca;
+    --aitutor-violet: #7c3aed;
+    --aitutor-teal: #0d9488;
+    --aitutor-teal-soft: #ccfbf1;
+    --aitutor-amber: #d97706;
+    --aitutor-surface: #f5f7ff;
+    --aitutor-card-shadow: 0 10px 28px rgba(79, 70, 229, 0.08);
+}
+
+/* 1. Vibrant Login Page */
+#page-login-index {
+    background-color: #eef2ff;
+    background-image:
+        radial-gradient(circle at 12% 18%, rgba(99, 102, 241, 0.22) 0%, transparent 42%),
+        radial-gradient(circle at 88% 20%, rgba(14, 165, 233, 0.20) 0%, transparent 40%),
+        radial-gradient(circle at 80% 85%, rgba(16, 185, 129, 0.18) 0%, transparent 45%),
+        linear-gradient(rgba(79, 70, 229, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(79, 70, 229, 0.04) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+}
+
+#page-login-index .login-container {
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 1.5rem;
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    box-shadow: 0 22px 50px rgba(30, 41, 59, 0.12);
+    position: relative;
+    overflow: hidden;
+    padding-top: 2.25rem;
+}
+
+#page-login-index .login-container::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 6px;
+    background: linear-gradient(90deg, #4f46e5 0%, #06b6d4 50%, #10b981 100%);
+}
+
+#page-login-index .login-heading {
+    color: #1e1b4b;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+
+#page-login-index .login-form .form-control {
+    border-radius: 0.85rem;
+    border: 1.5px solid #dbe2f4;
+    padding: 0.7rem 1rem;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#page-login-index .login-form .form-control:focus {
+    border-color: var(--aitutor-indigo);
+    box-shadow: 0 0 0 0.22rem rgba(79, 70, 229, 0.16);
+}
+
+#page-login-index #loginbtn {
+    border-radius: 0.9rem;
+    border: none;
+    font-weight: 700;
+    padding: 0.72rem 1.25rem;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    box-shadow: 0 8px 20px rgba(79, 70, 229, 0.28);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+#page-login-index #loginbtn:hover,
+#page-login-index #loginbtn:focus {
+    transform: translateY(-1px);
+    box-shadow: 0 12px 24px rgba(79, 70, 229, 0.36);
+}
+
+/* 2. Soft Page Canvas, Navbar & Rounded Course Sections */
+body.pagelayout-course,
+body.pagelayout-incourse,
+body.pagelayout-mydashboard {
+    background-color: var(--aitutor-surface);
+}
+
+.navbar.fixed-top {
+    background: rgba(255, 255, 255, 0.94) !important;
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(79, 70, 229, 0.12);
+    box-shadow: 0 2px 14px rgba(15, 23, 42, 0.04);
+}
+
+.navbar .navbar-brand {
+    font-weight: 800;
+    color: #312e81 !important;
+}
+
+.secondary-navigation .navigation .nav-tabs .nav-link.active {
+    border-bottom: 3px solid var(--aitutor-indigo);
+    color: var(--aitutor-indigo);
+    font-weight: 700;
+}
+
+.course-content ul.topics li.section.main,
+.course-content .course-section {
+    background: #fff;
+    border-radius: 1.15rem;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    margin-bottom: 1.15rem;
+    padding: 1.1rem 1.25rem;
+    transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.course-content .course-section:hover {
+    border-color: #c7d2fe;
+    box-shadow: 0 8px 24px rgba(79, 70, 229, 0.08);
+}
+
+.course-content .course-section-header .sectionname a,
+.course-content .course-section-header .sectionname {
+    color: #1e1b4b;
+    font-weight: 700;
+}
+
+.activity-item {
+    border-radius: 0.9rem !important;
+    border: 1px solid #eef2ff !important;
+    transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.activity-item:hover {
+    background-color: #f8faff;
+    border-color: #c7d2fe !important;
+    transform: translateX(2px);
+}
+
+/* Welcome hero inside Course Section 0 */
+.aitutor-course-hero {
+    background: linear-gradient(135deg, #4f46e5 0%, #6366f1 52%, #0d9488 100%);
+    color: #fff;
+    border-radius: 1.25rem;
+    padding: 1.5rem 1.75rem;
+    box-shadow: 0 12px 30px rgba(79, 70, 229, 0.22);
+}
+
+.aitutor-course-hero h3 {
+    color: #fff;
+    font-weight: 800;
+    margin-bottom: 0.45rem;
+}
+
+.aitutor-hero-steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.85rem;
+    margin-top: 1rem;
+}
+
+.aitutor-hero-step {
+    background: rgba(255, 255, 255, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 0.9rem;
+    padding: 0.85rem 1rem;
+    backdrop-filter: blur(6px);
+}
+
+.aitutor-hero-step strong {
+    display: block;
+    font-size: 0.98rem;
+    margin-bottom: 0.2rem;
+}
+
+/* 3. Readable Book Chapters & Modern Quiz Question Cards */
+#page-mod-book-view .book_content {
+    font-size: 1.04rem;
+    line-height: 1.75;
+    color: #1e293b;
+}
+
+#page-mod-book-view .book_content h2,
+#page-mod-book-view .book_content h3 {
+    color: #312e81;
+    font-weight: 700;
+    border-left: 4px solid var(--aitutor-indigo);
+    padding-left: 0.75rem;
+    margin-top: 1.35rem;
+}
+
+.que {
+    background: #fff;
+    border-radius: 1rem;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+    padding: 0.5rem;
+    margin-bottom: 1.25rem;
+}
+
+.que .info {
+    background: #eef2ff;
+    border: 1px solid #e0e7ff;
+    border-radius: 0.8rem;
+}
+
+.que .content {
+    background: #fff;
+    border: none;
+    border-radius: 0.8rem;
+}
+
+/* 4. Floating AI Tutor Chat Widget */
 .local-aitutor-chat {
-    inset-inline-end: 1rem;
-    bottom: 1rem;
+    inset-inline-end: 1.25rem;
+    bottom: 1.25rem;
     z-index: 1030;
 }
 
+.local-aitutor-chat > [data-action="open"] {
+    border-radius: 999px;
+    border: none;
+    padding: 0.72rem 1.35rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    color: #fff;
+    box-shadow: 0 10px 26px rgba(79, 70, 229, 0.38);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.local-aitutor-chat > [data-action="open"]::before {
+    content: "✦ ";
+    font-size: 1.05em;
+}
+
+.local-aitutor-chat > [data-action="open"]:hover,
+.local-aitutor-chat > [data-action="open"]:focus {
+    transform: translateY(-2px) scale(1.02);
+    box-shadow: 0 14px 32px rgba(124, 58, 237, 0.45);
+}
+
 #local-aitutor-panel {
-    width: min(25rem, calc(100vw - 2rem));
+    width: min(26rem, calc(100vw - 2rem));
+    border-radius: 1.25rem;
+    border: 1px solid rgba(79, 70, 229, 0.18);
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18) !important;
+    overflow: hidden;
+}
+
+#local-aitutor-panel .card-header {
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+    color: #fff;
+    border-bottom: none;
+    padding: 0.9rem 1.1rem;
+}
+
+#local-aitutor-panel #local-aitutor-title {
+    color: #fff;
+    font-weight: 700;
+    font-size: 1.05rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+#local-aitutor-panel #local-aitutor-title::before {
+    content: "";
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.28);
+}
+
+#local-aitutor-panel .card-header .close {
+    color: #fff;
+    opacity: 0.9;
+    text-shadow: none;
+}
+
+#local-aitutor-panel .card-header .close:hover {
+    opacity: 1;
 }
 
 .local-aitutor-chat .local-aitutor-messages {
-    max-height: min(22rem, 45vh);
+    max-height: min(24rem, 48vh);
     overflow-wrap: anywhere;
+    background: #f8faff;
+    padding: 0.95rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+/* Student bubble vs Assistant bubble */
+.local-aitutor-messages > .bg-light {
+    align-self: flex-end;
+    max-width: 86%;
+    background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%) !important;
+    color: #fff;
+    border: none !important;
+    border-radius: 1rem 1rem 0.25rem 1rem !important;
+    padding: 0.6rem 0.9rem !important;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.2);
+}
+
+.local-aitutor-messages > div:not(.bg-light) {
+    align-self: flex-start;
+    max-width: 92%;
+    background: #fff;
+    color: #1e293b;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem 1rem 1rem 0.25rem;
+    padding: 0.7rem 0.95rem !important;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+    line-height: 1.55;
+}
+
+/* Citation pill links inside AI Tutor answers */
+.local-aitutor-messages > div:not(.bg-light) a {
+    display: inline-block;
+    margin-top: 0.25rem;
+    padding: 0.18rem 0.6rem;
+    border-radius: 999px;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #0f766e;
+    font-weight: 600;
+    font-size: 0.88em;
+    text-decoration: none;
+}
+
+.local-aitutor-messages > div:not(.bg-light) a:hover {
+    background: #d1fae5;
+    color: #115e59;
+}
+
+#local-aitutor-panel .card-footer {
+    background: #fff;
+    border-top: 1px solid #eef2ff;
+    padding: 0.85rem 1rem;
+}
+
+#local-aitutor-panel textarea.form-control {
+    border-radius: 0.85rem;
+    border: 1.5px solid #dbe2f4;
+    resize: none;
+}
+
+#local-aitutor-panel textarea.form-control:focus {
+    border-color: var(--aitutor-indigo);
+    box-shadow: 0 0 0 0.2rem rgba(79, 70, 229, 0.14);
+}
+
+#local-aitutor-panel .card-footer button[type="submit"] {
+    border-radius: 999px;
+    padding: 0.42rem 1.25rem;
+    font-weight: 700;
+    border: none;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+}
+
+.local-aitutor-chat [data-region="status"] {
+    color: var(--aitutor-indigo);
+    font-weight: 600;
 }
 
 .local-aitutor-chat [data-region="status"]:empty {
     display: none;
+}
+
+/* 5. Teacher Student Statistics Dashboard */
+.aitutor-kpi-card {
+    background: #fff;
+    border-radius: 1rem;
+    border: 1px solid #e2e8f0;
+    border-top-width: 4px;
+    box-shadow: var(--aitutor-card-shadow);
+    padding: 1rem 1.15rem;
+    height: 100%;
+}
+
+.aitutor-kpi--students {
+    border-top-color: #4f46e5;
+}
+
+.aitutor-kpi--reading {
+    border-top-color: #7c3aed;
+}
+
+.aitutor-kpi--practice {
+    border-top-color: #0d9488;
+}
+
+.aitutor-kpi--exams {
+    border-top-color: #d97706;
+}
+
+.aitutor-status-pill {
+    display: inline-block;
+    padding: 0.2rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.aitutor-status--finished {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.aitutor-status--inprogress {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.aitutor-status--not_started {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+#page-local-aitutor-reports table.generaltable {
+    background: #fff;
+    border-radius: 1rem;
+    overflow: hidden;
+    box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+}
+
+#page-local-aitutor-reports table.generaltable thead th {
+    background: #eef2ff;
+    color: #312e81;
+    border-bottom: 2px solid #c7d2fe;
+    font-weight: 700;
 }

@@ -34,6 +34,13 @@ def test_moodle_hardening_sets_production_preferences(name, value):
     assert re.findall(rf"(?m)^\s*'{name}'\s*=>\s*([^,\n]+),", settings) == [value]
 
 
+def test_moodle_theme_sets_friendly_brand_and_course_banner():
+    theme = (PROD / "theme.php").read_text(encoding="utf-8")
+    assert "set_config('brandcolor', '#4f46e5', 'theme_boost');" in theme
+    assert "aitutor-course-hero" in theme
+    assert "toan-ontap-cover.svg" in theme
+
+
 def test_init_env_from_template_is_private_and_silent(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     template = tmp_path / "infra/prod/.env.example"
