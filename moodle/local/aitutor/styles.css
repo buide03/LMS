@@ -1327,3 +1327,51 @@ body.pagelayout-mydashboard {
     padding: 1rem 1.2rem;
     box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
 }
+
+.aitutor-gap-pill--incomplete {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.aitutor-roadmap-line {
+    font-size: 0.85rem;
+    line-height: 1.48;
+    margin-bottom: 0.28rem;
+}
+
+.aitutor-roadmap-line:last-child {
+    margin-bottom: 0;
+}
+
+.aitutor-roadmap-tag {
+    display: inline-block;
+    padding: 0.08rem 0.45rem;
+    border-radius: 0.38rem;
+    font-size: 0.76rem;
+    font-weight: 800;
+}
+
+.aitutor-roadmap-tag--relearn {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.aitutor-roadmap-tag--finish {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.aitutor-roadmap-tag--next {
+    background: #e0e7ff;
+    color: #3730a3;
+}
+
+.aitutor-roadmap-tag--chapters {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.aitutor-roadmap-tag--exam {
+    background: #ccfbf1;
+    color: #0f766e;
+}

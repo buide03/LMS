@@ -502,4 +502,245 @@ final class course_report_test extends \advanced_testcase {
         $this->assertFalse($ssec->get('coursereports'));
         $this->assertFalse($ssec->get('badgesview'));
     }
+
+    /**
+     * Students with brief reading and zero quiz scores are marked incomplete with an actionable course roadmap.
+     */
+    public function test_knowledge_gaps_requires_reading_duration_and_scores_before_mastered(): void {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $khanh = $generator->create_and_enrol($course, 'student', [
+            'firstname' => 'Khanh',
+            'lastname' => 'Do Huy',
+            'username' => 'vs083819',
+            'idnumber' => 'VS083819',
+        ]);
+        $skimmer = $generator->create_and_enrol($course, 'student', [
+            'firstname' => 'Minh',
+            'lastname' => 'Le',
+            'username' => 'vs090001',
+            'idnumber' => 'VS090001',
+        ]);
+
+        $bookgen = $generator->get_plugin_generator('mod_book');
+        $book1 = $generator->create_module('book', ['course' => $course->id, 'name' => 'Các loại số khác nhau']);
+        $ch1a = $bookgen->create_chapter(['bookid' => $book1->id, 'title' => 'Số tự nhiên']);
+        $ch1b = $bookgen->create_chapter(['bookid' => $book1->id, 'title' => 'Số hữu tỉ']);
+
+        $book2 = $generator->create_module('book', ['course' => $course->id, 'name' => 'Biểu thức đại số']);
+        $ch2a = $bookgen->create_chapter(['bookid' => $book2->id, 'title' => 'Đơn thức']);
+
+        $quizgen = $generator->get_plugin_generator('mod_quiz');
+        $qgen = $generator->get_plugin_generator('core_question');
+        $cat = $qgen->create_question_category();
+        $q1 = $qgen->create_question('shortanswer', 'frogtoad', ['category' => $cat->id]);
+        $q2 = $qgen->create_question('shortanswer', 'frogtoad', ['category' => $cat->id]);
+
+        $quiz1 = $quizgen->create_instance([
+            'course' => $course->id,
+            'name' => 'Luyện tập – Các loại số khác nhau',
+            'grade' => 10,
+            'sumgrades' => 1,
+        ]);
+        quiz_add_quiz_question($q1->id, $quiz1, 0, 1);
+
+        $quiz2 = $quizgen->create_instance([
+            'course' => $course->id,
+            'name' => 'Luyện tập – Biểu thức đại số',
+            'grade' => 10,
+            'sumgrades' => 1,
+        ]);
+        quiz_add_quiz_question($q2->id, $quiz2, 0, 1);
+
+        $exam = $quizgen->create_instance([
+            'course' => $course->id,
+            'name' => 'Kiểm tra tổng hợp cuối buổi',
+            'grade' => 10,
+            'sumgrades' => 1,
+        ]);
+        quiz_add_quiz_question($q1->id, $exam, 0, 1);
+        $DB->insert_record('local_aitutor_exam', [
+            'cmid' => $exam->cmid,
+            'courseid' => $course->id,
+            'created' => time(),
+        ]);
+
+        foreach (
+            [
+                [$book1->cmid, 'ontap-lt.C1.L1', 'Các loại số khác nhau'],
+                [$quiz1->cmid, 'ontap-lt.C1.L1', 'Luyện tập – Các loại số khác nhau'],
+                [$book2->cmid, 'ontap-lt.C2.L1', 'Biểu thức đại số'],
+                [$quiz2->cmid, 'ontap-lt.C2.L1', 'Luyện tập – Biểu thức đại số'],
+            ] as [$cmid, $lid, $title]
+        ) {
+            $DB->insert_record('local_aitutor_lesson_map', [
+                'courseid' => $course->id,
+                'cmid' => $cmid,
+                'lessonid' => $lid,
+                'anchor' => '',
+                'title' => $title,
+            ]);
+        }
+
+        $now = time();
+        $insertlog = static function (
+            int $userid,
+            string $eventname,
+            int $ctxid,
+            int $ctxlevel,
+            int $ctxinstance,
+            int $timecreated,
+            ?string $table = null,
+            int $objid = 0
+        ) use ($DB, $course): void {
+            $DB->insert_record('logstore_standard_log', [
+                'eventname' => $eventname,
+                'component' => $table ? 'mod_book' : 'core',
+                'action' => 'viewed',
+                'target' => $table ? 'chapter' : 'course',
+                'objecttable' => $table,
+                'objectid' => $objid,
+                'crud' => 'r',
+                'edulevel' => 2,
+                'contextid' => $ctxid,
+                'contextlevel' => $ctxlevel,
+                'contextinstanceid' => $ctxinstance,
+                'userid' => $userid,
+                'courseid' => $course->id,
+                'anonymous' => 0,
+                'timecreated' => $timecreated,
+            ]);
+        };
+
+        $b1ctx = context_module::instance($book1->cmid);
+        $b2ctx = context_module::instance($book2->cmid);
+        $cctx = context_course::instance($course->id);
+
+        // Khanh opened Book 1 and read only 1/3 chapters for 180s, completed 0 quizzes, and asked 2 AI Tutor turns.
+        $insertlog($khanh->id, '\mod_book\event\course_module_viewed', $b1ctx->id, CONTEXT_MODULE, $book1->cmid, $now - 600);
+        $insertlog(
+            $khanh->id,
+            '\mod_book\event\chapter_viewed',
+            $b1ctx->id,
+            CONTEXT_MODULE,
+            $book1->cmid,
+            $now - 600,
+            'book_chapters',
+            (int) $ch1a->id
+        );
+        $insertlog($khanh->id, '\core\event\course_viewed', $cctx->id, CONTEXT_COURSE, $course->id, $now - 420);
+
+        $agentpayload = [
+            (string) $khanh->id => [
+                'tutor_turns' => 2,
+                'tutor_sessions' => 1,
+                'max_hint_level' => 1,
+                'answer_seeking_blocked' => 0,
+                'last_tutor_at' => $now - 400,
+                'avg_mastery_pct' => null,
+                'weak_kc_count' => 0,
+                'mastery_items' => [],
+                'open_misconceptions' => [],
+                'recent_sessions' => [],
+            ],
+        ];
+
+        $gaps = course_report::build_knowledge_gaps((int) $course->id, static fn(): array => $agentpayload);
+        $kgap = $gaps['students'][(int) $khanh->id];
+        $this->assertSame('incomplete', $kgap['level']);
+        $this->assertSame(180, $kgap['reading_seconds']);
+        $this->assertStringContainsString('1/3', $kgap['theory_summary']);
+        $this->assertNotEmpty($kgap['misconceptions']);
+        $kinds = array_column($kgap['roadmap_items'], 'kind');
+        $this->assertContains('finish', $kinds);
+        $this->assertContains('next', $kinds);
+        $this->assertStringContainsString('Các loại số khác nhau', $kgap['recommendation']);
+        $this->assertStringContainsString('Biểu thức đại số', $kgap['recommendation']);
+
+        $table = course_report::export_table('gaps', $gaps);
+        $this->assertArrayHasKey('theory', $table['columns']);
+        $this->assertArrayHasKey('scores', $table['columns']);
+
+        // Skimmer clicked through all 3 chapters in 6 seconds total (< 45s) and finished both quizzes cleanly.
+        $insertlog(
+            $skimmer->id,
+            '\mod_book\event\chapter_viewed',
+            $b1ctx->id,
+            CONTEXT_MODULE,
+            $book1->cmid,
+            $now - 500,
+            'book_chapters',
+            (int) $ch1a->id
+        );
+        $insertlog(
+            $skimmer->id,
+            '\mod_book\event\chapter_viewed',
+            $b1ctx->id,
+            CONTEXT_MODULE,
+            $book1->cmid,
+            $now - 498,
+            'book_chapters',
+            (int) $ch1b->id
+        );
+        $insertlog(
+            $skimmer->id,
+            '\mod_book\event\chapter_viewed',
+            $b2ctx->id,
+            CONTEXT_MODULE,
+            $book2->cmid,
+            $now - 496,
+            'book_chapters',
+            (int) $ch2a->id
+        );
+        $insertlog($skimmer->id, '\core\event\course_viewed', $cctx->id, CONTEXT_COURSE, $course->id, $now - 494);
+
+        $this->setUser($skimmer);
+        foreach ([$quiz1, $quiz2] as $qz) {
+            $att = $quizgen->create_attempt($qz->id, $skimmer->id);
+            $quizgen->submit_responses($att->id, [1 => 'frog'], false, false);
+            \mod_quiz\quiz_attempt::create($att->id)->process_finish($now - 480, false);
+        }
+
+        // Khanh now reads the remaining chapters with real dwell time and passes both practice quizzes.
+        $insertlog(
+            $khanh->id,
+            '\mod_book\event\chapter_viewed',
+            $b1ctx->id,
+            CONTEXT_MODULE,
+            $book1->cmid,
+            $now - 300,
+            'book_chapters',
+            (int) $ch1b->id
+        );
+        $insertlog(
+            $khanh->id,
+            '\mod_book\event\chapter_viewed',
+            $b2ctx->id,
+            CONTEXT_MODULE,
+            $book2->cmid,
+            $now - 200,
+            'book_chapters',
+            (int) $ch2a->id
+        );
+        $insertlog($khanh->id, '\core\event\course_viewed', $cctx->id, CONTEXT_COURSE, $course->id, $now - 90);
+
+        $this->setUser($khanh);
+        foreach ([$quiz1, $quiz2] as $qz) {
+            $att = $quizgen->create_attempt($qz->id, $khanh->id);
+            $quizgen->submit_responses($att->id, [1 => 'frog'], false, false);
+            \mod_quiz\quiz_attempt::create($att->id)->process_finish($now - 60, false);
+        }
+        $this->setAdminUser();
+
+        $after = course_report::build_knowledge_gaps((int) $course->id, static fn(): array => $agentpayload);
+        $this->assertSame('incomplete', $after['students'][(int) $skimmer->id]['level']);
+        $this->assertSame('mastered', $after['students'][(int) $khanh->id]['level']);
+        $this->assertSame('exam', $after['students'][(int) $khanh->id]['roadmap_items'][0]['kind']);
+    }
 }
