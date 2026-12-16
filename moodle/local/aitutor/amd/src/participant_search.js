@@ -44,7 +44,7 @@ const normalise = text => (text || '')
  */
 const applyFilter = (root, input) => {
     const query = normalise(input.value);
-    const rows = document.querySelectorAll('[data-region="core_table/dynamic"] table tbody tr[id]');
+    const rows = document.querySelectorAll('[data-region="core_table/dynamic"] table tbody tr[id]:not(.emptyrow)');
     let shown = 0;
     rows.forEach(row => {
         const name = row.querySelector('th.c1');

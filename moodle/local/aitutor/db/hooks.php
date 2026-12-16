@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Output hook registrations for the Tutor widget and Calendar Study Planner.
+ * Hook registrations for the Tutor widget, Calendar Study Planner, and Course Navigation.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -25,6 +25,10 @@
 defined('MOODLE_INTERNAL') || die();
 
 $callbacks = [
+    [
+        'hook' => \core\hook\navigation\secondary_extend::class,
+        'callback' => \local_aitutor\hook_callbacks::class . '::secondary_extend',
+    ],
     [
         'hook' => \core\hook\output\before_http_headers::class,
         'callback' => \local_aitutor\hook_callbacks::class . '::before_headers',

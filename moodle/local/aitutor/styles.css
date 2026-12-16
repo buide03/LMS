@@ -1152,3 +1152,178 @@ body.pagelayout-mydashboard {
     font-weight: 600;
     color: #be123c;
 }
+
+/* 8. Unified 3-Tab Teacher Report Center & Export Toolbar */
+#page-local-aitutor-reports tr.aitutor-row-hidden,
+#page-local-aitutor-reports .aitutor-alert-card.aitutor-row-hidden {
+    display: none !important;
+}
+
+.aitutor-report-tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+    padding: 0.45rem;
+    margin: 0.5rem 0 1.1rem;
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 1rem;
+}
+
+.aitutor-report-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.62rem 1.15rem;
+    border-radius: 0.75rem;
+    font-weight: 800;
+    font-size: 0.92rem;
+    color: #3730a3 !important;
+    text-decoration: none !important;
+    transition: background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease;
+}
+
+.aitutor-report-tab:hover {
+    background: rgba(255, 255, 255, 0.7);
+}
+
+.aitutor-report-tab.is-active {
+    background: #ffffff;
+    color: var(--aitutor-indigo) !important;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.14);
+}
+
+.aitutor-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.38rem;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 800;
+}
+
+.aitutor-report-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.9rem;
+    flex-wrap: wrap;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1rem;
+    background: #ffffff;
+    border: 1px solid #dbe4ff;
+    border-radius: 1rem;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+.aitutor-report-search-wrap {
+    position: relative;
+    flex: 1 1 20rem;
+    max-width: 30rem;
+}
+
+.aitutor-report-search-icon {
+    position: absolute;
+    top: 50%;
+    left: 0.85rem;
+    transform: translateY(-50%);
+    font-size: 0.95rem;
+    pointer-events: none;
+}
+
+.aitutor-report-search-wrap input[type="search"] {
+    padding: 0.52rem 1rem 0.52rem 2.35rem;
+    border-radius: 999px;
+    border: 1.5px solid #c7d2fe;
+    font-weight: 600;
+}
+
+.aitutor-report-export-group {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.aitutor-export-btn {
+    border-radius: 999px !important;
+    padding: 0.48rem 1.05rem !important;
+    font-weight: 700 !important;
+    font-size: 0.88rem !important;
+}
+
+.aitutor-export-btn--xlsx {
+    background: linear-gradient(135deg, #059669 0%, #0d9488 100%) !important;
+    border: none !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 12px rgba(13, 148, 136, 0.25);
+}
+
+.aitutor-code-chip {
+    display: inline-block;
+    padding: 0.16rem 0.5rem;
+    border-radius: 0.45rem;
+    background: #eef2ff;
+    color: #3730a3;
+    font-weight: 700;
+    font-size: 0.8rem;
+}
+
+.aitutor-gap-pill--urgent {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.aitutor-gap-pill--reinforce {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.aitutor-gap-pill--mastered {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.aitutor-gap-pill--no_data {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.aitutor-gap-list {
+    padding-left: 1.1rem;
+    font-size: 0.86rem;
+}
+
+.aitutor-hotspot-box {
+    padding: 0.9rem 1.1rem;
+    border-radius: 1rem;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+}
+
+.aitutor-hotspot-chip {
+    display: inline-block;
+    padding: 0.25rem 0.7rem;
+    margin: 0.15rem 0.25rem 0.15rem 0;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.aitutor-alert-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #d97706;
+    border-radius: 1rem;
+    padding: 1rem 1.2rem;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}

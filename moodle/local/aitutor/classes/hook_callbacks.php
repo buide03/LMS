@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Moodle output hook callbacks for the Tutor widget and Calendar Study Planner.
+ * Moodle hook callbacks for navigation, study planner, participants search, and Tutor widget.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -26,14 +26,18 @@ namespace local_aitutor;
 
 use context_course;
 use context_module;
+use core\hook\navigation\secondary_extend;
 use core\hook\output\before_footer_html_generation;
 use core\hook\output\before_http_headers;
+use local_aitutor\local\course_report;
+use local_aitutor\local\escalation;
 use local_aitutor\local\exam_access;
 use local_aitutor\local\study_planner;
 use moodle_url;
+use navigation_node;
 
 /**
- * Renders the Tutor widget, the Calendar Study Planner, and the Participants name search.
+ * Curates course navigation tabs and renders contextual UI enhancements.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -41,7 +45,77 @@ use moodle_url;
  */
 class hook_callbacks {
     /**
-     * Ensure first-time visitors on Dashboard or Calendar receive a default suggested study schedule.
+     * Point the course Reports tab to the 3-tab AI Tutor report hub and remove unused overflow tabs.
+     *
+     * @param secondary_extend $hook Secondary navigation extension hook.
+     */
+    public static function secondary_extend(secondary_extend $hook): void {
+        global $PAGE;
+
+        $secondary = $hook->get_secondaryview();
+        $coursehome = $secondary->get('coursehome');
+        $courseid = 0;
+        if ($coursehome && $coursehome->action instanceof moodle_url) {
+            $courseid = (int) ($coursehome->action->get_param('id') ?? 0);
+        }
+        if ($courseid <= 0 && $PAGE->course) {
+            $courseid = (int) $PAGE->course->id;
+        }
+        if ($courseid <= 0 || $courseid === (int) SITEID) {
+            return;
+        }
+        $context = context_course::instance($courseid);
+        $canreports = course_report::can_view($context);
+        $canalerts = escalation::can_review($context);
+
+        if ($canreports || $canalerts) {
+            $params = ['id' => $courseid];
+            if (!$canreports) {
+                $params['tab'] = 'alerts';
+            }
+            $target = new moodle_url('/local/aitutor/reports.php', $params);
+            $reportsnode = $secondary->get('coursereports');
+            if ($reportsnode) {
+                $reportsnode->action = $target;
+            } else {
+                $secondary->add_node(
+                    navigation_node::create(
+                        get_string('reports'),
+                        $target,
+                        navigation_node::TYPE_CONTAINER,
+                        null,
+                        'coursereports'
+                    )
+                );
+            }
+        }
+
+        $allowed = [
+            'coursehome' => true,
+            'participants' => true,
+            'grades' => true,
+        ];
+        if ($canreports || $canalerts) {
+            $allowed['coursereports'] = true;
+        }
+        if (has_capability('moodle/course:update', $context)) {
+            $allowed['editsettings'] = true;
+        }
+
+        $toremove = [];
+        foreach ($secondary->children as $child) {
+            $key = (string) $child->key;
+            if (!isset($allowed[$key])) {
+                $toremove[] = [$child->key, $child->type];
+            }
+        }
+        foreach ($toremove as [$key, $type]) {
+            $secondary->children->remove($key, $type);
+        }
+    }
+
+    /**
+     * Redirect default Moodle course report index to the VCS report hub and seed default study plans.
      *
      * @param before_http_headers $hook Pre-header output hook.
      */
@@ -51,14 +125,31 @@ class hook_callbacks {
         if (!isloggedin() || isguestuser()) {
             return;
         }
-        $pagetype = (string) $hook->renderer->get_page()->pagetype;
+        $page = $hook->renderer->get_page();
+        $pagetype = (string) $page->pagetype;
+
+        $isreportindex = $pagetype === 'report-view'
+            || ($page->has_set_url() && $page->url->compare(new moodle_url('/report/view.php'), URL_MATCH_BASE));
+        if ($isreportindex && $page->course && (int) $page->course->id !== (int) SITEID) {
+            $context = context_course::instance($page->course->id);
+            $canreports = course_report::can_view($context);
+            $canalerts = escalation::can_review($context);
+            if ($canreports || $canalerts) {
+                $params = ['id' => (int) $page->course->id];
+                if (!$canreports) {
+                    $params['tab'] = 'alerts';
+                }
+                redirect(new moodle_url('/local/aitutor/reports.php', $params));
+            }
+        }
+
         if ($pagetype === 'my-index' || str_starts_with($pagetype, 'calendar-')) {
             study_planner::ensure_default_plan((int) $USER->id);
         }
     }
 
     /**
-     * Add the Study Planner or Tutor chat template before Moodle finalises the footer.
+     * Add the Study Planner, Participants Search, or Tutor chat template before Moodle finalises the footer.
      *
      * @param before_footer_html_generation $hook Footer output hook.
      */
