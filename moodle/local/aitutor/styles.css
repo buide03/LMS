@@ -1082,3 +1082,73 @@ body.pagelayout-mydashboard {
         padding: 0.3rem !important;
     }
 }
+
+/* 7. Participants page: single name search instead of initials bars (teachers only) */
+#page-course-view-participants .initialbar,
+#page-course-view-participants .filter-group[data-table-region] {
+    display: none !important;
+}
+
+#page-course-view-participants tr.aitutor-row-hidden {
+    display: none !important;
+}
+
+.aitutor-participant-search {
+    margin: 0.75rem 0 1rem;
+    padding: 0.9rem 1.1rem;
+    border-radius: 1rem;
+    background: #ffffff;
+    border: 1.5px solid #dbe4ff;
+    box-shadow: 0 4px 14px rgba(30, 41, 59, 0.05);
+}
+
+.aitutor-participant-search-label {
+    display: block;
+    margin-bottom: 0.4rem;
+    font-weight: 800;
+    color: #1e1b4b;
+}
+
+.aitutor-participant-search-box {
+    position: relative;
+    max-width: 34rem;
+}
+
+.aitutor-participant-search-icon {
+    position: absolute;
+    top: 50%;
+    left: 0.85rem;
+    transform: translateY(-50%);
+    font-size: 0.95rem;
+    pointer-events: none;
+}
+
+.aitutor-participant-search-box input[type="search"] {
+    padding: 0.6rem 1rem 0.6rem 2.4rem;
+    border-radius: 999px;
+    border: 1.5px solid #c7d2fe;
+    font-weight: 600;
+}
+
+.aitutor-participant-search-box input[type="search"]:focus {
+    border-color: var(--aitutor-indigo);
+    box-shadow: 0 0 0 0.2rem rgba(79, 70, 229, 0.15);
+}
+
+.aitutor-participant-search-meta {
+    margin-top: 0.45rem;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #4338ca;
+}
+
+.aitutor-participant-search-meta:empty {
+    display: none;
+}
+
+.aitutor-participant-search-empty {
+    margin-top: 0.45rem;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: #be123c;
+}

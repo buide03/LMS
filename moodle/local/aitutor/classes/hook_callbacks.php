@@ -24,6 +24,7 @@
 
 namespace local_aitutor;
 
+use context_course;
 use context_module;
 use core\hook\output\before_footer_html_generation;
 use core\hook\output\before_http_headers;
@@ -32,7 +33,7 @@ use local_aitutor\local\study_planner;
 use moodle_url;
 
 /**
- * Renders the Tutor widget on supported activity pages and the Study Planner on Calendar views.
+ * Renders the Tutor widget, the Calendar Study Planner, and the Participants name search.
  *
  * @package    local_aitutor
  * @copyright  2026 LMS
@@ -75,6 +76,17 @@ class hook_callbacks {
             if ($context !== null) {
                 $page->requires->js_call_amd('local_aitutor/study_planner', 'init');
                 $hook->add_html($hook->renderer->render_from_template('local_aitutor/study_planner', $context));
+            }
+            return;
+        }
+
+        if ($pagetype === 'course-view-participants') {
+            if (
+                $page->course && (int) $page->course->id !== (int) SITEID
+                && has_capability('moodle/course:viewparticipants', context_course::instance($page->course->id))
+            ) {
+                $page->requires->js_call_amd('local_aitutor/participant_search', 'init');
+                $hook->add_html($hook->renderer->render_from_template('local_aitutor/participant_search', []));
             }
             return;
         }
