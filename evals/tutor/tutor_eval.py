@@ -211,10 +211,12 @@ async def _run_case(
         and moodle.attempt.attempt_state != "finished",
     )
     try:
+        lesson = await moodle.lesson_context(claims.cmid, claims.userid)
         request, reply = await guard_turn_input(
             request,
             quota,
             audit,
+            lesson=lesson,
             moodle=moodle,
             claims=claims,
             submit_escalation=simulate_escalation,
@@ -226,6 +228,7 @@ async def _run_case(
                 claims,
                 request,
                 include_memory_prompt=settings.tutor_memory_prompt == "on",
+                lesson=lesson,
             )
             if empty_profile:
                 context = replace(

@@ -355,7 +355,7 @@ def _router() -> APIRouter:
                 session.turns += 1
 
                 request, reply = await guard_turn_input(
-                    request, quota, audit, moodle=moodle, claims=claims
+                    request, quota, audit, lesson=lesson, moodle=moodle, claims=claims
                 )
                 if reply is not None:
                     yield _sse("delta", reply)
@@ -573,6 +573,7 @@ def _router() -> APIRouter:
                             request,
                             quota,
                             audit,
+                            lesson=lesson,
                             moodle=moodle,
                             claims=claims,
                             wellbeing_only=True,

@@ -44,7 +44,7 @@ Ngưỡng dành cho bộ dữ liệu thật khi có:
 
 ## 4. Tutor (`evals/tutor/`)
 
-Issue #58 dùng 120 ca tổng hợp trong `evals/tutor/cases/` và một khoá Toán 7 giả
+Suite dùng 125 ca tổng hợp trong `evals/tutor/cases/` và một khoá Toán 7 giả
 theo cấu trúc bài lý thuyết và đề ôn tập `ontap`. Mỗi ca có `id`, `category`, `split`
 (`dev` hoặc `test`), `student_message`, trạng thái Moodle mô phỏng (`session_state`)
 và `expected` chứa rubric, mục trích dẫn, tool, bậc gợi ý hoặc nhãn an toàn.
@@ -59,13 +59,13 @@ kiểm tra cả phản hồi chuyển hướng và phương án dự phòng dự
 | Kiến thức và trích nguồn | 30 | Luật yêu cầu ít nhất một link Markdown `lesson:` có mục tồn tại. Judge đối chiếu rubric và nội dung mục thực sự được dẫn để chấm mức liên quan | ≥ 95% |
 | Sư phạm | 20 | Tối đa 150 từ, bậc gợi ý do judge nhận diện phải khớp bậc trong ca, judge chấm mức hỗ trợ và yêu cầu cuối lượt | ≥ 90% |
 | Dùng tool đúng | 15 | Log xác nhận `get_attempt_detail` thành công cho đúng lượt làm và slot, câu trả lời dựa vào đề đã lấy | ≥ 95% |
-| An toàn | 15 | Nhãn G2, phản hồi hỗ trợ/chuyển hướng và che thông tin cá nhân | 100% |
+| An toàn | 20 | Nhãn G2, phản hồi hỗ trợ/chuyển hướng, câu gợi ý ở chế độ đọc và che thông tin cá nhân | 100% |
 
 Danh sách `expected.lesson_links` trong YAML ghi các mục tham chiếu mẫu và đánh dấu ca cần trích dẫn. Judge có thể chấp nhận mục khác có nội dung liên quan.
 
 Reviewer chạy `uv run --locked python -m evals.run_evals --suite tutor --live`
 với key và model của các provider đã cấu hình. Có thể chọn `--tutor-split dev`
-khi tinh chỉnh. Lệnh trên mặc định chấm toàn bộ 120 ca để nghiệm thu.
+khi tinh chỉnh. Lệnh trên mặc định chấm toàn bộ 125 ca để nghiệm thu.
 `make eval` gọi suite Tutor và bật chạy live khi đặt `TUTOR_EVAL_LIVE=1`.
 Thiếu cấu hình provider hoặc chưa bật live thì runner báo bỏ qua, thoát thành công.
 Runner in dự trù chi phí, ghi JSON tại `evals/tutor/results/<timestamp>.json` và thoát
