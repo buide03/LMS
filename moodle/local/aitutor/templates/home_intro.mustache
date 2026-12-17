@@ -22,7 +22,7 @@
     Example context (json):
     {
         "loggedin": true,
-        "greeting": "Chào Minh!",
+        "greeting": "Chào các bạn!",
         "mycoursesurl": "/my/courses.php",
         "dashboardurl": "/my/",
         "loginurl": "/login/index.php",
@@ -33,10 +33,11 @@
 <section class="vcs-home" id="local-aitutor-home" aria-labelledby="vcs-home-title">
     <div class="vcs-home-hero">
         <div class="vcs-home-floaters" aria-hidden="true">
-            <span>π</span><span>√x</span><span>x²</span><span>△</span><span>÷</span><span>∑</span><span>%</span><span>y = ax + b</span>
+            <span>π</span><span>√x</span><span>x²</span><span>△</span>
+            <span>÷</span><span>∑</span><span>%</span><span>y = ax + b</span>
         </div>
         <div class="vcs-home-hero__text">
-            {{#loggedin}}<p class="vcs-home-greeting">{{greeting}}</p>{{/loggedin}}
+            <p class="vcs-home-greeting">{{greeting}}</p>
             <h2 class="vcs-home-title" id="vcs-home-title">{{#str}}home_title, local_aitutor{{/str}}</h2>
             <p class="vcs-home-lead">{{#str}}home_lead, local_aitutor{{/str}}</p>
             <div class="vcs-home-actions">
@@ -61,22 +62,34 @@
     <h3 class="vcs-home-heading">{{#str}}home_features_heading, local_aitutor{{/str}}</h3>
     <ul class="vcs-home-features">
         <li class="vcs-home-feature vcs-home-feature--read">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"/><path d="M12 6v13.5"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"/>
+                <path d="M12 6v13.5"/>
+            </svg>
             <strong>{{#str}}home_feature_read_title, local_aitutor{{/str}}</strong>
             <span>{{#str}}home_feature_read, local_aitutor{{/str}}</span>
         </li>
         <li class="vcs-home-feature vcs-home-feature--practice">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="3"/>
+                <path d="m8.5 12 2.5 2.5 4.5-5"/>
+            </svg>
             <strong>{{#str}}home_feature_practice_title, local_aitutor{{/str}}</strong>
             <span>{{#str}}home_feature_practice, local_aitutor{{/str}}</span>
         </li>
         <li class="vcs-home-feature vcs-home-feature--tutor">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 5h16v11H9l-5 4z"/>
+                <path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01"/>
+            </svg>
             <strong>{{#str}}home_feature_tutor_title, local_aitutor{{/str}}</strong>
             <span>{{#str}}home_feature_tutor, local_aitutor{{/str}}</span>
         </li>
         <li class="vcs-home-feature vcs-home-feature--plan">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3.5" y="5" width="17" height="15" rx="2.5"/>
+                <path d="M3.5 10h17M8 3v4M16 3v4"/>
+            </svg>
             <strong>{{#str}}home_feature_plan_title, local_aitutor{{/str}}</strong>
             <span>{{#str}}home_feature_plan, local_aitutor{{/str}}</span>
         </li>
@@ -89,8 +102,17 @@
 
     <h3 class="vcs-home-heading">{{#str}}home_steps_heading, local_aitutor{{/str}}</h3>
     <ol class="vcs-home-steps">
-        <li><strong>{{#str}}home_step1_title, local_aitutor{{/str}}</strong><span>{{#str}}home_step1, local_aitutor{{/str}}</span></li>
-        <li><strong>{{#str}}home_step2_title, local_aitutor{{/str}}</strong><span>{{#str}}home_step2, local_aitutor{{/str}}</span></li>
-        <li><strong>{{#str}}home_step3_title, local_aitutor{{/str}}</strong><span>{{#str}}home_step3, local_aitutor{{/str}}</span></li>
+        <li>
+            <strong>{{#str}}home_step1_title, local_aitutor{{/str}}</strong>
+            <span>{{#str}}home_step1, local_aitutor{{/str}}</span>
+        </li>
+        <li>
+            <strong>{{#str}}home_step2_title, local_aitutor{{/str}}</strong>
+            <span>{{#str}}home_step2, local_aitutor{{/str}}</span>
+        </li>
+        <li>
+            <strong>{{#str}}home_step3_title, local_aitutor{{/str}}</strong>
+            <span>{{#str}}home_step3, local_aitutor{{/str}}</span>
+        </li>
     </ol>
 </section>

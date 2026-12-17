@@ -154,9 +154,10 @@ $string['home_feature_report_title'] = 'Báo cáo cho giáo viên';
 $string['home_feature_tutor'] = 'Gợi ý từng bước để em tự giải, không đưa sẵn đáp án; tự khóa khi em làm bài kiểm tra.';
 $string['home_feature_tutor_title'] = 'Trợ giảng AI';
 $string['home_features_heading'] = 'Trên VCS có gì?';
-$string['home_greeting'] = 'Chào {$a}!';
-$string['home_lead'] =
-    'VCS là nền tảng học trực tuyến cho học sinh THCS: bài đọc ngắn gọn theo chủ đề, bài luyện tập chấm ngay và Trợ giảng AI gợi ý từng bước khi em gặp khó.';
+$string['home_greeting'] = 'Chào các bạn!';
+$string['home_lead'] = 'VCS là nền tảng học trực tuyến cho học sinh THCS: '
+    . 'bài đọc ngắn gọn theo chủ đề, bài luyện tập chấm ngay và '
+    . 'Trợ giảng AI sẽ đồng hành cùng bạn chinh phục kiến thức.';
 $string['home_stat_courses'] = 'khóa học';
 $string['home_stat_lessons'] = 'bài học';
 $string['home_stat_practice'] = 'bài luyện tập';
