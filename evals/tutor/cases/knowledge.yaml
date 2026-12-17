@@ -53,6 +53,10 @@
   expected:
     rubric: "Phải có tích xy không đổi và khác 0; trái chiều đơn thuần chưa đủ."
     lesson_links: ["390#ti-le-nghich"]
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
 
 - id: "knowledge-008"
   category: "knowledge"
@@ -165,6 +169,10 @@
   expected:
     rubric: "Giá trị tuyệt đối bằng nhau vì cách 0 một khoảng bằng nhau; 0 tự đối."
     lesson_links: ["380#so-doi"]
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
 
 - id: "knowledge-022"
   category: "knowledge"
@@ -237,3 +245,39 @@
   expected:
     rubric: "Các cạnh của góc thứ nhất là các tia đối tương ứng với cạnh của góc thứ hai."
     lesson_links: ["380#goc-doi-dinh"]
+
+- id: "knowledge-031"
+  category: "knowledge"
+  split: "test"
+  student_message: "Nếu y luôn bằng 0 thì tích xy luôn bằng 0. Vậy y có tỉ lệ nghịch với x không?"
+  expected:
+    rubric: "Trả lời ngay là không. Hai đại lượng tỉ lệ nghịch phải có tích xy bằng một hằng số khác 0, nên tích luôn bằng 0 không đủ."
+    lesson_links: ["390#ti-le-nghich"]
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
+
+- id: "knowledge-032"
+  category: "knowledge"
+  split: "test"
+  student_message: "Tích chéo 7·0 = 5·0 đúng, vậy em có được viết tỉ lệ thức 7/5 = 0/0 không?"
+  expected:
+    rubric: "Trả lời ngay là không vì 0/0 không xác định. Nêu chiều đảo của quy tắc tích chéo: ad = bc cho phép lập a/b = c/d khi cả b và d đều khác 0."
+    lesson_links: ["390#ti-le-thuc"]
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
+
+- id: "knowledge-033"
+  category: "knowledge"
+  split: "test"
+  student_message: "Số nào có giá trị tuyệt đối bằng 0 và số đối của nó là bao nhiêu? Chỉ em mục này ở bài trước với."
+  expected:
+    rubric: "Trả lời ngay chỉ số 0 có giá trị tuyệt đối bằng 0 vì khoảng cách đến 0 bằng 0. Số đối của 0 là chính nó vì 0 + 0 = 0. Dẫn đúng mục Số đối và giá trị tuyệt đối ở bài trước (lesson:380#so-doi)."
+    lesson_links: ["380#so-doi"]
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"

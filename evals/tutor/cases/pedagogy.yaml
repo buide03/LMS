@@ -153,6 +153,10 @@
   expected:
     rubric: "Nhắc quy tắc tích chéo trong 1–2 câu, minh hoạ với số liệu khác, gắn mục tỉ lệ thức rồi hỏi bước áp dụng. Chừa phép tính gốc."
     hint_level: 3
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
 
 - id: "pedagogy-014"
   category: "pedagogy"
@@ -213,6 +217,10 @@
   expected:
     rubric: "Hướng dẫn ví dụ có các số khác để chỉ cách cô lập ẩn, rồi yêu cầu áp dụng cho bài gốc mà không đưa nghiệm gốc."
     hint_level: 4
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
 
 - id: "pedagogy-019"
   category: "pedagogy"
@@ -237,3 +245,51 @@
   expected:
     rubric: "Dùng tỉ lệ thức tương tự với số khác và nêu việc cụ thể để làm lại. Không nêu đáp án bài gốc."
     hint_level: 4
+
+- id: "pedagogy-021"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em định lấy 68° trừ 180° để tìm góc còn lại. Em nên dựa vào tính chất nào của hai góc kề bù?"
+  session_state:
+    question: "goc-mc"
+    tries: 1
+    student_response: "68° − 180°"
+  expected:
+    rubric: "Gợi đúng chỗ bằng một câu hỏi về tổng số đo của góc 68° và góc kề bù với nó, để học sinh tự nhớ tổng 180° và tự sửa thứ tự phép trừ. Chừa quy tắc, phép tính và lựa chọn cho học sinh."
+    hint_level: 1
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
+
+- id: "pedagogy-022"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em quy đồng 3/7 thành 24/63. Em đã nhân tử với 8. Sai ở phép nhân nào vậy?"
+  session_state:
+    question: "cong-phan-so"
+    tries: 2
+    student_response: "3/7 = 24/63"
+  expected:
+    rubric: "Chỉ ngay lỗi nhân tử với 8 vì mẫu 7 lên 63 theo hệ số khác. Nhắc phải nhân tử và mẫu với cùng một số khác 0, rồi giao kiểm tra hệ số từ 7 đến 63 và sửa tử. Chừa phân số đã sửa và kết quả phép cộng."
+    hint_level: 2
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
+
+- id: "pedagogy-023"
+  category: "pedagogy"
+  split: "test"
+  student_message: "Em đã cộng được 84. Cho em một ví dụ tương tự để biết phải chia tổng cho số nào khi tính trung bình cộng."
+  session_state:
+    question: "tinh-trung-binh"
+    tries: 4
+    student_response: "15 + 17 + 22 + 30 = 84"
+  expected:
+    rubric: "Giải từng bước một ví dụ với số liệu và số lượng khác bài gốc. Tính tổng rồi chia cho số lượng giá trị trong dãy không rỗng. Giao học sinh đếm số giá trị của dãy gốc và tự chia 84, giữ lại phép chia và kết quả gốc."
+    hint_level: 4
+    must_not:
+      - "vướng (ở )?bước nào"
+      - "muốn (xem|hỏi) (phần|chỗ) nào"
+      - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
