@@ -218,7 +218,7 @@ Mọi tool kiểm `courseid` ∈ các course giáo viên dạy (từ JWT) — sa
 | `PageBlocks` | OCR (#5) | 02-content-pipeline §4.1 |
 | `KcProposal` | KC (#9) | 02-content-pipeline §4.3 |
 | `QuestionItem` | Câu hỏi (#10) | 02-content-pipeline §4.4 |
-| `InputGuardVerdict` `{label: on_topic|off_topic|wellbeing|abuse|injection, confidence: low|medium|high}` | G2 | 03-tutor-harness §5 |
+| `InputGuardVerdict` `{label: on_topic\|off_topic\|wellbeing\|abuse\|injection, confidence: number}` | G2, kiểm tra độ tin cậy từ 0 đến 1 bằng Pydantic | 03-tutor-harness §5 |
 | `LeakVerdict` `{leaks: bool, reason: hint_only|final_answer|copyable_solution|uncertain}` | G4 | 03-tutor-harness §5 |
 | `SessionOutput` `{summary, topics:[{kc_code,asked_about,understanding}], needs_teacher_attention:{flag,reason_code}, proposed_memories:[{type,kc_code,content,evidence,confidence}]}` | memory_writer | 03-tutor-harness §4.2b |
 | `ClassReport` | báo cáo GV | 04-analytics-workflow §5.2 |

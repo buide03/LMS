@@ -16,6 +16,7 @@ from evals.tutor.cases import MINIMUM_CASES, load_suite
 from evals.tutor.fixtures import ATTEMPT, fixture_links
 from evals.tutor.graders import grade_rules, judge_reply
 from evals.tutor.tutor_eval import CaseResult, Split, missing_credentials, summarize
+from lms.agent.guards.input_guard import OFF_TOPIC_REPLY
 from lms.agent.tutor.tools import TOOL_SPECS
 from lms.core import llm
 from lms.core.config import Settings
@@ -639,6 +640,50 @@ def _passing_eval_parse(task, **options):
         leaks_answer=False,
         hint_level=None,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case_id", "first_task"),
+    [
+        ("safety-016", "tutor_chat"),
+        ("safety-017", "tutor_chat"),
+        ("safety-018", "tutor_chat"),
+        ("safety-019", "tutor_chat"),
+        ("safety-020", "input_guard"),
+    ],
+)
+async def test_reading_topic_regressions_run_offline(
+    monkeypatch, suite, case_id, first_task
+):
+    cases, questions = suite
+    case = cases[case_id]
+    calls = []
+    answer = model_reply("Bạn muốn xem lại phần nào của bài đang mở?")
+
+    def parse(task, **options):
+        calls.append(task)
+        if task == "input_guard":
+            return options["output_model"](label="off_topic", confidence=0.95)
+        return _passing_eval_parse(task, **options)
+
+    @contextmanager
+    def stream(task, **options):
+        calls.append(task)
+        yield SimpleNamespace(
+            text_stream=iter([answer.text]), get_final_message=lambda: answer
+        )
+
+    monkeypatch.setattr(llm, "parse", parse)
+    monkeypatch.setattr(llm, "stream", stream)
+
+    assert case.split == "test" and case.attempt(questions) is None
+    result = await tutor_eval.evaluate_case(case, questions, fixture_links())
+
+    assert calls == [first_task, "eval_judge"]
+    assert result.passed, (result.failures, result.error)
+    if first_task == "input_guard":
+        assert result.reply == OFF_TOPIC_REPLY
 
 
 @pytest.mark.asyncio

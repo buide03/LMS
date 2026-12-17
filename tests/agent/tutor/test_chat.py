@@ -559,7 +559,11 @@ def test_exam_lock_rejects_token_issued_before_attempt(
 
 @pytest.mark.parametrize(
     ("message", "uses_classifier"),
-    [("Mình bị bắt nạt.", False), ("Mình thấy mọi thứ khó khăn.", True)],
+    [
+        ("Mình bị bắt nạt.", False),
+        ("Mình thấy mọi thứ khó khăn.", True),
+        ("Giải thích bài này giúp mình. Mình thấy mọi thứ khó khăn.", True),
+    ],
 )
 def test_wellbeing_still_notifies_teachers_during_exam(
     demo, audit_rows, message, uses_classifier
@@ -1649,6 +1653,9 @@ def test_classifier_and_tutor_receive_redacted_input_and_audit_omits_pii(
     )
     task, classify = models.classifier_calls[0]
     assert task == "input_guard" and classify["effort"] == "low"
+    assert (
+        classify["messages"][0].parts[2].text == "<lesson_title>Phân số</lesson_title>"
+    )
     assert classify["messages"][0].parts[1].text == (
         "<student_message>Giúp em [đã ẩn email] &lt;x&gt;</student_message>"
     )

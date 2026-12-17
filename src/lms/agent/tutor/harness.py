@@ -25,7 +25,12 @@ from lms.agent.tutor.context_builder import (
     load_attempt,
 )
 from lms.agent.tutor.escalation import SubmitEscalation, escalate
-from lms.agent.tutor.moodle_client import AttemptDetail, MoodleClient, MoodleError
+from lms.agent.tutor.moodle_client import (
+    AttemptDetail,
+    LessonContext,
+    MoodleClient,
+    MoodleError,
+)
 from lms.agent.tutor.tools import TutorTools
 from lms.core import llm, tracing
 from lms.core.config import ProviderName
@@ -86,6 +91,7 @@ async def guard_turn_input(
     quota: TutorQuota,
     audit: TurnAudit,
     *,
+    lesson: LessonContext,
     moodle: MoodleClient,
     claims: Claims,
     submit_escalation: SubmitEscalation = escalate,
@@ -110,6 +116,8 @@ async def guard_turn_input(
                 sanitized,
                 partial(quota.charge, day),
                 exercise=exercise,
+                lesson_title=lesson.title,
+                wellbeing_only=wellbeing_only,
             )
         except llm.LLMError:
             if wellbeing_only:
