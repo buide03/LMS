@@ -270,7 +270,14 @@ class hook_callbacks {
             }
             $chapterids["{$record->cmid}#{$record->anchor}"] = (int) $record->chapterid;
         }
-        $page->requires->strings_for_js(['chat_waiting', 'chat_error'], 'local_aitutor');
+        $page->requires->strings_for_js([
+            'chat_waiting',
+            'chat_error',
+            'chat_state_idle',
+            'chat_state_listening',
+            'chat_state_thinking',
+            'chat_state_speaking',
+        ], 'local_aitutor');
         $page->requires->js_call_amd('local_aitutor/chat', 'init', [[
             'cmid' => (int) $page->cm->id,
             'mode' => $mode,
@@ -278,6 +285,11 @@ class hook_callbacks {
             'bookUrl' => $bookurl->out(false),
             'chapterIds' => $chapterids,
         ]]);
-        $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', ['examlocked' => $examlocked]));
+        $mascoturl = $hook->renderer->image_url('mascot', 'local_aitutor')->out(false);
+        $hook->add_html($hook->renderer->render_from_template('local_aitutor/chat', [
+            'examlocked' => $examlocked,
+            'mascoturl' => $mascoturl,
+            'isreading' => $mode === 'reading',
+        ]));
     }
 }

@@ -42,10 +42,25 @@ $string['alerts_col_time'] = 'Thời điểm';
 $string['alerts_col_urgency'] = 'Mức độ';
 $string['chat_close'] = 'Đóng khung chat';
 $string['chat_error'] = 'Trợ giảng AI chưa trả lời được. Em thử lại sau ít phút nhé.';
+$string['chat_launcher_hint'] = 'Hỏi mình ngay nhé!';
 $string['chat_memory_notice'] = 'Trợ giảng AI nhớ câu hỏi của em; thầy cô xem được bản tóm tắt.';
-$string['chat_message'] = 'Em đang vướng ở đâu?';
+$string['chat_message'] = 'Nhập câu hỏi để trò chuyện cùng mình…';
+$string['chat_prompt_quiz_check'] = 'Hướng làm này của mình đúng chưa?';
+$string['chat_prompt_quiz_concept'] = 'Bài này áp dụng kiến thức nào?';
+$string['chat_prompt_quiz_step1'] = 'Gợi ý giúp mình bước đầu tiên';
+$string['chat_prompt_read_example'] = 'Cho mình 1 ví dụ dễ hiểu';
+$string['chat_prompt_read_explain'] = 'Giải thích kỹ hơn công thức này';
+$string['chat_prompt_read_summary'] = 'Tóm tắt ý chính mục này giúp mình';
 $string['chat_send'] = 'Gửi';
+$string['chat_state_idle'] = 'Đang đồng hành cùng em';
+$string['chat_state_listening'] = 'Đang lắng nghe câu hỏi của em…';
+$string['chat_state_speaking'] = 'Đang giải thích cho em…';
+$string['chat_state_thinking'] = 'Đang suy nghĩ gợi ý…';
 $string['chat_waiting'] = 'Trợ giảng AI đang trả lời…';
+$string['chat_welcome_exercise'] =
+    'Chào em! Mình đang xem đề bài cùng em đây. Bí bước nào cứ hỏi mình nhé — mình sẽ gợi mở từng bước để em tự chinh phục đáp án!';
+$string['chat_welcome_reading'] =
+    'Chào em! Mình là Trợ giảng AI đồng hành cùng em. Chỗ nào chưa rõ, em chọn gợi ý nhanh hoặc hỏi mình nhé!';
 $string['enabled'] = 'Bật Trợ giảng AI';
 $string['enabled_desc'] = 'Bật tích hợp Trợ giảng AI cho các khóa học và hoạt động được hỗ trợ.';
 $string['error_analytics_log_unavailable'] = 'Không đọc được nhật ký chuẩn của Moodle để thống kê.';

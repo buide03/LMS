@@ -81,7 +81,11 @@ final class hook_callbacks_test extends \advanced_testcase {
         $hook = new before_footer_html_generation($page->get_renderer('core'));
         hook_callbacks::before_footer($hook);
         if ($visible) {
-            $this->assertStringContainsString('id="local-aitutor-chat"', $hook->get_output());
+            $output = $hook->get_output();
+            $this->assertStringContainsString('id="local-aitutor-chat"', $output);
+            $this->assertStringContainsString('data-mascot-state="idle"', $output);
+            $this->assertStringContainsString('aitutor-mascot-figure', $output);
+            $this->assertStringContainsString('mascot', $output);
         } else {
             $this->assertSame('', $hook->get_output());
         }

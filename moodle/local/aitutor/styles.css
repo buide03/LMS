@@ -185,48 +185,466 @@ body:has(#local-aitutor-chat:not([hidden])) .btn-footer-popover {
     margin-top: 1.5rem;
 }
 
-/* 5. Floating Tutor chat: the one bold element */
+/* 5. Floating Tutor chat: 3D Mascot Companion & Interactive Character Stage */
 .local-aitutor-chat {
-    bottom: 1.25rem;
-    inset-inline-end: 1.25rem;
-    max-width: calc(100vw - 2rem);
+    bottom: 0.95rem;
+    inset-inline-end: 1.1rem;
+    max-width: calc(100vw - 1.5rem);
     z-index: 1030;
 }
 
-.local-aitutor-chat > [data-action="open"] {
+/* Corner 3D Mascot Launcher */
+.local-aitutor-chat > .aitutor-mascot-launcher {
+    align-items: center;
+    background: transparent;
     border: 0;
-    border-radius: 999px;
-    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
-    font-weight: 600;
-    padding: 0.7rem 1.3rem;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 0.35rem;
+    outline: none;
+    padding: 0.25rem;
+    perspective: 920px;
+    position: relative;
+    transform-style: preserve-3d;
 }
 
-#local-aitutor-panel {
-    border: 1px solid var(--vcs-line);
-    border-radius: var(--vcs-radius);
-    box-shadow: 0 12px 32px rgba(29, 36, 51, 0.16);
-    overflow: hidden;
-    width: min(26rem, calc(100vw - 2rem));
+.local-aitutor-chat > .aitutor-mascot-launcher[hidden] {
+    display: none !important;
 }
 
-#local-aitutor-panel .card-header {
-    background: var(--vcs-surface);
-    border-bottom: 1px solid var(--vcs-line);
-    padding: 0.75rem 1rem;
-}
-
-#local-aitutor-title {
+.aitutor-mascot-callout {
+    align-items: flex-start;
+    animation: aitutorCalloutBob 4.2s ease-in-out infinite;
+    background: rgba(255, 255, 255, 0.97);
+    border: 1.5px solid #c7d2fe;
+    border-radius: 16px 16px 4px 16px;
+    box-shadow: 0 10px 26px rgba(30, 27, 75, 0.16), 0 2px 6px rgba(79, 70, 229, 0.12);
     color: var(--vcs-ink);
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 1.3rem;
+    padding: 0.5rem 0.85rem;
+    position: relative;
+    text-align: start;
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+}
+
+.aitutor-mascot-callout::after {
+    background: rgba(255, 255, 255, 0.97);
+    border-bottom: 1.5px solid #c7d2fe;
+    border-right: 1.5px solid #c7d2fe;
+    bottom: 9px;
+    content: "";
+    height: 10px;
+    inset-inline-end: -6px;
+    position: absolute;
+    transform: rotate(-45deg);
+    width: 10px;
+}
+
+.aitutor-mascot-callout__title {
+    align-items: center;
+    color: #1e1b4b;
+    display: inline-flex;
+    font-size: 0.92rem;
+    font-weight: 700;
+    gap: 0.4rem;
+    line-height: 1.25;
+}
+
+.aitutor-mascot-callout__sub {
+    color: #4f46e5;
+    font-size: 0.76rem;
     font-weight: 600;
+    margin-top: 0.12rem;
+}
+
+.aitutor-live-dot {
+    animation: aitutorLivePulse 2.1s ease-out infinite;
+    background: #10b981;
+    border-radius: 999px;
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    display: inline-block;
+    flex-shrink: 0;
+    height: 8px;
+    width: 8px;
+}
+
+.aitutor-mascot-stage {
+    align-items: center;
+    display: inline-flex;
+    flex-direction: column;
+    height: 132px;
+    justify-content: flex-end;
+    perspective: 920px;
+    position: relative;
+    transform: rotateY(calc(var(--mx, 0) * 18deg)) rotateX(calc(var(--my, 0) * -12deg));
+    transform-style: preserve-3d;
+    transition: transform 0.16s ease-out;
+    width: 106px;
+}
+
+.aitutor-mascot-halo {
+    animation: aitutorHaloPulse 4.2s ease-in-out infinite;
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.36) 0%, rgba(79, 70, 229, 0.2) 48%, rgba(79, 70, 229, 0) 74%);
+    border-radius: 50%;
+    height: 98px;
+    pointer-events: none;
+    position: absolute;
+    top: 16px;
+    transform: translateZ(-18px);
+    width: 98px;
+}
+
+.aitutor-mascot-figure {
+    animation: aitutorMascotFloat3d 4.2s ease-in-out infinite;
+    filter: drop-shadow(0 12px 18px rgba(30, 58, 138, 0.28)) drop-shadow(0 0 12px rgba(56, 189, 248, 0.22));
+    height: 124px;
+    object-fit: contain;
+    pointer-events: none;
+    position: relative;
+    transform-origin: 50% 72%;
+    transform-style: preserve-3d;
+    user-select: none;
+    width: 97px;
+    will-change: transform;
+    z-index: 2;
+}
+
+.aitutor-mascot-shadow {
+    animation: aitutorShadowBreath 4.2s ease-in-out infinite;
+    background: radial-gradient(ellipse at center, rgba(30, 27, 75, 0.38) 0%, rgba(30, 27, 75, 0) 72%);
+    border-radius: 50%;
+    bottom: 1px;
+    height: 14px;
+    pointer-events: none;
+    position: absolute;
+    transform: rotateX(68deg) translateZ(-12px);
+    width: 68px;
+    z-index: 1;
+}
+
+.aitutor-mascot-launcher:hover .aitutor-mascot-figure,
+.aitutor-mascot-launcher:focus-visible .aitutor-mascot-figure {
+    animation: aitutorMascotWave3d 1.15s ease-in-out infinite;
+    filter: drop-shadow(0 16px 24px rgba(37, 99, 235, 0.36)) drop-shadow(0 0 16px rgba(56, 189, 248, 0.42));
+}
+
+.aitutor-mascot-launcher:hover .aitutor-mascot-callout,
+.aitutor-mascot-launcher:focus-visible .aitutor-mascot-callout {
+    border-color: #6366f1;
+    transform: translateY(-3px) scale(1.03);
+}
+
+.aitutor-mascot-launcher:focus-visible .aitutor-mascot-stage {
+    outline: 2.5px solid var(--vcs-accent);
+    outline-offset: 4px;
+    border-radius: 18px;
+}
+
+/* Interactive Companion Conversation Panel */
+#local-aitutor-panel.aitutor-companion-panel {
+    background: #f8fafc;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 20px;
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.24), 0 6px 16px rgba(79, 70, 229, 0.14);
+    display: flex;
+    flex-direction: column;
+    max-height: min(39rem, calc(100vh - 2.5rem));
+    overflow: hidden;
+    width: min(27.5rem, calc(100vw - 1.5rem));
+}
+
+#local-aitutor-panel.aitutor-companion-panel[hidden] {
+    display: none !important;
+}
+
+/* 3D Character Header Stage */
+.aitutor-companion-header {
+    align-items: center;
+    background: linear-gradient(135deg, #1e1b4b 0%, #1d4ed8 56%, #0284c7 100%);
+    color: #fff;
+    display: flex;
+    gap: 0.8rem;
+    min-height: 102px;
+    overflow: hidden;
+    padding: 0.65rem 1rem 0.65rem 0.85rem;
+    perspective: 760px;
+    position: relative;
+}
+
+.aitutor-companion-header::before {
+    background: radial-gradient(circle at 22% 55%, rgba(56, 189, 248, 0.34) 0%, rgba(56, 189, 248, 0) 62%);
+    content: "";
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+}
+
+.aitutor-companion-actor {
+    align-items: center;
+    display: flex;
+    flex-shrink: 0;
+    height: 94px;
+    justify-content: center;
+    perspective: 760px;
+    position: relative;
+    transform-style: preserve-3d;
+    width: 84px;
+    z-index: 1;
+}
+
+.aitutor-companion-ring {
+    animation: aitutorRingSpin3d 7s linear infinite;
+    border: 1.5px dashed rgba(125, 211, 252, 0.5);
+    border-radius: 50%;
+    bottom: 2px;
+    height: 26px;
+    pointer-events: none;
+    position: absolute;
+    transform: rotateX(68deg);
+    width: 72px;
+}
+
+.aitutor-companion-img {
+    animation: aitutorCompanionIdle3d 3.8s ease-in-out infinite;
+    filter: drop-shadow(0 8px 14px rgba(15, 23, 42, 0.42)) drop-shadow(0 0 10px rgba(56, 189, 248, 0.3));
+    height: 96px;
+    object-fit: contain;
+    object-position: center top;
+    transform-origin: 50% 78%;
+    transition: transform 0.3s ease, filter 0.3s ease;
+    user-select: none;
+    width: 80px;
+    will-change: transform;
+}
+
+/* Thought dots next to graduation cap during "thinking" state */
+.aitutor-thought-dots {
+    display: flex;
+    gap: 3px;
+    inset-inline-end: -2px;
+    opacity: 0;
+    pointer-events: none;
+    position: absolute;
+    top: 4px;
+    transform: scale(0.7);
+    transition: opacity 0.22s ease, transform 0.22s ease;
+    z-index: 3;
+}
+
+.aitutor-thought-dots span {
+    animation: aitutorTypingPulse 1.2s ease-in-out infinite;
+    background: #bae6fd;
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgba(186, 230, 253, 0.85);
+    display: block;
+    height: 6px;
+    width: 6px;
+}
+
+.aitutor-thought-dots span:nth-child(2) {
+    animation-delay: 0.18s;
+    height: 8px;
+    margin-top: -4px;
+    width: 8px;
+}
+
+.aitutor-thought-dots span:nth-child(3) {
+    animation-delay: 0.36s;
+}
+
+/* Live 3D Physical Reactions by State */
+.local-aitutor-chat[data-mascot-state="listening"] .aitutor-companion-img {
+    animation: aitutorCompanionListen3d 2s ease-in-out infinite;
+    filter: drop-shadow(0 10px 16px rgba(15, 23, 42, 0.46)) drop-shadow(0 0 15px rgba(56, 189, 248, 0.55));
+}
+
+.local-aitutor-chat[data-mascot-state="thinking"] .aitutor-companion-img {
+    animation: aitutorCompanionThink3d 1.7s ease-in-out infinite;
+}
+
+.local-aitutor-chat[data-mascot-state="thinking"] .aitutor-thought-dots {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.local-aitutor-chat[data-mascot-state="speaking"] .aitutor-companion-img {
+    animation: aitutorCompanionSpeak3d 0.72s ease-in-out infinite;
+    filter: drop-shadow(0 10px 18px rgba(15, 23, 42, 0.48)) drop-shadow(0 0 18px rgba(125, 211, 252, 0.7));
+}
+
+.aitutor-companion-meta {
+    flex: 1 1 auto;
+    min-width: 0;
+    z-index: 1;
+}
+
+#local-aitutor-title.aitutor-companion-title {
+    color: #fff;
+    font-size: 1.04rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+
+.aitutor-companion-state {
+    align-items: center;
+    color: #dbeafe;
+    display: flex;
+    font-size: 0.8rem;
+    font-weight: 500;
+    gap: 0.42rem;
+    margin-top: 0.22rem;
+}
+
+.aitutor-voice-bars {
+    align-items: center;
+    display: inline-flex;
+    gap: 2px;
+    height: 13px;
+    margin-inline-start: 0.2rem;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.aitutor-voice-bars span {
+    animation: aitutorVoiceBar 0.7s ease-in-out infinite;
+    background: #7dd3fc;
+    border-radius: 99px;
+    display: block;
+    height: 4px;
+    width: 3px;
+}
+
+.aitutor-voice-bars span:nth-child(2) {
+    animation-delay: 0.14s;
+}
+
+.aitutor-voice-bars span:nth-child(3) {
+    animation-delay: 0.28s;
+}
+
+.aitutor-voice-bars span:nth-child(4) {
+    animation-delay: 0.42s;
+}
+
+.local-aitutor-chat[data-mascot-state="speaking"] .aitutor-voice-bars {
+    opacity: 1;
+}
+
+.aitutor-companion-close {
+    align-items: center;
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+    color: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 1.25rem;
+    height: 32px;
+    justify-content: center;
+    line-height: 1;
+    padding: 0;
+    transition: background-color 0.18s ease, transform 0.18s ease;
+    width: 32px;
+    z-index: 1;
+}
+
+.aitutor-companion-close:hover {
+    background: rgba(255, 255, 255, 0.28);
+    transform: scale(1.06);
+}
+
+/* Scrollable Character Dialogue Stream */
+.aitutor-dialogue-scroll {
+    background: radial-gradient(circle at top right, #eef2ff 0%, #f8fafc 52%, #ffffff 100%);
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: min(23.5rem, 52vh);
+    padding: 0.95rem 0.95rem 0.85rem;
+}
+
+/* Character Welcome Bubble & Quick Prompt Chips */
+.aitutor-welcome-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.aitutor-welcome-bubble,
+.local-aitutor-messages > div:not(.bg-light) {
+    align-self: flex-start;
+    background: #fff;
+    border: 1px solid #dbe4f3;
+    border-radius: 16px 16px 16px 4px;
+    box-shadow: 0 4px 14px rgba(30, 41, 59, 0.06);
+    color: var(--vcs-ink);
+    font-size: 0.92rem;
+    line-height: 1.56;
+    margin-inline-start: 2.55rem;
+    max-width: calc(100% - 2.65rem);
+    padding: 0.65rem 0.9rem !important;
+    position: relative;
+}
+
+/* 3D Mascot Portrait Avatar next to every character speech bubble */
+.aitutor-welcome-bubble::before,
+.local-aitutor-messages > div:not(.bg-light)::before {
+    background-color: #e0f2fe;
+    background-image: var(--aitutor-mascot-url);
+    background-position: 50% 10%;
+    background-repeat: no-repeat;
+    background-size: 162%;
+    border: 2px solid #bae6fd;
+    border-radius: 50%;
+    bottom: 0;
+    box-shadow: 0 3px 8px rgba(30, 58, 138, 0.16);
+    content: "";
+    height: 34px;
+    inset-inline-start: -2.55rem;
+    position: absolute;
+    width: 34px;
+}
+
+.aitutor-quick-prompts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-inline-start: 2.55rem;
+}
+
+.aitutor-quick-prompts[hidden] {
+    display: none !important;
+}
+
+.aitutor-prompt-chip {
+    background: #eef2ff;
+    border: 1px solid #c7d2fe;
+    border-radius: 999px;
+    color: #3730a3;
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.32rem 0.72rem;
+    text-align: start;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.aitutor-prompt-chip:hover {
+    background: #e0e7ff;
+    border-color: #6366f1;
+    transform: translateY(-1px);
 }
 
 .local-aitutor-chat .local-aitutor-messages {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    max-height: min(26rem, 55vh);
+    gap: 0.65rem;
     overflow-wrap: anywhere;
-    padding: 1rem;
+    padding: 0;
 }
 
 .local-aitutor-chat .local-aitutor-messages:empty {
@@ -235,22 +653,24 @@ body:has(#local-aitutor-chat:not([hidden])) .btn-footer-popover {
 
 .local-aitutor-messages > .bg-light {
     align-self: flex-end;
-    background: var(--vcs-accent) !important;
+    background: linear-gradient(135deg, #4f46e5 0%, #2563eb 100%) !important;
     border: 0 !important;
-    border-radius: 14px 14px 4px 14px !important;
+    border-radius: 16px 16px 4px 16px !important;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.22);
     color: #fff;
-    max-width: 85%;
-    padding: 0.5rem 0.8rem !important;
+    font-size: 0.92rem;
+    max-width: 84%;
+    padding: 0.55rem 0.88rem !important;
 }
 
-.local-aitutor-messages > div:not(.bg-light) {
-    align-self: flex-start;
-    background: var(--vcs-page);
-    border-radius: 14px 14px 14px 4px;
-    color: var(--vcs-ink);
-    line-height: 1.55;
-    max-width: 92%;
-    padding: 0.6rem 0.85rem !important;
+/* Live speech typing dots before first streamed token arrives */
+.local-aitutor-messages > div:not(.bg-light):empty::after {
+    animation: aitutorTypingPulse 1.1s ease-in-out infinite;
+    color: #4f46e5;
+    content: "●  ●  ●";
+    display: inline-block;
+    font-size: 0.76rem;
+    letter-spacing: 0.12em;
 }
 
 .local-aitutor-messages > div:not(.bg-light) a {
@@ -260,10 +680,10 @@ body:has(#local-aitutor-chat:not([hidden])) .btn-footer-popover {
     text-underline-offset: 2px;
 }
 
-#local-aitutor-panel .card-footer {
-    background: var(--vcs-surface);
+#local-aitutor-panel .card-footer.aitutor-compose-dock {
+    background: #fff;
     border-top: 1px solid var(--vcs-line);
-    padding: 0.75rem 1rem;
+    padding: 0.7rem 0.9rem;
 }
 
 .local-aitutor-compose {
@@ -273,27 +693,209 @@ body:has(#local-aitutor-chat:not([hidden])) .btn-footer-popover {
 }
 
 .local-aitutor-compose textarea {
-    border-radius: var(--vcs-radius-sm);
+    border-color: #cbd5e1;
+    border-radius: 12px;
+    font-size: 0.92rem;
     resize: none;
 }
 
-.local-aitutor-compose .btn {
-    border-radius: var(--vcs-radius-sm);
-    font-weight: 600;
+.local-aitutor-compose textarea:focus {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+}
+
+.local-aitutor-compose .btn.aitutor-send-btn {
+    border-radius: 12px;
+    font-weight: 700;
+    padding: 0.52rem 1rem;
 }
 
 .local-aitutor-notice {
     color: var(--vcs-muted);
-    font-size: 0.78rem;
-    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    margin-top: 0.45rem;
 }
 
 .local-aitutor-chat [data-region="status"] {
     color: var(--vcs-accent-ink);
+    font-weight: 600;
 }
 
 .local-aitutor-chat [data-region="status"]:empty {
     display: none;
+}
+
+/* 3D Mascot & Companion Keyframe Animations */
+@keyframes aitutorMascotFloat3d {
+    0%,
+    100% {
+        transform: translate3d(0, 0, 0) rotateY(-8deg) rotateX(2deg) rotateZ(-1.4deg);
+    }
+    50% {
+        transform: translate3d(0, -10px, 16px) rotateY(9deg) rotateX(5deg) rotateZ(1.6deg);
+    }
+}
+
+@keyframes aitutorMascotWave3d {
+    0%,
+    100% {
+        transform: translate3d(0, -8px, 22px) rotateY(-10deg) rotateZ(-3deg) scale(1.06);
+    }
+    50% {
+        transform: translate3d(0, -13px, 26px) rotateY(12deg) rotateZ(3.5deg) scale(1.08);
+    }
+}
+
+@keyframes aitutorShadowBreath {
+    0%,
+    100% {
+        opacity: 0.85;
+        transform: rotateX(68deg) scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: rotateX(68deg) scale(0.76);
+    }
+}
+
+@keyframes aitutorHaloPulse {
+    0%,
+    100% {
+        opacity: 0.72;
+        transform: translateZ(-18px) scale(0.95);
+    }
+    50% {
+        opacity: 1;
+        transform: translateZ(-18px) scale(1.1);
+    }
+}
+
+@keyframes aitutorCalloutBob {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-4px);
+    }
+}
+
+@keyframes aitutorLivePulse {
+    0% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    }
+    70% {
+        box-shadow: 0 0 0 7px rgba(16, 185, 129, 0);
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    }
+}
+
+@keyframes aitutorCompanionIdle3d {
+    0%,
+    100% {
+        transform: translate3d(0, 2px, 0) rotateY(-6deg) rotateZ(-1deg);
+    }
+    50% {
+        transform: translate3d(0, -4px, 10px) rotateY(7deg) rotateZ(1.2deg);
+    }
+}
+
+@keyframes aitutorCompanionListen3d {
+    0%,
+    100% {
+        transform: translate3d(0, -2px, 14px) rotateX(7deg) rotateY(6deg) scale(1.04);
+    }
+    50% {
+        transform: translate3d(0, -5px, 18px) rotateX(9deg) rotateY(10deg) scale(1.06);
+    }
+}
+
+@keyframes aitutorCompanionThink3d {
+    0%,
+    100% {
+        transform: translate3d(-1px, -1px, 8px) rotateY(-11deg) rotateZ(-5deg);
+    }
+    50% {
+        transform: translate3d(2px, -5px, 12px) rotateY(6deg) rotateZ(-2deg);
+    }
+}
+
+@keyframes aitutorCompanionSpeak3d {
+    0%,
+    100% {
+        transform: translate3d(0, 0, 12px) rotateY(-5deg) rotateX(2deg) scale(1.03);
+    }
+    50% {
+        transform: translate3d(0, -5px, 18px) rotateY(6deg) rotateX(6deg) scale(1.06);
+    }
+}
+
+@keyframes aitutorRingSpin3d {
+    0% {
+        transform: rotateX(68deg) rotateZ(0deg);
+    }
+    100% {
+        transform: rotateX(68deg) rotateZ(360deg);
+    }
+}
+
+@keyframes aitutorVoiceBar {
+    0%,
+    100% {
+        height: 4px;
+    }
+    50% {
+        height: 13px;
+    }
+}
+
+@keyframes aitutorTypingPulse {
+    0%,
+    100% {
+        opacity: 0.35;
+        transform: translateY(0);
+    }
+    50% {
+        opacity: 1;
+        transform: translateY(-2px);
+    }
+}
+
+@media (max-width: 575.98px) {
+    .local-aitutor-chat {
+        bottom: 0.6rem;
+        inset-inline-end: 0.65rem;
+    }
+
+    .aitutor-mascot-stage {
+        height: 108px;
+        width: 88px;
+    }
+
+    .aitutor-mascot-figure {
+        height: 102px;
+        width: 80px;
+    }
+
+    .aitutor-mascot-callout__sub {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .aitutor-mascot-figure,
+    .aitutor-mascot-shadow,
+    .aitutor-mascot-halo,
+    .aitutor-mascot-callout,
+    .aitutor-companion-img,
+    .aitutor-companion-ring,
+    .aitutor-live-dot,
+    .aitutor-voice-bars span,
+    .aitutor-thought-dots span {
+        animation: none !important;
+    }
 }
 
 /* 6. Shared building blocks */
