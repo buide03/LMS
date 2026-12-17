@@ -575,7 +575,9 @@ def test_retrieve_shows_exact_solution_only_after_submission_in_both_branches(
         reranker=FakeReranker(),
     )
     assert hit.content_md == query
-    assert hit.lesson_ref == LessonRef("section", None, "", "m-current")
+    assert hit.lesson_ref == LessonRef(
+        "section", None, "c2-l5-s2", "2. Số thập phân vô hạn tuần hoàn"
+    )
 
     # A worked example stays visible with an empty submission allow-list.
     (example,) = retrieve(

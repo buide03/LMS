@@ -34,6 +34,14 @@ so với baseline trên cùng bộ câu hỏi.
 Các truy vấn trùng nguyên văn lời giải của câu đang làm phải trả về 0 chunk
 đáp án đang bị ẩn.
 
+Sau khi ingest `ontap-lt` vào PostgreSQL, chạy bộ 40 câu gán nhãn bằng
+`uv run --locked --group rag python -m evals.rag.ontap_eval --courseid <id>`.
+Bộ này chạy ngoài CI với các mô hình BGE của RAG. Truy vấn lấy lý thuyết toàn khoá
+với danh sách câu đã nộp rỗng để kiểm cả câu hỏi chéo bài. Kết quả khớp theo
+`(lesson_id, anchor)`. Báo cáo ghi Recall@5, MRR, tỉ lệ slot lặp mục trong 5 kết quả
+đầu và số chunk lời giải vào `evals/results/`. Ngưỡng của bộ `ontap-lt` là
+Recall@5 ≥ 0,85, tỉ lệ lặp mục và số lời giải đều bằng 0.
+
 Ngưỡng dành cho bộ dữ liệu thật khi có:
 
 | Hạng mục | Dữ liệu | Ngưỡng |

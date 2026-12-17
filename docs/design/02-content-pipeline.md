@@ -176,6 +176,7 @@ Kiểm tra ngoại tuyến, không sửa OCR. Đọc `OCRArtifact` từ `ocr/pNN
 - `sections[].content_md` lấy từ `lesson.md` theo anchor. Khi giáo viên sửa khối OCR hoặc đổi cách chia mục, dựng lại mục bị ảnh hưởng từ các khối hiệu lực đã duyệt. Lấy `kc_codes` theo `section_anchors` của bộ KC đã duyệt. Hình dùng trong đầu ra trỏ tới `assets/<file>` hoặc nhúng trong Moodle XML. `approved_by` và `approved_at` lấy từ lần duyệt gần nhất của cấu trúc bài, bộ KC hoặc các câu hỏi được xuất.
 - `content_hash` là SHA-256 của JSON UTF-8 đã sắp xếp khoá và bỏ trường `content_hash`, dạng `sha256:<hex>`.
 - Với `ontap-lt`, `practice_question_ids` và `solutions.json` dùng câu bài tập đã duyệt của `ontap-bt`. Ví dụ được đưa vào `worked_examples`. Moodle XML dùng các câu đã duyệt của bài. Tên ảnh khi xuất có tiền tố mã tài liệu bài tập để phân biệt hai ảnh có cùng mã block.
+- Với lời giải, ưu tiên anchor của mục có `block_ids` khớp `question.source.block_ids` trong cùng sách. Nếu không khớp hoặc câu đến từ sách khác, chọn mục của bài có nhiều mã KC trùng với câu nhất. Khi bằng nhau, chọn mục đứng trước. Khi không có KC trùng, lưu `anchor: null`.
 - Mapping Moodle XML như sau.
 
 | `type` | Moodle question type |
@@ -291,13 +292,15 @@ Mã KC: `G<lớp>.C<chương>.L<bài>.K<n>`.
   "title": "Làm quen với số thập phân vô hạn tuần hoàn",
   "sections": [{"anchor": "c2-l5-s1", "title": "...", "content_md": "...", "kc_codes": ["G7.C2.L5.K1"], "assets": []}],
   "kcs": [ /* KcProposal.kcs đã duyệt */ ],
-  "worked_examples": [{"question_id": "...", "stem_md": "...", "solution_md": "...", "kc_codes": [], "anchor": "c2-l5-s1"}],
+  "worked_examples": [{"question_id": "...", "stem_md": "...", "solution_md": "...", "kc_codes": [], "anchor": "c2-l5-s1", "difficulty": "easy", "label": "Ví dụ 2"}],
   "practice_question_ids": ["toan7-t1.C2.L5.Q001", "..."],
   "approved_by": "gv_nguyenvana", "approved_at": "2026-12-20T09:00:00+07:00",
   "content_hash": "sha256:..."
 }
 ```
-`worked_examples` chỉ lấy câu đã duyệt có `source.kind = example`. Lesson pack chỉ ghi mã của các câu tự luyện đã duyệt. `solutions.json` cấp sách chứa các lời giải đạt điều kiện ngoài ví dụ theo schema `list[SolutionItem]`, với `quiz_cmids: []` để importer M2 điền. Mỗi lời giải có `approval` gồm `answer_source`, `answer_checked` và `cross_check_agree`. Ingest kiểm tra các trường này trước khi gắn `answer_bearing=true` và `solution_approved=true`. Cần xuất lại gói cũ để bổ sung bằng chứng duyệt trước khi ingest (xem 03-tutor-harness).
+`worked_examples` chỉ lấy câu đã duyệt có `source.kind = example`. `label` lấy từ `question.source.label` và mặc định `null` khi đọc gói cũ. Lesson pack chỉ ghi mã của các câu tự luyện đã duyệt.
+
+`solutions.json` cấp sách chứa các lời giải đạt điều kiện ngoài ví dụ theo schema `list[SolutionItem]`, với `quiz_cmids: []` để importer M2 điền. Mỗi lời giải có `anchor` theo quy tắc B9, `difficulty` từ `question.difficulty` và `approval` gồm `answer_source`, `answer_checked` và `cross_check_agree`. `anchor` và `difficulty` mặc định `null` khi đọc tệp cũ. Ingest có thể suy ra anchor từ KC trong lesson pack và kiểm tra `approval` trước khi gắn `answer_bearing=true` và `solution_approved=true`. Gói thiếu bằng chứng duyệt cần được xuất lại trước khi ingest (xem 03-tutor-harness).
 
 ## 5. Chi phí & giám sát
 - Mọi lời gọi ghi `llm_usage(task, book_id, page_no|lesson_id, model, input, output, cache_read, cache_write, batch_id, cost_usd_est)`.

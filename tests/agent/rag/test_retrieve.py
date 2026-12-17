@@ -171,6 +171,102 @@ def test_retrieve_reranks_configured_candidates_and_returns_requested_limit(
     ]
 
 
+@pytest.mark.parametrize("skip_rerank", [False, True])
+@pytest.mark.parametrize("other_anchors", [["B", "C", "D"], ["B", "B", "B"]])
+def test_retrieve_fills_top_k_with_distinct_theory_sections(
+    monkeypatch, skip_rerank, other_anchors
+):
+    rows = [
+        SimpleNamespace(
+            id=index,
+            lesson_id="lesson",
+            source_type="theory",
+            content_md=str(index),
+            chunk_metadata={"anchor": anchor, "section_title": f"Mục {anchor} (tr. 9)"},
+        )
+        for index, anchor in enumerate(["A", "A", "A", *other_anchors], 1)
+    ]
+    monkeypatch.setattr(
+        rag,
+        "_read_candidates",
+        lambda _, statement: [(0, 0)] if len(statement.selected_columns) == 2 else rows,
+    )
+    monkeypatch.setattr(
+        rag,
+        "get_settings",
+        lambda: SimpleNamespace(
+            rag_rerank_candidates=6, rag_queue_timeout_s=0 if skip_rerank else 1
+        ),
+    )
+    reranker = Mock()
+    reranker.score.return_value = [0.8, 0.9, 0.7, 0.6, 0.5, 0.4]
+    with tracing.trace_context():
+        trace = tracing.start_trace("tutor")
+        hits = rag.retrieve(
+            "phân số",
+            courseid=1,
+            scope="whole_course",
+            finished_question_ids=[],
+            top_k=3,
+            engine=Mock(),
+            embedder=FakeEmbedder(),
+            reranker=reranker,
+        )
+
+    anchors = list(dict.fromkeys(["A", *other_anchors]))[:3]
+    assert [hit.lesson_ref.anchor for hit in hits] == anchors
+    assert [hit.lesson_ref.title for hit in hits] == [f"Mục {a}" for a in anchors]
+    assert [hit.chunk_id for hit in hits] == [1 if skip_rerank else 2, 4, 5][
+        : len(anchors)
+    ]
+    assert hits[0].score == (0 if skip_rerank else 0.9)
+    assert reranker.score.call_count == (0 if skip_rerank else 1)
+    retrieval = next(step for step in trace.spans if step.name == "rag.retrieve")
+    assert retrieval.attrs["deduplicated"] == (2 if len(anchors) == 3 else 4)
+
+
+def test_retrieve_deduplicates_questions_within_each_lesson_and_source(monkeypatch):
+    rows = [
+        SimpleNamespace(
+            id=index,
+            lesson_id=lesson,
+            source_type=source,
+            question_id=qid,
+            content_md="Nội dung",
+            chunk_metadata={"anchor": anchor},
+        )
+        for index, (lesson, source, qid, anchor) in enumerate(
+            [
+                ("L1", "worked_example", "Q1", "A"),
+                ("L1", "worked_example", "Q1", "B"),
+                ("L1", "worked_example", "Q2", "A"),
+                ("L1", "solution", "Q1", "A"),
+                ("L1", "solution", "Q1", "A"),
+                ("L2", "solution", "Q1", "A"),
+                ("L1", "theory", None, None),
+                ("L1", "theory", None, ""),
+                ("L1", "theory", None, "A"),
+                ("L2", "theory", None, "A"),
+            ],
+            1,
+        )
+    ]
+    monkeypatch.setattr(rag, "_read_candidates", lambda *_: rows)
+    reranker = Mock()
+    reranker.score.return_value = [1.0] * len(rows)
+    hits = rag.retrieve(
+        "phân số",
+        courseid=1,
+        scope="whole_course",
+        finished_question_ids=["Q1"],
+        top_k=10,
+        engine=Mock(),
+        embedder=FakeEmbedder(),
+        reranker=reranker,
+    )
+    assert [hit.chunk_id for hit in hits] == [1, 3, 4, 6, 7, 8, 9, 10]
+
+
 @pytest.mark.parametrize("overloaded_stage", ["embed", "rerank"])
 def test_queue_timeout_keeps_rrf_order_and_records_skipped(
     monkeypatch, overloaded_stage

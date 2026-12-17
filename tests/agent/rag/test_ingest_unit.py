@@ -145,6 +145,50 @@ def test_ingest_skips_legacy_and_untrusted_solutions(tmp_path, monkeypatch, dire
     ] == [f"{lesson_id}.Q005", f"{lesson_id}.Q006"]
 
 
+def test_ingest_old_solution_infers_anchor_and_is_idempotent(tmp_path: Path) -> None:
+    lesson_id = "toan7-t1.C2.L5"
+    pack = _pack(lesson_id)
+    pack.sections[0].kc_codes = ["G7.C2.L5.K1"]
+    (tmp_path / f"{lesson_id}.json").write_text(
+        pack.model_dump_json(), encoding="utf-8"
+    )
+    solution = SolutionItem(
+        question_id=f"{lesson_id}.Q001",
+        lesson_id=lesson_id,
+        solution_md="Lời giải.",
+        kc_codes=pack.sections[0].kc_codes,
+        approval=SolutionApproval(
+            answer_source="book_solution", answer_checked=False, cross_check_agree=None
+        ),
+    )
+    (tmp_path / "solutions.json").write_text(
+        json.dumps([solution.model_dump(exclude={"anchor", "difficulty"})]),
+        encoding="utf-8",
+    )
+    session = Mock()
+    persisted_hashes = set()
+    session.scalars.return_value.all.side_effect = lambda: list(persisted_hashes)
+    session.add.side_effect = lambda row: persisted_hashes.add(row.content_hash)
+    embedder = FakeEmbedder()
+
+    first = ingest_path(session, embedder, course_id=1, pack_path=tmp_path)
+    assert first.inserted == 2
+    (stored,) = [
+        call.args[0]
+        for call in session.add.call_args_list
+        if call.args[0].answer_bearing
+    ]
+    assert stored.meta["anchor"] == "s1"
+    assert stored.meta["section_title"] == "1. Mở đầu"
+    assert stored.meta["difficulty"] is None
+
+    second = ingest_path(session, embedder, course_id=1, pack_path=tmp_path)
+    assert (second.inserted, second.deleted, second.unchanged) == (0, 0, 2)
+    assert session.add.call_count == 2
+    session.execute.assert_not_called()
+    assert embedder.call_count == 1
+
+
 def test_ingest_path_and_chunks_validation_errors(tmp_path: Path) -> None:
     embedder = FakeEmbedder()
     with pytest.raises(IngestError, match="Không tìm thấy đường dẫn"):

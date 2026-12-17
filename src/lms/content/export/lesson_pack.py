@@ -34,6 +34,7 @@ from lms.content.schemas import (
     SolutionApproval,
     SolutionItem,
     WorkedExample,
+    best_kc_section,
 )
 from lms.content.structure import (
     _labelled_text,
@@ -192,6 +193,7 @@ def _pack(
     lesson: Lesson,
     questions: list[QuestionItem],
     assets: LessonAssets,
+    section_by_block: dict[str, str],
 ) -> LessonPack:
     ref = lesson.lesson_id
     approvals = [snapshot["lesson_tree", ref]]
@@ -206,11 +208,6 @@ def _pack(
     )
     latest = max(approvals, key=lambda item: datetime.fromisoformat(item.updated_at))
 
-    section_by_block = {
-        block: section.anchor
-        for section in lesson.sections
-        for block in section.block_ids
-    }
     examples, practice = [], []
     for question in questions:
         if question.source.kind != "example":
@@ -225,22 +222,15 @@ def _pack(
                 stem += f"\n\n![Hình minh họa]({target})"
                 images.append(path)
         solution, _ = assets.rewrite(question.solution_md or "")
-        example_anchor = next(
-            (
-                section_by_block[block]
-                for block in question.source.block_ids
-                if block in section_by_block
-            ),
-            None,
-        )
         examples.append(
             WorkedExample(
                 question_id=question.question_id,
                 stem_md=stem,
                 solution_md=solution,
                 kc_codes=question.kc_codes,
-                anchor=example_anchor,
+                anchor=_source_anchor(question, tree.book_id, section_by_block),
                 difficulty=question.difficulty,
+                label=question.source.label,
             )
         )
 
@@ -266,6 +256,21 @@ def _pack(
     ).encode("utf-8")
     pack.content_hash = f"sha256:{sha256(canonical).hexdigest()}"
     return pack
+
+
+def _source_anchor(
+    question: QuestionItem, book_id: str, section_by_block: dict[str, str]
+) -> str | None:
+    if question.source.book_id not in (None, book_id):
+        return None  # Block IDs are local to each source book.
+    return next(
+        (
+            section_by_block[block]
+            for block in question.source.block_ids
+            if block in section_by_block
+        ),
+        None,
+    )
 
 
 def _write_if_changed(path: Path, contents: bytes) -> None:
@@ -402,6 +407,11 @@ def _publish(
                     and item.source.book_id != tree.book_id
                 ),
             )
+            section_by_block = {
+                block: section.anchor
+                for section in lesson.sections
+                for block in section.block_ids
+            }
             pack = _pack(
                 store,
                 snapshot,
@@ -411,6 +421,7 @@ def _publish(
                 lesson,
                 questions,
                 assets,
+                section_by_block,
             )
             files[output / "lesson_packs" / f"{ref}.json"] = (
                 pack.model_dump_json(indent=2) + "\n"
@@ -425,6 +436,11 @@ def _publish(
                     and question.solution_md.strip()
                 ):
                     solution, _ = assets.rewrite(question.solution_md)
+                    anchor = _source_anchor(question, tree.book_id, section_by_block)
+                    if anchor is None:
+                        section = best_kc_section(pack.sections, question.kc_codes)
+                        if section is not None:
+                            anchor = section.anchor
                     solutions.append(
                         SolutionItem(
                             question_id=question.question_id,
@@ -432,6 +448,8 @@ def _publish(
                             solution_md=solution,
                             kc_codes=question.kc_codes,
                             approval=approvals[question.question_id],
+                            anchor=anchor,
+                            difficulty=question.difficulty,
                         )
                     )
             for name, contents in assets.files.items():

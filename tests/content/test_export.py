@@ -64,6 +64,7 @@ def store(tmp_path: Path) -> ReviewStore:
     path = work / "questions" / f"{LESSON_ID}.json"
     mcq, numeric, short = json.loads(path.read_bytes())
     mcq["source"]["kind"] = "example"
+    mcq["source"]["label"] = "Ví dụ 2"
     mcq.update(
         type="mcq",
         choices=[{"key": "A", "text_md": "$1{,}5x$"}, {"key": "B", "text_md": "$2x$"}],
@@ -204,6 +205,7 @@ def test_pack_keeps_exercise_solutions_for_rag_only(
     assert (export_dir(tmp_path) / "assets" / "p0001-b02.png").read_bytes() == FIGURE
     assert [item.question_id for item in pack.worked_examples] == [f"{LESSON_ID}.Q001"]
     assert pack.worked_examples[0].anchor == SECTION
+    assert pack.worked_examples[0].label == "Ví dụ 2"
     assert pack.worked_examples[0].solution_md == "Lời giải ví dụ: $x=3$."
     assert pack.practice_question_ids == [
         f"{LESSON_ID}.Q{number:03}" for number in (2, 3, 4)
@@ -213,6 +215,8 @@ def test_pack_keeps_exercise_solutions_for_rag_only(
     solutions = _resolve_solutions_for_dir(export_dir(tmp_path), None)
     assert [item.question_id for item in solutions] == pack.practice_question_ids
     assert solutions[0].solution_md == EXERCISE_SOLUTION
+    assert solutions[0].anchor == SECTION
+    assert solutions[0].difficulty == store.sources.questions[LESSON_ID][1].difficulty
     assert all(
         item.lesson_id == LESSON_ID and item.quiz_cmids == [] for item in solutions
     )
@@ -220,6 +224,37 @@ def test_pack_keeps_exercise_solutions_for_rag_only(
     assert [chunk.content_md for chunk in chunks if chunk.answer_bearing] == [
         item.solution_md for item in solutions
     ]
+
+
+@pytest.mark.parametrize(
+    ("book_id", "block_ids", "codes", "anchor"),
+    [
+        (BOOK_ID, ["p0001-b01"], [], SECTION),
+        (BOOK_ID, ["p0099-b01"], [KC_CODE], SECTION),
+        (BOOK_ID, ["p0099-b01"], [], None),
+        ("ontap-bt", ["p0001-b01"], [], None),
+    ],
+)
+def test_export_solution_anchor_prefers_same_book_blocks_then_kcs(
+    tmp_path: Path, store: ReviewStore, book_id, block_ids, codes, anchor
+) -> None:
+    path = store.sources.work / "questions" / f"{LESSON_ID}.json"
+    items = json.loads(path.read_bytes())
+    question = items[1]
+    question["source"].update(book_id=book_id, block_ids=block_ids)
+    question.update(kc_codes=codes, difficulty="hard")
+    path.write_text(json.dumps(items), encoding="utf-8")
+    reopened = ReviewStore(store.path, ReviewSources(store.sources.work))
+    approve(reopened)
+
+    run_export(tmp_path, BOOK_ID)
+    solution = next(
+        item
+        for item in _resolve_solutions_for_dir(export_dir(tmp_path), None)
+        if item.question_id == question["question_id"]
+    )
+    assert solution.anchor == anchor
+    assert solution.difficulty == "hard"
 
 
 def test_export_preserves_subitem_ids(tmp_path: Path, store: ReviewStore) -> None:

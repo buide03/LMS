@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.sql.elements import ColumnElement
 
+from lms.agent.rag.chunking import strip_page_references
 from lms.agent.rag.embed import BgeM3Embedder, Embedder
 from lms.agent.rag.fts import exact_tsquery, relaxed_tsquery
 from lms.agent.rag.inference import model_slots
@@ -46,6 +47,7 @@ _COLUMNS = (
     RagChunk.id,
     RagChunk.lesson_id,
     RagChunk.source_type,
+    RagChunk.question_id,
     RagChunk.content_md,
     RagChunk.meta.label("chunk_metadata"),
 )
@@ -266,6 +268,7 @@ def retrieve(
         scope=scope,
         source_types=list(source_types) if source_types is not None else None,
         top_k=top_k,
+        deduplicated=0,
     ) as retrieval:
         if top_k <= 0:
             raise ValueError("top_k must be positive")
@@ -333,9 +336,24 @@ def retrieve(
             get_settings().rag_queue_timeout_s - embed_wait_s,
         )
         results = []
-        for chunk_id, score in ranked[:top_k]:
+        seen: set[int | tuple[str, str, str]] = set()
+        deduplicated = 0
+        for chunk_id, score in ranked:
             row = rows[chunk_id]
             meta = row.chunk_metadata
+            anchor = meta.get("anchor") or ""
+            identity = anchor if row.source_type == "theory" else row.question_id
+            key = (row.lesson_id, row.source_type, identity) if identity else chunk_id
+            if key in seen:
+                deduplicated += 1
+                continue
+            seen.add(key)
+            title = strip_page_references(
+                meta.get("section_title")
+                or meta.get("title")
+                or meta.get("lesson_title")
+                or row.lesson_id
+            )
             results.append(
                 RetrievedChunk(
                     chunk_id=chunk_id,
@@ -347,16 +365,16 @@ def retrieve(
                     lesson_ref=LessonRef(
                         kind="section",
                         cmid=meta.get("cmid"),
-                        anchor=meta.get("anchor") or "",
-                        title=meta.get("section_title")
-                        or meta.get("title")
-                        or meta.get("lesson_title")
-                        or row.lesson_id,
+                        anchor=anchor,
+                        title=title or row.lesson_id,
                     ),
                 )
             )
+            if len(results) == top_k:
+                break
         if retrieval:
             retrieval.set(
+                deduplicated=deduplicated,
                 returned=[
                     {
                         "chunk_id": item.chunk_id,
@@ -366,6 +384,6 @@ def retrieve(
                         "rerank_score": item.score,
                     }
                     for item in results
-                ]
+                ],
             )
         return results

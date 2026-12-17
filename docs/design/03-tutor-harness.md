@@ -190,12 +190,16 @@ Khoá có thể khai báo lớp 6–9 qua trường tuỳ chỉnh dạng văn b�
 ### 3.1 Nguồn & chunking (từ lesson pack + question bank đã duyệt)
 | Nguồn | Chunk | Metadata |
 |---|---|---|
-| Lý thuyết bài học | Theo mục (anchor), ~400 token, overlap 15% | `courseid, lesson_id, cmid, anchor, kc_codes, page` |
-| Ví dụ mẫu | 1 ví dụ = 1 chunk | `kc_codes, difficulty, anchor` |
-| Lời giải bài tập | 1 câu = 1 chunk | `question_id, quiz_cmids, kc_codes, answer_bearing=true` |
+| Lý thuyết bài học | Theo mục (anchor), ~400 token, overlap 15% | `courseid, lesson_id, cmid, anchor, section_title, kc_codes, page` |
+| Ví dụ mẫu | 1 ví dụ = 1 chunk | `question_id, kc_codes, difficulty, anchor, section_title` |
+| Lời giải bài tập | 1 câu = 1 chunk | `question_id, quiz_cmids, kc_codes, anchor, section_title, difficulty, answer_bearing=true` |
 | (M6) Transcript video | Theo đoạn KC | `cmid, start_sec, end_sec` |
 
 Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, metadata jsonb, answer_bearing bool, question_id, embedding vector(1024), tsv tsvector, content_hash, updated_at)`; index HNSW (cosine) + GIN(tsv). FTS dùng cấu hình `simple` + `unaccent`.
+
+Các dòng Markdown liên tiếp bắt đầu bằng `|` tạo thành một đơn vị. Bảng vượt ngân sách token có chunk riêng. Overlap chỉ lấy nguyên đơn vị, nên bảng luôn bắt đầu từ hàng đầu tiên.
+
+Ingest bỏ ghi chú số trang dạng `(trang 12)`, `(tr. 9)` hoặc khoảng trang khỏi tiêu đề mục và `content_md`. Tiêu đề ví dụ dùng nhãn có số trong sách, hoặc `Ví dụ N` theo vị trí trong lesson pack. Mã câu hỏi nằm trong metadata. Lời giải cũ thiếu anchor dùng mục đầu tiên có số KC trùng cao nhất, nếu có ít nhất một mã trùng.
 
 ### 3.2 Truy vấn
 1. Query = câu hỏi tool + tên KC hiện tại (nếu có).
@@ -203,10 +207,14 @@ Bảng `aitutor.rag_chunk(id, courseid, lesson_id, source_type, content_md, meta
    Khi truy vấn FTS đầy đủ không có kết quả được phép xem, thử OR giữa các từ khóa đã lọc từ đệm.
 3. Gộp **RRF** (k=60) → rerank `RAG_RERANK_CANDIDATES` ứng viên đầu (mặc định 20)
    bằng **bge-reranker-v2-m3** trong một batch, giới hạn 512 token cho mỗi cặp câu hỏi và chunk.
-   Lấy top_k (mặc định 5). Nếu cần thêm kết quả ngoài batch, lấy các ứng viên tiếp theo theo RRF.
+   Duyệt theo thứ tự này để lấy tối đa `top_k` (mặc định 5), dùng thứ tự RRF cho các ứng viên ngoài batch.
+   Giữ chunk đầu tiên theo `(lesson_id, source_type, anchor)` với lý thuyết có anchor,
+   và `(lesson_id, source_type, question_id)` với ví dụ hoặc lời giải. Lý thuyết thiếu anchor giữ theo `chunk_id`.
+   Nếu hết ứng viên, trả ít hơn `top_k`. Áp dụng cùng quy tắc khi bỏ qua rerank.
+   Span `rag.retrieve` ghi `deduplicated` là số ứng viên trùng đã bỏ khi duyệt để lấy kết quả.
 4. Trả về `chunk_id`, `lesson_id`, `source_type`, `content_md`, điểm rerank và
    `lesson_ref` dạng `{kind:"section", cmid, anchor, title}`. Lấy `cmid` từ
-   metadata nếu có. Chunk thiếu anchor dùng chuỗi rỗng để tham chiếu cấp bài.
+   metadata nếu có. Chunk thiếu anchor dùng chuỗi rỗng để tham chiếu cấp bài. Tiêu đề tham chiếu bỏ ghi chú số trang.
 
 Embedding và rerank dùng chung semaphore theo tiến trình, mặc định 2 tác vụ
 (`RAG_MAX_CONCURRENCY`). PyTorch dùng 2 luồng CPU theo `RAG_TORCH_NUM_THREADS`.

@@ -10,7 +10,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from lms.content.schemas import LessonPack, SolutionItem, WorkedExample
+from lms.content.schemas import (
+    LessonPack,
+    LessonPackSection,
+    SolutionItem,
+    WorkedExample,
+    best_kc_section,
+)
 
 SourceType = Literal["theory", "worked_example", "solution"]
 
@@ -19,6 +25,11 @@ DEFAULT_OVERLAP_RATIO = 0.15
 
 _TOKEN_RE = re.compile(r"\\[A-Za-z]+|\d+|[^\W\d_]+|[^\s\w]")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n")
+_TABLE_RE = re.compile(r"(^\|[^\n]*(?:\n\|[^\n]*)*)", re.MULTILINE)
+_PAGE_REFERENCE_RE = re.compile(
+    r"\s*\((?:trang|tr\.)\s*\d+(?:\s*[–-]\s*\d+)?\)", re.IGNORECASE
+)
+_EXAMPLE_LABEL_RE = re.compile(r"^Ví dụ\s*\d+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,30 +56,46 @@ def estimate_tokens(text: str) -> int:
     return max(1, math.ceil(len(pieces) * 1.15))
 
 
+def strip_page_references(text: str) -> str:
+    """Remove parenthesized printed-page references from RAG text."""
+    return _PAGE_REFERENCE_RE.sub("", text).strip()
+
+
 def _split_into_units(text: str, max_tokens: int) -> list[tuple[str, str]]:
-    """Split text into (unit_text, separator_before_unit) pairs <= max_tokens."""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    """Split into text units, keeping each Markdown table together."""
     units: list[tuple[str, str]] = []
-    for paragraph in paragraphs:
-        para_sep = "" if not units else "\n\n"
-        if estimate_tokens(paragraph) <= max_tokens:
-            units.append((paragraph, para_sep))
+    # Captured groups are tables, with prose between them.
+    for index, block in enumerate(_TABLE_RE.split(text)):
+        if index % 2:
+            units.append((block, "\n\n" if units else ""))
+            continue
+        for paragraph in re.split(r"\n\s*\n", block):
+            if paragraph := paragraph.strip():
+                _append_paragraph(units, paragraph, max_tokens)
+    return units
+
+
+def _append_paragraph(
+    units: list[tuple[str, str]], paragraph: str, max_tokens: int
+) -> None:
+    para_sep = "" if not units else "\n\n"
+    if estimate_tokens(paragraph) <= max_tokens:
+        units.append((paragraph, para_sep))
+        return
+
+    sentences = [
+        s.strip() for s in _SENTENCE_SPLIT_RE.split(paragraph) if s and s.strip()
+    ]
+    for s_idx, sentence in enumerate(sentences):
+        sent_sep = para_sep if s_idx == 0 else " "
+        if estimate_tokens(sentence) <= max_tokens:
+            units.append((sentence, sent_sep))
             continue
 
-        sentences = [
-            s.strip() for s in _SENTENCE_SPLIT_RE.split(paragraph) if s and s.strip()
-        ]
-        for s_idx, sentence in enumerate(sentences):
-            sent_sep = para_sep if s_idx == 0 else " "
-            if estimate_tokens(sentence) <= max_tokens:
-                units.append((sentence, sent_sep))
-                continue
-
-            words = sentence.split()
-            for w_idx, word in enumerate(words):
-                word_sep = sent_sep if w_idx == 0 else " "
-                units.append((word, word_sep))
-    return units
+        words = sentence.split()
+        for w_idx, word in enumerate(words):
+            word_sep = sent_sep if w_idx == 0 else " "
+            units.append((word, word_sep))
 
 
 def split_section_text(
@@ -119,7 +146,7 @@ def split_section_text(
         if end >= n:
             break
 
-        if overlap_tokens <= 0:
+        if overlap_tokens <= 0 or unit_tokens[end] > target_tokens:
             start = end
             continue
 
@@ -162,15 +189,18 @@ def compute_content_hash(
     return f"sha256:{digest}"
 
 
-def _format_worked_example(example: WorkedExample) -> str:
+def _format_worked_example(example: WorkedExample, number: int) -> str:
     stem = example.stem_md.strip()
     solution = example.solution_md.strip()
-    parts = [f"**Ví dụ ({example.question_id})**"]
+    label = strip_page_references(example.label or "")
+    if not _EXAMPLE_LABEL_RE.match(label):
+        label = f"Ví dụ {number}"
+    parts = [f"**{label}**"]
     if stem:
         parts.append(stem)
     if solution:
         parts.append(f"**Lời giải:**\n\n{solution}")
-    return "\n\n".join(parts)
+    return strip_page_references("\n\n".join(parts).replace(example.question_id, ""))
 
 
 def chunk_solution(
@@ -178,17 +208,27 @@ def chunk_solution(
     *,
     course_id: int,
     lesson_id: str,
+    sections: Sequence[LessonPackSection] = (),
 ) -> ChunkSpec | None:
     """Build a single answer-bearing chunk for an exercise solution."""
-    content_md = solution.solution_md.strip()
+    content_md = strip_page_references(solution.solution_md)
     if not content_md or solution.approval is None or not solution.approval.trusted:
         return None
+    anchor = solution.anchor
+    if anchor is None:
+        section = best_kc_section(sections, solution.kc_codes)
+        anchor = section.anchor if section is not None else None
+    else:
+        section = next((item for item in sections if item.anchor == anchor), None)
     metadata: dict[str, Any] = {
         "courseid": course_id,
         "lesson_id": lesson_id,
         "question_id": solution.question_id,
         "quiz_cmids": list(solution.quiz_cmids),
         "kc_codes": list(solution.kc_codes),
+        "anchor": anchor,
+        "section_title": strip_page_references(section.title) if section else None,
+        "difficulty": solution.difficulty,
         "answer_bearing": True,
         "solution_approved": True,
     }
@@ -222,12 +262,17 @@ def chunk_lesson_pack(
 ) -> list[ChunkSpec]:
     """Split a LessonPack and its associated exercise solutions into RAG chunks."""
     chunks: list[ChunkSpec] = []
+    section_titles = {
+        section.anchor: strip_page_references(section.title)
+        for section in pack.sections
+    }
+    lesson_title = strip_page_references(pack.title)
 
     for section in pack.sections:
-        body = section.content_md.strip()
+        body = strip_page_references(section.content_md)
         if not body:
             continue
-        title = section.title.strip()
+        title = section_titles[section.anchor]
         heading_prefix = ""
         if title and not body.lstrip().startswith("#"):
             heading_prefix = f"### {title}\n\n"
@@ -245,10 +290,10 @@ def chunk_lesson_pack(
                 "lesson_id": pack.lesson_id,
                 "book_id": pack.book_id,
                 "chapter_no": pack.chapter.no,
-                "lesson_title": pack.title,
+                "lesson_title": lesson_title,
                 "cmid": cmid,
                 "anchor": section.anchor,
-                "section_title": section.title,
+                "section_title": title,
                 "kc_codes": list(section.kc_codes),
                 "page": section.page,
                 "chunk_index": idx,
@@ -275,14 +320,17 @@ def chunk_lesson_pack(
                 )
             )
 
-    for example in pack.worked_examples:
-        content_md = _format_worked_example(example)
+    for number, example in enumerate(pack.worked_examples, start=1):
+        content_md = _format_worked_example(example, number)
         metadata = {
             "courseid": course_id,
             "lesson_id": pack.lesson_id,
             "book_id": pack.book_id,
             "cmid": pack.cmid,
             "anchor": example.anchor,
+            "section_title": section_titles.get(example.anchor)
+            if example.anchor
+            else None,
             "question_id": example.question_id,
             "kc_codes": list(example.kc_codes),
             "difficulty": example.difficulty,
@@ -310,7 +358,9 @@ def chunk_lesson_pack(
 
     for solution in solutions:
         lesson_id = solution.lesson_id or pack.lesson_id
-        chunk = chunk_solution(solution, course_id=course_id, lesson_id=lesson_id)
+        chunk = chunk_solution(
+            solution, course_id=course_id, lesson_id=lesson_id, sections=pack.sections
+        )
         if chunk is not None:
             chunks.append(chunk)
 
