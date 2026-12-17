@@ -42,10 +42,25 @@ $string['alerts_col_time'] = 'Updated at';
 $string['alerts_col_urgency'] = 'Urgency';
 $string['chat_close'] = 'Close chat';
 $string['chat_error'] = 'The AI Tutor is temporarily unavailable. Please try again in a moment.';
+$string['chat_launcher_hint'] = 'Ask me anything!';
 $string['chat_memory_notice'] = 'The AI Tutor remembers your questions; your teachers see a summary.';
-$string['chat_message'] = 'Where are you stuck?';
+$string['chat_message'] = 'Ask me where you are stuck…';
+$string['chat_prompt_quiz_check'] = 'Is my approach on the right track?';
+$string['chat_prompt_quiz_concept'] = 'Which formula or theorem applies here?';
+$string['chat_prompt_quiz_step1'] = 'Give me a hint for the first step';
+$string['chat_prompt_read_example'] = 'Show me a simple worked example';
+$string['chat_prompt_read_explain'] = 'Explain the formula in simpler words';
+$string['chat_prompt_read_summary'] = 'Summarize the key points here';
 $string['chat_send'] = 'Send';
+$string['chat_state_idle'] = 'Ready to study with you';
+$string['chat_state_listening'] = 'Listening to your question…';
+$string['chat_state_speaking'] = 'Explaining step by step…';
+$string['chat_state_thinking'] = 'Thinking of a helpful hint…';
 $string['chat_waiting'] = 'The AI Tutor is responding…';
+$string['chat_welcome_exercise'] =
+    'Hi! I am looking at this exercise with you. Ask me how to start—I will guide you step by step!';
+$string['chat_welcome_reading'] =
+    'Hi! I am your AI Tutor companion. Pick a quick prompt below or ask me whenever a concept feels unclear!';
 $string['enabled'] = 'Enable AI Tutor';
 $string['enabled_desc'] = 'Enable AI Tutor integration across supported courses and activities.';
 $string['error_analytics_log_unavailable'] = 'The standard Moodle log is unavailable for analytics.';

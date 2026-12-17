@@ -14,7 +14,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Floating Tutor chat for Moodle Book and Quiz.
+ * Floating 3D mascot Tutor chat and live character state controller for Moodle Book and Quiz.
  *
  * @module     local_aitutor/chat
  * @copyright  2026 LMS
@@ -245,20 +245,43 @@ const trackQuizSlot = () => {
 };
 
 /**
- * Add a chat turn to the visible conversation.
+ * Add a chat turn to the visible conversation and scroll the dialogue container.
  *
  * @param {HTMLElement} messages Chat log
+ * @param {HTMLElement} scrollBox Outer scrollable dialogue region
  * @param {string} className Styling for the turn
  * @param {string} [text=''] Plain message text
  * @returns {HTMLElement} The new message node
  */
-const addMessage = (messages, className, text = '') => {
+const addMessage = (messages, scrollBox, className, text = '') => {
     const message = document.createElement('div');
     message.className = className;
     message.textContent = text;
     messages.append(message);
-    messages.scrollTop = messages.scrollHeight;
+    scrollBox.scrollTop = scrollBox.scrollHeight;
     return message;
+};
+
+/**
+ * Attach 3D pointer-tilt parallax variables (--mx, --my) to the corner mascot button.
+ *
+ * @param {HTMLElement} launcher Corner launcher button
+ */
+const bindMascotParallax = launcher => {
+    launcher.addEventListener('pointermove', event => {
+        const rect = launcher.getBoundingClientRect();
+        if (!rect.width || !rect.height) {
+            return;
+        }
+        const mx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1));
+        const my = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1));
+        launcher.style.setProperty('--mx', mx.toFixed(3));
+        launcher.style.setProperty('--my', my.toFixed(3));
+    });
+    launcher.addEventListener('pointerleave', () => {
+        launcher.style.setProperty('--mx', '0');
+        launcher.style.setProperty('--my', '0');
+    });
 };
 
 /**
@@ -275,23 +298,56 @@ export const init = async(context) => {
     const open = widget.querySelector('[data-action="open"]');
     const close = widget.querySelector('[data-action="close"]');
     const messages = widget.querySelector('[data-region="messages"]');
+    const scrollBox = widget.querySelector('[data-region="scroll"]') ?? messages;
+    const quickPrompts = widget.querySelector('[data-region="quick-prompts"]');
+    const mascotStateEl = widget.querySelector('[data-region="mascot-state"]');
     const form = widget.querySelector('form');
     const input = form.elements.message;
     const send = form.querySelector('[type="submit"]');
     const status = form.querySelector('[data-region="status"]');
     const examLock = widget.querySelector('[data-region="exam-lock"]');
-    const [waitingText, errorText] = await getStrings([
+    const [
+        waitingText,
+        errorText,
+        idleText,
+        listeningText,
+        thinkingText,
+        speakingText,
+    ] = await getStrings([
         {key: 'chat_waiting', component: 'local_aitutor'},
         {key: 'chat_error', component: 'local_aitutor'},
+        {key: 'chat_state_idle', component: 'local_aitutor'},
+        {key: 'chat_state_listening', component: 'local_aitutor'},
+        {key: 'chat_state_thinking', component: 'local_aitutor'},
+        {key: 'chat_state_speaking', component: 'local_aitutor'},
     ]);
+    const stateLabels = {
+        idle: idleText,
+        listening: listeningText,
+        thinking: thinkingText,
+        speaking: speakingText,
+    };
+    const setMascotState = state => {
+        widget.dataset.mascotState = state;
+        if (mascotStateEl && stateLabels[state]) {
+            mascotStateEl.textContent = stateLabels[state];
+        }
+    };
+
     const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const getSlot = context.attemptId ? trackQuizSlot() : () => 0;
     let credentials = null;
+    let busy = false;
+
+    bindMascotParallax(open);
 
     const setPanel = visible => {
         panel.hidden = !visible;
         open.hidden = visible;
         open.setAttribute('aria-expanded', String(visible));
+        if (!visible && !busy) {
+            setMascotState('idle');
+        }
         (visible ? input : open).focus();
     };
     const getToken = () => call([{methodname: 'local_aitutor_get_token', args: {cmid: context.cmid}}],
@@ -336,6 +392,38 @@ export const init = async(context) => {
         }
     });
 
+    input.addEventListener('input', () => {
+        if (!busy) {
+            setMascotState(input.value.trim() ? 'listening' : 'idle');
+        }
+    });
+    input.addEventListener('blur', () => {
+        if (!busy && !input.value.trim()) {
+            setMascotState('idle');
+        }
+    });
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            if (!send.disabled && input.value.trim()) {
+                form.requestSubmit();
+            }
+        }
+    });
+
+    if (quickPrompts) {
+        quickPrompts.addEventListener('click', event => {
+            const chip = event.target.closest('[data-quick-prompt]');
+            if (!chip || send.disabled) {
+                return;
+            }
+            input.value = chip.dataset.quickPrompt || '';
+            if (input.value.trim()) {
+                form.requestSubmit();
+            }
+        });
+    }
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
         const text = input.value.trim();
@@ -351,11 +439,16 @@ export const init = async(context) => {
             }
         }
 
+        busy = true;
         send.disabled = true;
+        setMascotState('thinking');
         status.textContent = waitingText;
         input.value = '';
-        addMessage(messages, 'border rounded bg-light p-2 mb-2', text);
-        const reply = addMessage(messages, 'p-2 mb-2');
+        if (quickPrompts) {
+            quickPrompts.hidden = true;
+        }
+        addMessage(messages, scrollBox, 'bg-light local-aitutor-turn local-aitutor-turn--user', text);
+        const reply = addMessage(messages, scrollBox, 'local-aitutor-turn local-aitutor-turn--bot');
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 90000);
         let answer = '';
@@ -389,15 +482,18 @@ export const init = async(context) => {
                 reply.dataset.traceId = headerTraceId;
             }
             const traceId = await readEventStream(response.body, fragment => {
+                if (!answer) {
+                    setMascotState('speaking');
+                }
                 answer += fragment;
                 renderMarkdown(reply, answer, context);
-                messages.scrollTop = messages.scrollHeight;
+                scrollBox.scrollTop = scrollBox.scrollHeight;
             });
             if (traceId) {
                 reply.dataset.traceId = traceId;
             }
             notifyFilterContentUpdated([reply]);
-            messages.scrollTop = messages.scrollHeight;
+            scrollBox.scrollTop = scrollBox.scrollHeight;
             status.textContent = '';
         } catch (error) {
             if (!answer) {
@@ -409,7 +505,9 @@ export const init = async(context) => {
             showFailure(error);
         } finally {
             window.clearTimeout(timer);
+            busy = false;
             send.disabled = false;
+            setMascotState(input.value.trim() ? 'listening' : 'idle');
         }
     });
     widget.hidden = false;
