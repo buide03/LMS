@@ -233,15 +233,17 @@ final class home_page_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->create_course_fixture();
         $user = $this->getDataGenerator()->create_user(['firstname' => 'Minh']);
+        $greeting = get_string('home_greeting', 'local_aitutor');
 
         $visitor = home_page::intro_context(null);
         $this->assertFalse($visitor['loggedin']);
+        $this->assertSame($greeting, $visitor['greeting']);
         $values = array_column($visitor['stats'], 'value');
         $this->assertSame([1, 2, 1], $values);
 
         $member = home_page::intro_context($user);
         $this->assertTrue($member['loggedin']);
-        $this->assertStringContainsString('Minh', $member['greeting']);
+        $this->assertSame($greeting, $member['greeting']);
         $this->assertStringContainsString('/my/courses.php', $member['mycoursesurl']);
     }
 
@@ -265,13 +267,17 @@ final class home_page_test extends \advanced_testcase {
             return $hook->get_output();
         };
 
+        $greeting = '<p class="vcs-home-greeting">' . s(get_string('home_greeting', 'local_aitutor')) . '</p>';
         $this->setGuestUser();
-        $this->assertStringContainsString('id="local-aitutor-home"', $render('site-index', 'frontpage', '/'));
+        $home = $render('site-index', 'frontpage', '/');
+        $this->assertStringContainsString('id="local-aitutor-home"', $home);
+        $this->assertStringContainsString($greeting, $home);
         $this->assertSame('', $render('my-index', 'mydashboard', '/my/'));
 
         $this->setUser($student);
         $home = $render('site-index', 'frontpage', '/');
         $this->assertStringContainsString('id="local-aitutor-home"', $home);
+        $this->assertStringContainsString($greeting, $home);
         $this->assertStringContainsString('/my/courses.php', $home);
 
         $courses = $render('my-index', 'mycourses', '/my/courses.php');

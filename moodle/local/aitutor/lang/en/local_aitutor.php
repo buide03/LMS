@@ -154,9 +154,9 @@ $string['home_feature_report_title'] = 'Reports for teachers';
 $string['home_feature_tutor'] = 'Step-by-step hints so you solve it yourself, never the answer; locked during exams.';
 $string['home_feature_tutor_title'] = 'AI Tutor';
 $string['home_features_heading'] = 'What VCS offers';
-$string['home_greeting'] = 'Hi {$a}!';
-$string['home_lead'] =
-    'VCS is an online learning platform for lower-secondary students: short topic readings, instantly marked practice and an AI Tutor that gives step-by-step hints when you get stuck.';
+$string['home_greeting'] = 'Hi everyone!';
+$string['home_lead'] = 'VCS is an online learning platform for lower-secondary students: short topic readings, '
+    . 'instantly marked practice and an AI Tutor that walks with you as you master each topic.';
 $string['home_stat_courses'] = 'courses';
 $string['home_stat_lessons'] = 'lessons';
 $string['home_stat_practice'] = 'practice quizzes';

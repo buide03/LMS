@@ -67,7 +67,7 @@ final class home_page {
         $loggedin = $user !== null && !isguestuser($user);
         return [
             'loggedin' => $loggedin,
-            'greeting' => $loggedin ? get_string('home_greeting', 'local_aitutor', $user->firstname) : '',
+            'greeting' => get_string('home_greeting', 'local_aitutor'),
             'mycoursesurl' => (new moodle_url('/my/courses.php'))->out(false),
             'dashboardurl' => (new moodle_url('/my/'))->out(false),
             'loginurl' => (new moodle_url('/login/index.php'))->out(false),
