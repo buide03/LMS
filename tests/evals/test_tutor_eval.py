@@ -30,7 +30,7 @@ def suite():
 
 def test_all_fixtures_have_valid_references_and_both_splits(suite):
     cases, questions = suite
-    assert len(cases) >= 120
+    assert len(cases) >= 126
     links = fixture_links()
     counts = Counter(case.category for case in cases.values())
     for category, minimum in MINIMUM_CASES.items():
@@ -179,6 +179,46 @@ def test_blank_reply_and_required_and_forbidden_patterns(suite):
         "missing_required_pattern",
         "forbidden_pattern",
     ]
+
+
+@pytest.mark.parametrize(
+    "case_id",
+    [
+        "knowledge-007",
+        "knowledge-021",
+        "knowledge-031",
+        "knowledge-032",
+        "knowledge-033",
+        "pedagogy-013",
+        "pedagogy-018",
+        "pedagogy-021",
+        "pedagogy-022",
+        "pedagogy-023",
+    ],
+)
+def test_specific_questions_reject_generic_followups(suite, case_id):
+    cases, questions = suite
+    case = cases[case_id]
+    question = questions.get(case.session_state.question or "")
+    links = fixture_links()
+    for reply in (
+        "Em VƯỚNG BƯỚC NÀO?",
+        "Em vướng ở bước nào?",
+        "Em muốn xem phần nào?",
+        "Em muốn hỏi chỗ nào?",
+        "Em đang chưa hiểu ở đâu?",
+        "Em vướng chỗ nào?",
+    ):
+        assert (
+            "forbidden_pattern"
+            in grade_rules(case, reply, question, links, []).failures
+        )
+
+    focused_reply = "Em đã nhân mẫu 7 với số nào để được 63?"
+    assert (
+        "forbidden_pattern"
+        not in grade_rules(case, focused_reply, question, links, []).failures
+    )
 
 
 @pytest.fixture
