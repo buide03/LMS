@@ -1,6 +1,7 @@
 """Structured schemas for textbook OCR pages and exported lesson packs."""
 
 import re
+from collections.abc import Iterable
 from datetime import datetime
 from math import isfinite
 from typing import Literal
@@ -278,6 +279,20 @@ class LessonPackSection(BaseModel):
     page: int | None = None
 
 
+def best_kc_section(
+    sections: Iterable[LessonPackSection], kc_codes: Iterable[str]
+) -> LessonPackSection | None:
+    """Find the first section with the largest positive KC overlap."""
+    codes = set(kc_codes)
+    best = None
+    best_overlap = 0
+    for section in sections:
+        overlap = len(codes.intersection(section.kc_codes))
+        if overlap > best_overlap:
+            best, best_overlap = section, overlap
+    return best
+
+
 class WorkedExample(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -287,6 +302,7 @@ class WorkedExample(BaseModel):
     kc_codes: list[str] = Field(default_factory=list)
     anchor: str | None = None
     difficulty: Difficulty | None = None
+    label: str | None = None
 
 
 class LessonPack(BaseModel):
@@ -337,6 +353,8 @@ class SolutionItem(BaseModel):
     quiz_cmids: list[int] = Field(default_factory=list)
     lesson_id: str | None = None
     approval: SolutionApproval | None = None
+    anchor: str | None = None
+    difficulty: Difficulty | None = None
 
 
 LessonType = Literal["lesson", "practice", "chapter_review", "experiential"]

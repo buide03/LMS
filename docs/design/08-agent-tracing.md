@@ -70,7 +70,7 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `context_build` | `lesson_pack_found` (bool), `sections`, `profile_tokens`, `cached_prefix` (bool) |
 | `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `total_input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_input_tokens`, `cache_creation_long_ttl_input_tokens`, `reasoning_tokens`, `cost_usd_est`, `llm_usage_id` |
 | `tool.<tên tool>` | `ok`, `error_code`, `is_error` (input chi tiết đã có trong `tool_call_log`, nối qua `trace_id`) |
-| `rag.retrieve` | `scope`, `source_types`, `top_k`, `vector_candidates`, `fts_candidates`, `excluded_answer_bearing`, `excluded_scope`, `returned`: list `{chunk_id, lesson_id, anchor, source_type, rerank_score}` (≤ 8) |
+| `rag.retrieve` | `scope`, `source_types`, `top_k`, `vector_candidates`, `fts_candidates`, `excluded_answer_bearing`, `excluded_scope`, `deduplicated`, `returned`: list `{chunk_id, lesson_id, anchor, source_type, rerank_score}` (≤ 8) |
 | `rag.embed`, `rag.vector`, `rag.fts`, `rag.rrf`, `rag.rerank` | `n_in`, `n_out`, `model_loaded` (bool, false nghĩa là lần này phải nạp model) |
 | `moodle.ws` | `function`, `http_status`, `error_code` |
 | `output_guard` | `checks`: list tên check, `result` (pass / regenerate / fallback), `regenerated` (bool) |

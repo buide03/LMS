@@ -1,0 +1,282 @@
+[
+  {
+    "id": "OT01",
+    "query": "Số chính phưong là số như thế nào vậy ạ?",
+    "lesson_id": "ontap-lt.C1.L1",
+    "anchor": "c1-l1-s1",
+    "note": "Lỗi chính tả nhẹ ở “phương”. Bảng phân loại số có dòng về số chính phương."
+  },
+  {
+    "id": "OT02",
+    "query": "Em đang rút gọn phân số mà quên ƯCLN nghĩa là gì. Ôn lại giúp em với!",
+    "lesson_id": "ontap-lt.C1.L2",
+    "anchor": "c1-l2-s1",
+    "note": "Chéo bài từ phần phân số C3.L1 về mục định nghĩa ƯCLN."
+  },
+  {
+    "id": "OT03",
+    "query": "so 1 co phai so nguyen to khong a?",
+    "lesson_id": "ontap-lt.C1.L3",
+    "anchor": "c1-l3-s1",
+    "note": "Không dấu. Mục nêu rõ trường hợp số 1."
+  },
+  {
+    "id": "OT04",
+    "query": "cong hai so trai dau thi lay dau cua so nao vay?",
+    "lesson_id": "ontap-lt.C1.L4",
+    "anchor": "c1-l4-s1",
+    "note": "Không dấu. Mục nêu quy tắc cộng hai số trái dấu."
+  },
+  {
+    "id": "OT05",
+    "query": "Căn bậc hai khác căn bậc ba ở đâu vậy ạ?",
+    "lesson_id": "ontap-lt.C1.L5",
+    "anchor": "c1-l5-s1",
+    "note": "Bảng kiến thức về lũy thừa và căn."
+  },
+  {
+    "id": "OT06",
+    "query": "Em thay số vào biểu thức rồi, giờ gặp cả lũy thừa với ngoặc thì tính theo thứ tự nào?",
+    "lesson_id": "ontap-lt.C1.L6",
+    "anchor": "c1-l6-s1",
+    "note": "Chéo bài từ phương pháp thế C2.L2 về thứ tự BIDMAS."
+  },
+  {
+    "id": "OT07",
+    "query": "Làm tròn đến 3 chữ số có nghĩa thì chữ số tiếp theo bằng 5 phải làm sao?",
+    "lesson_id": "ontap-lt.C1.L7",
+    "anchor": "c1-l7-s1",
+    "note": "Quy tắc làm tròn đến số chữ số có nghĩa."
+  },
+  {
+    "id": "OT08",
+    "query": "Trong 3x + 7 thì biến, hệ số và hằng số là những cái nào ạ?",
+    "lesson_id": "ontap-lt.C2.L1",
+    "anchor": "c2-l1-s1",
+    "note": "Định nghĩa biến, hệ số và hằng số."
+  },
+  {
+    "id": "OT09",
+    "query": "Khi thay x bằng số âm vào biểu thức x bình phương, em có phải cho số âm vào ngoặc không?",
+    "lesson_id": "ontap-lt.C2.L2",
+    "anchor": "c2-l2-s1",
+    "note": "Phương pháp thế có hướng dẫn đặt số âm vào ngoặc."
+  },
+  {
+    "id": "OT10",
+    "query": "Làm sao nhìn ra hai hạng tử đồng dạng để thu gọn biểu thức ạ?",
+    "lesson_id": "ontap-lt.C2.L3",
+    "anchor": "c2-l3-s1",
+    "note": "Điều kiện hạng tử đồng dạng và cách nhóm."
+  },
+  {
+    "id": "OT11",
+    "query": "Bài giải phương trình có dấu trừ đứng trước ngoặc. Em quên khi bỏ ngoặc thì đổi dấu những hạng tử nào rồi ạ.",
+    "lesson_id": "ontap-lt.C2.L4",
+    "anchor": "c2-l4-s1",
+    "note": "Chéo bài từ phương trình có ngoặc C4.L1 về quy tắc phân phối dấu trừ."
+  },
+  {
+    "id": "OT12",
+    "query": "Trong bài phương trình mũ em gặp x mũ 2 nhân x mũ 3. Quy tắc nhân lũy thừa cùng biến là gì ạ?",
+    "lesson_id": "ontap-lt.C2.L5",
+    "anchor": "c2-l5-s1",
+    "note": "Chéo bài từ phương trình mũ C4.L1 về quy tắc số mũ trong đại số."
+  },
+  {
+    "id": "OT13",
+    "query": "Sao nhân cả tử và mẫu với cùng một số mà giá trị phân số vẫn giữ nguyên vậy?",
+    "lesson_id": "ontap-lt.C3.L1",
+    "anchor": "c3-l1-s1",
+    "note": "Mục nêu cách tạo các phân số bằng nhau."
+  },
+  {
+    "id": "OT14",
+    "query": "Lúc kiểm tra nghiệm phương trình em phải chia hai phân số. Có phải đảo phân số thứ hai rồi nhân không?",
+    "lesson_id": "ontap-lt.C3.L2",
+    "anchor": "c3-l2-s1",
+    "note": "Chéo bài từ kiểm tra nghiệm C4.L1 về quy tắc chia phân số."
+  },
+  {
+    "id": "OT15",
+    "query": "Cái áo giá 200 nghìn được giảm 15%, em tính số tiền phải trả kiểu gì vậy?",
+    "lesson_id": "ontap-lt.C3.L3",
+    "anchor": "c3-l3-s1-2",
+    "note": "Dạng tính giá trị mới sau giảm theo phần trăm."
+  },
+  {
+    "id": "OT16",
+    "query": "Biết giá cũ với giá mới rồi thì em tính xem giá đã tăng bao nhiêu phần trăm như thế nào?",
+    "lesson_id": "ontap-lt.C3.L3",
+    "anchor": "c3-l3-s1-3",
+    "note": "Dạng tính phần trăm thay đổi từ giá trị cũ và mới."
+  },
+  {
+    "id": "OT17",
+    "query": "Em biết giá sau khi giảm 20% rồi, giờ tính ngược về giá ban đầu như thế nào ạ?",
+    "lesson_id": "ontap-lt.C3.L3",
+    "anchor": "c3-l3-s1-4",
+    "note": "Dạng tỉ số phần trăm ngược."
+  },
+  {
+    "id": "OT18",
+    "query": "Tăng giá 20% rồi giảm 20% liền thì sao lại không về giá ban đầu ạ?",
+    "lesson_id": "ontap-lt.C3.L3",
+    "anchor": "c3-l3-s1-5",
+    "note": "Dạng thay đổi phần trăm liên tiếp."
+  },
+  {
+    "id": "OT19",
+    "query": "Viết số rất nhỏ dưới dạng chuẩn thì số mũ của 10 âm hay dương ạ?",
+    "lesson_id": "ontap-lt.C3.L4",
+    "anchor": "c3-l4-s1",
+    "note": "Dạng chuẩn cho số nhỏ hơn 1."
+  },
+  {
+    "id": "OT20",
+    "query": "Phương trình có x ở cả hai vế thì em gom x về cùng một bên kiểu gì ạ?",
+    "lesson_id": "ontap-lt.C4.L1",
+    "anchor": "c4-l1-s2-1",
+    "note": "Dạng phương trình chứa ẩn ở hai vế."
+  },
+  {
+    "id": "OT21",
+    "query": "Giải phương trình có mẫu 2 và 3 thì nhân cả hai vế với bao nhiêu để hết mẫu?",
+    "lesson_id": "ontap-lt.C4.L1",
+    "anchor": "c4-l1-s2-3",
+    "note": "Dạng phương trình chứa phân số."
+  },
+  {
+    "id": "OT22",
+    "query": "Khi phân tích thành nhân tử, làm sao chọn được nhân tử chung của mấy hạng tử?",
+    "lesson_id": "ontap-lt.C4.L2",
+    "anchor": "c4-l2-s1",
+    "note": "Các bước đặt nhân tử chung."
+  },
+  {
+    "id": "OT23",
+    "query": "Trong công thức v = u + at, em đổi công thức để tìm a thế nào?",
+    "lesson_id": "ontap-lt.C4.L3",
+    "anchor": "c4-l3-s1",
+    "note": "Đổi chủ thể công thức, có ví dụ dùng chính công thức này."
+  },
+  {
+    "id": "OT24",
+    "query": "goc 250 do la goc tu hay goc phan vay a?",
+    "lesson_id": "ontap-lt.C5.L1",
+    "anchor": "c5-l1-s2",
+    "note": "Không dấu. Mục phân loại góc theo số đo."
+  },
+  {
+    "id": "OT25",
+    "query": "Hai đường thẳng song song bị cắt thì hai góc trong cùng phía cộng lại bằng bao nhiêu?",
+    "lesson_id": "ontap-lt.C5.L1",
+    "anchor": "c5-l1-s5",
+    "note": "Tính chất góc trong cùng phía do cát tuyến tạo thành."
+  },
+  {
+    "id": "OT26",
+    "query": "Tính góc ngoài của tam giấc bằng hai góc trong nào vậy cô?",
+    "lesson_id": "ontap-lt.C5.L2",
+    "anchor": "c5-l2-s2",
+    "note": "Lỗi chính tả nhẹ ở “giác”. Mục nêu tính chất góc ngoài tam giác."
+  },
+  {
+    "id": "OT27",
+    "query": "Em phân biệt hình thoi với hình bình hành bằng tính chất cạnh như thế nào?",
+    "lesson_id": "ontap-lt.C5.L3",
+    "anchor": "c5-l3-s1",
+    "note": "Bảng tính chất đặc trưng các tứ giác."
+  },
+  {
+    "id": "OT28",
+    "query": "Muốn tính tổng các góc trong của một đa giác thì dùng công thức nào ạ?",
+    "lesson_id": "ontap-lt.C5.L4",
+    "anchor": "c5-l4-s1",
+    "note": "Bảng công thức góc trong đa giác."
+  },
+  {
+    "id": "OT29",
+    "query": "Cho độ dài cả ba cạnh thì em dùng compa và thước dựng tam giác thế nào?",
+    "lesson_id": "ontap-lt.C5.L6",
+    "anchor": "c5-l6-s1",
+    "note": "Phương pháp dựng và giữ nét dựng compa."
+  },
+  {
+    "id": "OT30",
+    "query": "Hai hình ghép có một cạnh chung thì lúc tính chu vi có cộng cạnh ở giữa đó không?",
+    "lesson_id": "ontap-lt.C6.L1",
+    "anchor": "c6-l1-s4",
+    "note": "Mục kiến thức về đường biên của hình ghép."
+  },
+  {
+    "id": "OT31",
+    "query": "Hai hình chữ nhật có cùng chu vi thì có chắc diện tích bằng nhau không?",
+    "lesson_id": "ontap-lt.C6.L1",
+    "anchor": "c6-l1-s5",
+    "note": "Mục về mối quan hệ chu vi và diện tích."
+  },
+  {
+    "id": "OT32",
+    "query": "Biết góc ở tâm và bán kính rồi thì em tính độ dài cung của hình quạt thế nào?",
+    "lesson_id": "ontap-lt.C6.L1",
+    "anchor": "c6-l1-s9",
+    "note": "Bảng công thức độ dài cung và diện tích hình quạt."
+  },
+  {
+    "id": "OT33",
+    "query": "Nhìn một hình khai triển thì làm sao biết những cạnh nào sẽ gặp nhau khi gấp ạ?",
+    "lesson_id": "ontap-lt.C6.L2",
+    "anchor": "c6-l2-s3",
+    "note": "Mục hình khai triển giải thích các cạnh và đỉnh tương ứng."
+  },
+  {
+    "id": "OT34",
+    "query": "Diện tích toàn phần của hình trụ gồm những phần nào, có tính cả hai đáy không ạ?",
+    "lesson_id": "ontap-lt.C6.L3",
+    "anchor": "c6-l3-s2",
+    "note": "Bảng công thức diện tích toàn phần của hình trụ."
+  },
+  {
+    "id": "OT35",
+    "query": "Đổi từ mét khối sang xăng-ti-mét khối thì em nhân bao nhiêu, sao khác đổi mét sang xăng-ti-mét?",
+    "lesson_id": "ontap-lt.C6.L3",
+    "anchor": "c6-l3-s8",
+    "note": "Bảng đơn vị đo và lỗi thường gặp khi đổi đơn vị thể tích."
+  },
+  {
+    "id": "OT36",
+    "query": "Tên môn thể thao yêu thích với chiều cao của các bạn thuộc hai loại dữ liệu nào?",
+    "lesson_id": "ontap-lt.C7.L1",
+    "anchor": "c7-l1-s2",
+    "note": "Bảng phân loại dữ liệu định tính và định lượng."
+  },
+  {
+    "id": "OT37",
+    "query": "Lập bảng tần số gộp nhóm thì khoảng lớp liền nhau có được chồng lên nhau không?",
+    "lesson_id": "ontap-lt.C7.L2",
+    "anchor": "c7-l2-s3",
+    "note": "Quy tắc chia khoảng lớp cho bảng tần số gộp nhóm."
+  },
+  {
+    "id": "OT38",
+    "query": "Muốn so sánh hai nhóm điểm trên cùng một biểu đồ thân lá kép thì đặt lá hai nhóm ra sao?",
+    "lesson_id": "ontap-lt.C7.L2",
+    "anchor": "c7-l2-s7",
+    "note": "Mục biểu đồ thân – lá kép dùng chung phần thân."
+  },
+  {
+    "id": "OT39",
+    "query": "Vẽ biểu đồ hình quạt tròn thì từ tỉ lệ của một nhóm em tính góc ở tâm thế nào?",
+    "lesson_id": "ontap-lt.C7.L3",
+    "anchor": "c7-l3-s7",
+    "note": "Công thức đổi tỉ lệ ra góc ở tâm."
+  },
+  {
+    "id": "OT40",
+    "query": "Muốn nhìn xem nhiệt độ tăng giảm thế nào theo thời gian thì dùng biểu đồ gì ạ?",
+    "lesson_id": "ontap-lt.C7.L3",
+    "anchor": "c7-l3-s9",
+    "note": "Mục biểu đồ đoạn thẳng nói về xu hướng theo thời gian."
+  }
+]

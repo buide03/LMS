@@ -98,6 +98,7 @@ def test_chunk_lesson_pack_produces_theory_example_and_solution_chunks() -> None
             solution_md="Ta có $\\frac{5}{6} = 0,8(3)$.",
             kc_codes=["G7.C2.L5.K2"],
             quiz_cmids=[345],
+            difficulty="hard",
             approval=SolutionApproval(
                 answer_source="book_solution",
                 answer_checked=False,
@@ -125,13 +126,121 @@ def test_chunk_lesson_pack_produces_theory_example_and_solution_chunks() -> None
     assert examples[0].answer_bearing is False
     assert examples[0].question_id == "toan7-t1.C2.L5.EX1"
     assert examples[0].metadata["difficulty"] == "easy"
-    assert "Ví dụ (toan7-t1.C2.L5.EX1)" in examples[0].content_md
+    assert examples[0].metadata["question_id"] == examples[0].question_id
+    assert examples[0].content_md.startswith("**Ví dụ 1**\n")
+    assert examples[0].question_id not in examples[0].content_md
 
     assert len(sol_chunks) == 1
     assert sol_chunks[0].answer_bearing is True
     assert sol_chunks[0].question_id == "toan7-t1.C2.L5.Q001"
     assert sol_chunks[0].metadata["quiz_cmids"] == [345]
     assert sol_chunks[0].metadata["answer_bearing"] is True
+    assert sol_chunks[0].metadata["anchor"] == "c2-l5-s2"
+    assert sol_chunks[0].metadata["section_title"] == pack.sections[1].title
+    assert sol_chunks[0].metadata["difficulty"] == "hard"
+
+
+def test_worked_example_keeps_printed_label_or_uses_pack_position() -> None:
+    pack = _sample_pack()
+    first = pack.worked_examples[0].model_copy(update={"label": "Ví dụ 2"})
+    second = first.model_copy(update={"question_id": "example-two", "label": None})
+    third = first.model_copy(update={"question_id": "example-three", "label": "Ví dụ"})
+    pack.worked_examples = [first, second, third]
+    examples = [
+        chunk
+        for chunk in chunk_lesson_pack(pack, course_id=1)
+        if chunk.source_type == "worked_example"
+    ]
+    assert [chunk.content_md.splitlines()[0] for chunk in examples] == [
+        "**Ví dụ 2**",
+        "**Ví dụ 2**",
+        "**Ví dụ 3**",
+    ]
+    assert all(
+        chunk.metadata["question_id"] not in chunk.content_md for chunk in examples
+    )
+
+
+@pytest.mark.parametrize(
+    ("anchor", "kc_codes", "expected"),
+    [
+        ("one", ["K1", "K2"], "one"),
+        (None, ["K1", "K2"], "two"),
+        (None, ["K1"], "one"),
+        (None, ["other"], None),
+        ("unknown", ["K1"], "unknown"),
+    ],
+)
+def test_solution_section_uses_anchor_then_largest_kc_overlap(
+    anchor, kc_codes, expected
+):
+    pack = _sample_pack(
+        sections=[
+            LessonPackSection(
+                anchor="one", title="Một", content_md="Mục một", kc_codes=["K1", "K1"]
+            ),
+            LessonPackSection(
+                anchor="two",
+                title="Hai (trang 12)",
+                content_md="Mục hai",
+                kc_codes=["K1", "K2"],
+            ),
+        ]
+    )
+    solution = SolutionItem(
+        question_id="Q1",
+        solution_md="Lời giải (Trang 3-4)",
+        kc_codes=kc_codes,
+        anchor=anchor,
+        approval=SolutionApproval(
+            answer_source="book_solution", answer_checked=False, cross_check_agree=None
+        ),
+    )
+    chunks = chunk_lesson_pack(pack, course_id=1, solutions=[solution])
+    assert chunks[-1].metadata["anchor"] == expected
+    assert chunks[-1].metadata["section_title"] == {"one": "Một", "two": "Hai"}.get(
+        expected
+    )
+    assert chunks[-1].content_md == "Lời giải"
+
+
+@pytest.mark.parametrize(
+    "suffix", ["(trang 12)", "(trang 145–147)", "(Trang 3-4)", "(tr. 9)", "(chú ý)"]
+)
+def test_page_references_are_removed_from_theory_headings_and_content(suffix):
+    section = LessonPackSection(
+        anchor="one",
+        title=f"Mục ôn tập {suffix}",
+        content_md=f"Kiến thức {suffix}\n\nĐịnh nghĩa.",
+    )
+    (chunk,) = chunk_lesson_pack(
+        _sample_pack(sections=[section], worked_examples=[]), course_id=1
+    )
+    kept = " (chú ý)" if suffix == "(chú ý)" else ""
+    assert chunk.metadata["section_title"] == f"Mục ôn tập{kept}"
+    assert chunk.content_md == f"### Mục ôn tập{kept}\n\nKiến thức{kept}\n\nĐịnh nghĩa."
+
+
+@pytest.mark.parametrize("target_tokens", [30, 400])
+def test_markdown_table_is_never_split_even_during_overlap(target_tokens):
+    rows = ["| A | B | C |", "|---|---|---|"] + [
+        f"| Dòng {i}a | Dòng {i}b | Dòng {i}c |" for i in range(18)
+    ]
+    table = "\n".join(rows)
+    before = "Mở đầu. " * 70
+    after = "Kết luận. " * 50
+    # A table can appear immediately after a line of prose.
+    parts = split_section_text(
+        f"{before.strip()}\n{table}\n\n{after}", target_tokens=target_tokens
+    )
+    with_table = [part for part in parts if "|" in part]
+    assert with_table
+    assert all(
+        [line for line in part.splitlines() if line.startswith("|")] == rows
+        for part in with_table
+    )
+    if estimate_tokens(table) > target_tokens:
+        assert with_table == [table]
 
 
 def test_long_section_splits_near_400_tokens_with_15_percent_overlap() -> None:

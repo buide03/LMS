@@ -34,7 +34,7 @@ _ATTRS = {
     "total_input_tokens cache_read_tokens cache_creation_input_tokens "
     "cache_creation_long_ttl_input_tokens reasoning_tokens cost_usd_est llm_usage_id",
     "rag.retrieve": "scope source_types top_k vector_candidates fts_candidates "
-    "excluded_answer_bearing excluded_scope returned",
+    "excluded_answer_bearing excluded_scope deduplicated returned",
     **dict.fromkeys(
         ("rag.embed", "rag.vector", "rag.fts", "rag.rrf", "rag.rerank"),
         "n_in n_out model_loaded",
