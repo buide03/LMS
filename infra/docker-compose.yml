@@ -24,6 +24,42 @@ services:
       timeout: 3s
       retries: 12
 
+  phoenix-db-init:
+    profiles: [observability]
+    image: pgvector/pgvector:pg16
+    environment:
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PHOENIX_POSTGRES_PASSWORD: ${PHOENIX_POSTGRES_PASSWORD:-example-local-phoenix-password}
+    volumes:
+      - ./postgres/phoenix.sql:/phoenix.sql:ro
+    command: [psql, -Xq, -v, ON_ERROR_STOP=1, -h, postgres, -d, postgres, -f, /phoenix.sql]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  phoenix:
+    profiles: [observability]
+    image: arizephoenix/phoenix:version-22.1.0-nonroot
+    environment:
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "30"
+      PHOENIX_POSTGRES_HOST: postgres
+      PHOENIX_POSTGRES_USER: lms_phoenix
+      PHOENIX_POSTGRES_PASSWORD: ${PHOENIX_POSTGRES_PASSWORD:-example-local-phoenix-password}
+      PHOENIX_POSTGRES_DB: phoenix
+    ports:
+      - "127.0.0.1:6006:6006"
+    healthcheck:
+      test: [CMD, /usr/bin/python3, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:6006/readyz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      phoenix-db-init:
+        condition: service_completed_successfully
+
   moodle:
     build:
       context: ./moodle
@@ -94,6 +130,8 @@ services:
       TRACE_ENABLED: ${TRACE_ENABLED:-true}
       TRACE_SAMPLE_RATE: ${TRACE_SAMPLE_RATE:-1.0}
       TRACE_CAPTURE_CONTENT: ${TRACE_CAPTURE_CONTENT:-false}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      PHOENIX_API_KEY: ${PHOENIX_API_KEY:-}
       TRACE_GUARD_FAIL_CLOSED_THRESHOLD: ${TRACE_GUARD_FAIL_CLOSED_THRESHOLD:-3}
       TRACE_GUARD_FALLBACK_MULTIPLIER: ${TRACE_GUARD_FALLBACK_MULTIPLIER:-2.0}
       TRACE_GUARD_FALLBACK_MIN_INCREASE: ${TRACE_GUARD_FALLBACK_MIN_INCREASE:-0.05}

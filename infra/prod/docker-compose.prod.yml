@@ -81,6 +81,57 @@ services:
       timeout: 3s
       retries: 12
 
+  phoenix-db-init:
+    image: pgvector/pgvector:pg16
+    restart: "no"
+    environment:
+      PGUSER: ${POSTGRES_USER:-lms}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      PHOENIX_POSTGRES_PASSWORD: ${PHOENIX_POSTGRES_PASSWORD:-}
+    volumes:
+      - ../postgres/phoenix.sql:/phoenix.sql:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        : "$${PHOENIX_POSTGRES_PASSWORD:?Run LMS bootstrap first}"
+        test "$$PHOENIX_POSTGRES_PASSWORD" != example-replaced-by-bootstrap
+        exec psql -Xq -v ON_ERROR_STOP=1 -h postgres -d postgres -f /phoenix.sql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  phoenix:
+    <<: *runtime
+    image: arizephoenix/phoenix:version-22.1.0-nonroot
+    cpus: 1.0
+    mem_limit: 1g
+    environment:
+      PHOENIX_ENABLE_AUTH: "true"
+      PHOENIX_SECRET: ${PHOENIX_SECRET:-}
+      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD:-}
+      PHOENIX_ENABLE_STRONG_PASSWORD_POLICY: "true"
+      PHOENIX_USE_SECURE_COOKIES: "true"
+      PHOENIX_COOKIES_PATH: /phoenix
+      PHOENIX_CSRF_TRUSTED_ORIGINS: https://${LMS_DOMAIN:?Set LMS_DOMAIN in .env}
+      PHOENIX_HOST_ROOT_PATH: /phoenix
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+      PHOENIX_ENABLE_MCP_SERVER: "false"
+      PHOENIX_ENABLE_OAUTH2_AUTHORIZATION_SERVER: "false"
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: "30"
+      PHOENIX_POSTGRES_HOST: postgres
+      PHOENIX_POSTGRES_USER: lms_phoenix
+      PHOENIX_POSTGRES_PASSWORD: ${PHOENIX_POSTGRES_PASSWORD:-}
+      PHOENIX_POSTGRES_DB: phoenix
+    healthcheck:
+      test: [CMD, /usr/bin/python3, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:6006/readyz', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      phoenix-db-init:
+        condition: service_completed_successfully
+
   moodle:
     <<: *moodle
     cpus: 2.0
@@ -153,6 +204,8 @@ services:
       TRACE_ENABLED: ${TRACE_ENABLED:-true}
       TRACE_SAMPLE_RATE: ${TRACE_SAMPLE_RATE:-1.0}
       TRACE_CAPTURE_CONTENT: ${TRACE_CAPTURE_CONTENT:-false}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:-}
+      PHOENIX_API_KEY: ${PHOENIX_API_KEY:-}
       TRACE_GUARD_FAIL_CLOSED_THRESHOLD: ${TRACE_GUARD_FAIL_CLOSED_THRESHOLD:-3}
       TRACE_GUARD_FALLBACK_MULTIPLIER: ${TRACE_GUARD_FALLBACK_MULTIPLIER:-2.0}
       TRACE_GUARD_FALLBACK_MIN_INCREASE: ${TRACE_GUARD_FALLBACK_MIN_INCREASE:-0.05}

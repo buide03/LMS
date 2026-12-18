@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)
     trace_capture_content: bool = False
+    otel_exporter_otlp_traces_endpoint: str = ""
+    phoenix_api_key: SecretStr | None = None
     trace_guard_fail_closed_threshold: int = Field(3, ge=0)
     trace_guard_fallback_multiplier: float = Field(2.0, gt=1, allow_inf_nan=False)
     trace_guard_fallback_min_increase: float = Field(0.05, gt=0, le=1)

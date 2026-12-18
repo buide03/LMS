@@ -249,6 +249,7 @@ def write_session(session_id: str, directory: Path) -> bool:
                     courseid=counts["courseid"],
                 )
                 trace.finish()
+                audit.export_trace()
                 # Keep the session record if its optional span data cannot be saved.
                 try:
                     with db.begin_nested():

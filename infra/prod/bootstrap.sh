@@ -133,4 +133,7 @@ systemctl daemon-reload
 instance=$(systemd-escape --path "$PWD")
 systemctl enable --now "lms-backup@$instance.timer"
 systemctl enable --now "lms-guard-alerts@$instance.timer"
+if ! timeout 180s bash infra/prod/compose.sh up -d --wait --wait-timeout 90 phoenix; then
+    printf '%s\n' 'Phoenix chưa khởi động được. LMS vẫn hoạt động. Kiểm tra log phoenix và phoenix-db-init.' >&2
+fi
 printf 'Đã triển khai khoá Moodle ID %s. Kiểm tra HTTPS trước khi cấp tài khoản.\n' "$course_id"

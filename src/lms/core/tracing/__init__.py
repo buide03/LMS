@@ -114,6 +114,7 @@ class Trace:
     collect_spans: bool = True
     spans: list["Span"] = field(default_factory=list, init=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
+    _otlp_enqueued: bool = field(default=False, init=False, repr=False)
 
     def add_kcs(self, codes: Iterable[str]) -> None:
         self.kc_codes.update(

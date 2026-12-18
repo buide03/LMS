@@ -76,6 +76,16 @@ def test_init_env_from_template_is_private_and_silent(tmp_path, monkeypatch, cap
         rb"^MOODLE_ADMIN_PASSWORD=Aa7![a-f0-9]{64}$", original, re.MULTILINE
     )
     assert re.search(rb"^AITUTOR_JWT_SECRET=[a-f0-9]{64}$", original, re.MULTILINE)
+    assert re.search(rb"^PHOENIX_SECRET=a7[a-f0-9]{64}$", original, re.MULTILINE)
+    assert re.search(
+        rb"^PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD=Aa7![a-f0-9]{64}$",
+        original,
+        re.MULTILINE,
+    )
+    assert re.search(
+        rb"^PHOENIX_POSTGRES_PASSWORD=[a-f0-9]{64}$", original, re.MULTILINE
+    )
+    assert b"example-replaced-by-bootstrap" not in original
     assert b"DEMO_STUDENT_PASSWORD" not in original
     assert b"OPENAI_API_KEY=\n" in original
     assert capsys.readouterr() == ("", "")
@@ -89,11 +99,13 @@ def test_env_keeps_operator_secrets_and_only_fills_blanks(tmp_path):
         + b'MOODLE_ADMIN_PASSWORD="" # generate\r\n'
         + b"AITUTOR_JWT_SECRET=keep-jwt\r\nOPENAI_API_KEY=keep-openai\r\n"
         + b"SMTP_PASSWORD='keep $smtp # password'\r\nMOODLE_WS_TOKEN='keep-token'\r\n"
+        + b"PHOENIX_SECRET=keep-phoenix\r\n"
     )
     prepare_env(path, tmp_path / "unused")
     contents = path.read_text(encoding="utf-8")
     assert "export POSTGRES_PASSWORD='keep # password' # comment\n" in contents
     assert "AITUTOR_JWT_SECRET=keep-jwt\n" in contents
+    assert "PHOENIX_SECRET=keep-phoenix\n" in contents
     assert "OPENAI_API_KEY=keep-openai\n" in contents
     assert "SMTP_PASSWORD='keep $smtp # password'\n" in contents
     assert re.search(
@@ -213,7 +225,10 @@ def test_production_service_exposure_and_internal_urls():
         for name, service in services.items()
         if "ports" in service
     } == {"caddy": ["80:80", "443:443"]}
-    for service in services.values():
+    assert services["phoenix-db-init"]["restart"] == "no"
+    for name, service in services.items():
+        if name == "phoenix-db-init":
+            continue
         assert service["restart"] == "unless-stopped"
         assert {"cpus", "mem_limit", "healthcheck", "logging"} <= service.keys()
         assert "network_mode" not in service

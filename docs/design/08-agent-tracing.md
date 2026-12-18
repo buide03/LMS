@@ -162,17 +162,25 @@ Quy tắc:
 
 ### 9.2 Xuất và xem: OpenTelemetry tới Arize Phoenix tự host
 - `lms.core.tracing` thêm **exporter OTLP**, ánh xạ span sang quy ước **OpenInference**:
-  - `llm.call` → `LLM` (model, token, `reasoning` summary);
+  - `llm.call` → `LLM` (model, provider, token, chi phí ước tính và tóm tắt suy luận khi cho phép ghi nội dung);
   - `tool.*` → `TOOL`;
   - `rag.retrieve` → `RETRIEVER` (documents);
   - `rag.rerank` → `RERANKER`;
-  - guard → `GUARDRAIL`;
-  - judge → `EVALUATOR`;
-  - lượt → `AGENT`.
-- **Arize Phoenix** chạy tự host trên VPS (container riêng, backend Postgres), nằm sau Caddy có xác thực và chỉ mở cho admin. Phiên bản image ghim cố định sau khi đọc tài liệu chính thức.
+  - `input_guard`, `output_guard`, `citation_check`, `leak_judge` → `GUARDRAIL`;
+  - lượt → `AGENT`, có `session.id` khi đã xác thực và `user.id` băm HMAC-SHA256. Trace ID trên Phoenix là UUID của lượt ở Postgres dưới dạng 32 ký tự hex.
+- `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` để trống mặc định. Đặt URL OTLP/HTTP đầy đủ `http://phoenix:6006/v1/traces` cho agent trong Compose. CLI hoặc worker ghi trace agent có thể dùng cùng biến. `PHOENIX_API_KEY` cung cấp bearer token khi Phoenix bật xác thực.
+- `TRACE_CAPTURE_CONTENT=true` cho phép xuất nội dung đã redact và giới hạn theo §9.1. Document chỉ lấy từ payload retrieval đã kiểm soát của lượt. Chunk `answer_bearing` chỉ có ID. Khi capture tắt hoặc khi `protect_content` bật, Phoenix chỉ nhận metadata đã cho phép.
+- **Arize Phoenix** chạy container riêng, dùng database `phoenix` trên Postgres sẵn có. Production truy cập UI qua `/phoenix/` trên Caddy và đăng nhập Phoenix. Cả OTLP/HTTP và gRPC dùng mạng nội bộ của Compose.
 - **Không** dùng dịch vụ SaaS bên ngoài, vì đây là dữ liệu học sinh vị thành niên.
-- Langfuse tự host là phương án thay thế; nặng hơn vì cần ClickHouse.
-- Exporter chạy bất đồng bộ, có batch, bỏ qua khi Phoenix lỗi. Trace **luôn** được ghi vào Postgres (nguồn sự thật); Phoenix chỉ để xem.
+- Exporter gửi batch qua hàng đợi có giới hạn với timeout 1 giây. Khi Phoenix lỗi hoặc hàng đợi đầy, có thể mất span trên Phoenix. Trace trong Postgres là nguồn sự thật.
+
+Để xem trên máy local, đặt `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://phoenix:6006/v1/traces` trong `.env`, rồi chạy lệnh sau từ thư mục gốc repo.
+
+```sh
+docker compose --env-file .env -f infra/docker-compose.yml --profile observability up -d --build --wait
+```
+
+Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor. Profile `observability` chạy Phoenix và bước tạo database. Phoenix nghe trên loopback của máy local.
 
 ### 9.3 Theo dõi đánh giá (evaluation)
 - **Offline (CI/trước release):** `make eval` đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix. Có so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).

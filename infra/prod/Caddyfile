@@ -31,6 +31,14 @@
 		reverse_proxy agent:8000
 	}
 
+	redir /phoenix /phoenix/ 308
+	handle /phoenix/v1/traces* {
+		respond 404
+	}
+	handle_path /phoenix/* {
+		reverse_proxy phoenix:6006
+	}
+
 	handle {
 		reverse_proxy moodle:80
 	}

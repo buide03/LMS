@@ -14,6 +14,7 @@ DOMAIN = re.compile(
     r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 )
 EMPTY_VALUE = re.compile(r"(?:''|\"\")?(?:\s*#.*)?")
+PHOENIX_PLACEHOLDER = "example-replaced-by-bootstrap"
 
 
 def has_value(path: Path, key: str) -> bool:
@@ -22,7 +23,9 @@ def has_value(path: Path, key: str) -> bool:
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         if (match := ENV_ASSIGNMENT.fullmatch(line)) and match[1] == key:
             value = match[2].strip()
-    return EMPTY_VALUE.fullmatch(value) is None
+    return EMPTY_VALUE.fullmatch(value) is None and not (
+        key.startswith("PHOENIX_") and value == PHOENIX_PLACEHOLDER
+    )
 
 
 def prepare_env(path: Path, template: Path) -> None:
@@ -31,9 +34,20 @@ def prepare_env(path: Path, template: Path) -> None:
         replace_file(path, template.read_bytes())
     path.chmod(0o600)
     updates = {}
-    for key in ("POSTGRES_PASSWORD", "MOODLE_ADMIN_PASSWORD", "AITUTOR_JWT_SECRET"):
+    for key in (
+        "POSTGRES_PASSWORD",
+        "MOODLE_ADMIN_PASSWORD",
+        "AITUTOR_JWT_SECRET",
+        "PHOENIX_SECRET",
+        "PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD",
+        "PHOENIX_POSTGRES_PASSWORD",
+    ):
         if not has_value(path, key):
-            prefix = "Aa7!" if key == "MOODLE_ADMIN_PASSWORD" else ""
+            prefix = {
+                "MOODLE_ADMIN_PASSWORD": "Aa7!",
+                "PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD": "Aa7!",
+                "PHOENIX_SECRET": "a7",
+            }.get(key, "")
             updates[key] = prefix + secrets.token_hex(32)
     if updates:
         update_env(path, updates)
