@@ -66,6 +66,7 @@ _TOOLS = frozenset(
         "get_lesson_section",
         "find_lesson_refs_for_kc",
         "get_attempt_detail",
+        "get_practice_problem",
         "get_student_mastery",
         "recall_student_memory",
         "save_student_memory",

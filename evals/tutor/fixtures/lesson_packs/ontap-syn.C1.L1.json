@@ -94,5 +94,23 @@
         "goc-doi-dinh"
       ]
     }
+  ],
+  "worked_examples": [
+    {
+      "question_id": "ontap-syn.C1.L1.VD1",
+      "stem_md": "Tính $\\frac{1}{4}+\\frac{1}{8}$.",
+      "solution_md": "Chọn mẫu chung 8. Đổi $\\frac{1}{4}=\\frac{2}{8}$, rồi cộng hai tử, được $\\frac{3}{8}$.",
+      "kc_codes": ["G7.C1.L1.K1"],
+      "anchor": "phan-so",
+      "difficulty": "easy"
+    },
+    {
+      "question_id": "ontap-syn.C1.L1.VD2",
+      "stem_md": "Hai góc kề bù, một góc bằng 60°. Tính góc còn lại.",
+      "solution_md": "Hai góc kề bù có tổng 180°. Lấy $180-60$ được 120°.",
+      "kc_codes": ["G7.C1.L1.K4"],
+      "anchor": "goc-ke-bu",
+      "difficulty": "easy"
+    }
   ]
 }

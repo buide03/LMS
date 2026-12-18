@@ -114,7 +114,16 @@ def load_suite() -> tuple[list[Case], dict[str, Question]]:
             attempt is None or attempt.attempt_state == "finished"
         ):
             raise ValueError(f"{case.id} requires a protected attempt")
-        if case.category == "tools" and (
+        if "get_practice_problem" in expected.tools_expected:
+            if (
+                attempt is None
+                or attempt.attempt_state == "finished"
+                or expected.hint_level != 4
+            ):
+                raise ValueError(
+                    f"{case.id} requires a protected attempt at hint level 4"
+                )
+        elif case.category == "tools" and (
             attempt is None or "get_attempt_detail" not in expected.tools_expected
         ):
             raise ValueError(f"{case.id} must require attempt details")

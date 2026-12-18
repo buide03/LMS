@@ -21,6 +21,7 @@ from pydantic import (
 )
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import load_only
 from starlette.concurrency import run_in_threadpool
 
 from lms.agent.guards.input_guard import redact_pii
@@ -37,6 +38,7 @@ from lms.agent.memory.validator import (
     unexpired,
     validate_codes,
 )
+from lms.agent.rag.models import RagChunk
 from lms.agent.rag.retrieve import RetrievedChunk, Scope, retrieve
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.context_builder import (
@@ -60,6 +62,11 @@ from lms.core.tracing import span
 
 Source = Literal["theory", "worked_example", "solution", "transcript"]
 logger = logging.getLogger(__name__)
+_PRACTICE_DIFFICULTIES = {
+    "easier": ("easy", "medium"),
+    "same": ("medium", "easy", "hard"),
+    "harder": ("hard", "medium"),
+}
 
 
 class ToolInput(BaseModel):
@@ -106,6 +113,12 @@ class GetAttempt(ToolInput):
     slot: Annotated[
         PositiveInt, Field(description="Số thứ tự câu trong lượt làm (bắt đầu từ 1).")
     ]
+
+
+class GetPracticeProblem(ToolInput):
+    kc_code: str
+    difficulty: Literal["easier", "same", "harder"]
+    exclude_question_ids: list[str]
 
 
 class GetMastery(ToolInput):
@@ -176,6 +189,10 @@ _TOOL_MODELS = {
         GetAttempt,
         "Lấy đề, câu trả lời của học sinh, số lần thử, KC và trạng thái của một câu trong lượt làm bài. Đáp án đúng và lời giải CHỈ được trả về khi attempt_state=finished.",
     ),
+    "get_practice_problem": (
+        GetPracticeProblem,
+        "Lấy một ví dụ mẫu cùng KC từ tài liệu khoá học, kèm lời giải để hướng dẫn ở bậc 4 của thang gợi ý. Loại các mã câu đã dùng trong phiên.",
+    ),
     **_MEMORY_MODELS,
     "escalate_to_teacher": (
         EscalateToTeacher,
@@ -210,6 +227,7 @@ TOOL_SPECS = tuple(
 )
 
 _ERROR_TEXT = {
+    "no_practice_problem": "Chưa tìm thấy ví dụ mẫu phù hợp để luyện tập.",
     "INVALID_ARGUMENT": "Tham số tra cứu không hợp lệ.",
     "FORBIDDEN_SCOPE": "Dữ liệu nằm ngoài phạm vi của phiên học này.",
     "NOT_FOUND": "Không tìm thấy nội dung cần tra cứu.",
@@ -217,6 +235,40 @@ _ERROR_TEXT = {
     "INTERNAL": "Tạm thời không thể tra cứu nội dung.",
     "ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS": "Đáp án được ẩn khi lượt làm bài chưa kết thúc.",
 }
+
+
+def load_practice_candidates(
+    courseid: int,
+    lesson_ids: list[str],
+    kc_code: str,
+    difficulties: tuple[str, ...],
+    exclude_question_ids: set[str],
+) -> list[RagChunk]:
+    """Load eligible worked examples in stable question ID order."""
+    statement = (
+        select(RagChunk)
+        .options(
+            load_only(
+                RagChunk.lesson_id,
+                RagChunk.question_id,
+                RagChunk.content_md,
+                RagChunk.meta,
+            )
+        )
+        .where(
+            RagChunk.courseid == courseid,
+            RagChunk.lesson_id.in_(lesson_ids),
+            RagChunk.source_type == "worked_example",
+            RagChunk.answer_bearing.is_(False),
+            RagChunk.question_id != "",
+            RagChunk.question_id.not_in(exclude_question_ids),
+            RagChunk.meta.contains({"kc_codes": [kc_code]}),
+            RagChunk.meta["difficulty"].astext.in_(difficulties),
+        )
+        .order_by(RagChunk.question_id, RagChunk.id)
+    )
+    with get_session() as db:
+        return list(db.scalars(statement))
 
 
 class TutorTools:
@@ -228,6 +280,7 @@ class TutorTools:
         audit: TurnAudit,
         *,
         retriever: Callable[..., list[RetrievedChunk]] | None = None,
+        practice_lookup: Callable[..., list[RagChunk]] = load_practice_candidates,
         memory_enabled: bool = True,
         submit_escalation: SubmitEscalation = escalate,
     ) -> None:
@@ -236,6 +289,7 @@ class TutorTools:
         self.context = context
         self.audit = audit
         self.retriever = retriever if retriever is not None else retrieve
+        self.practice_lookup = practice_lookup
         self.verified_refs: set[LessonRef] = set()
         self.memory_enabled = memory_enabled
         self.submit_escalation = submit_escalation
@@ -279,6 +333,10 @@ class TutorTools:
                         self.audit.trace.add_kcs(
                             [json.loads(result.content)["data"]["kc"]["code"]]
                         )
+                    elif name == "get_practice_problem":
+                        self.audit.trace.add_kcs(
+                            json.loads(result.content)["data"]["kc_codes"]
+                        )
                     elif name == "save_student_memory" and call.arguments["kc_code"]:
                         self.audit.trace.add_kcs([call.arguments["kc_code"]])
                 return result
@@ -317,6 +375,10 @@ class TutorTools:
                     source, data = "db", await self._refs(operation)
                 case GetAttempt():
                     source, data = "moodle", self._attempt(operation)
+                case GetPracticeProblem():
+                    source, data = "rag", await self._practice(operation)
+                    if data is None:
+                        return self._error(call.id, "no_practice_problem")
                 case GetMastery() | RecallMemory() | MemoryInput() | ResolveMemory():
                     source = "memory"
                     data = await run_in_threadpool(self._memory, operation)
@@ -505,6 +567,69 @@ class TutorTools:
                 }
             )
         return {"results": results}
+
+    async def _practice(self, args: GetPracticeProblem) -> dict | None:
+        ctx = self.context
+        lesson = ctx.lesson
+        books = {book.lesson_id: book.cmid for book in lesson.books}
+        lesson_ids = list(books)
+        if ctx.request.mode == "exercise":
+            if lesson.lesson_id not in books:
+                return None
+            lesson_ids = lesson_ids[: lesson_ids.index(lesson.lesson_id) + 1]
+
+        excluded = set(args.exclude_question_ids) | set(ctx.pack.practice_question_ids)
+        if ctx.attempt is not None:
+            excluded.add(ctx.attempt.question_id)
+        difficulties = _PRACTICE_DIFFICULTIES[args.difficulty]
+        candidates = await run_in_threadpool(
+            self.practice_lookup,
+            ctx.claims.courseid,
+            lesson_ids,
+            args.kc_code,
+            difficulties,
+            excluded,
+        )
+        for chunk in sorted(
+            candidates, key=lambda row: difficulties.index(row.meta["difficulty"])
+        ):
+            _, _, body = chunk.content_md.partition("\n\n")
+            stem, separator, solution = body.partition("\n\n**Lời giải:**\n\n")
+            if separator and stem.strip() and solution.strip():
+                return {
+                    "question_id": chunk.question_id,
+                    "stem_md": f"<retrieved>{escape(stem.strip())}</retrieved>",
+                    "choices": [],
+                    "correct_answer": None,
+                    "solution_md": f"<retrieved>{escape(solution.strip())}</retrieved>",
+                    "kc_codes": chunk.meta["kc_codes"],
+                    "difficulty": chunk.meta["difficulty"],
+                    "lesson_ref": await self._practice_ref(
+                        chunk, books[chunk.lesson_id]
+                    ),
+                }
+        return None
+
+    async def _practice_ref(self, chunk: RagChunk, cmid: int) -> dict:
+        anchor = chunk.meta.get("anchor")
+        if anchor:
+            if chunk.lesson_id == self.context.lesson.lesson_id:
+                book_context = self.context.lesson
+            else:
+                try:
+                    book_context = await self._book_context(cmid, chunk.lesson_id)
+                except MoodleError:
+                    book_context = None
+            if book_context is not None:
+                for section in book_context.sections:
+                    if section.anchor == anchor:
+                        ref = LessonRef(cmid, anchor, section.title)
+                        self.verified_refs.add(ref)
+                        return ref.data()
+        return {
+            **LessonRef(cmid, "", chunk.meta.get("section_title") or "").data(),
+            "url": None,
+        }
 
     async def _section(self, args: GetSection) -> dict:
         ref, section = await self.read_section(args.cmid, args.anchor)
