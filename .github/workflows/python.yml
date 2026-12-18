@@ -12,7 +12,22 @@ jobs:
   lint-and-test:
     name: Python lint and test
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+        env:
+          POSTGRES_USER: lms
+          POSTGRES_PASSWORD: testonly
+          POSTGRES_DB: lms
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U lms -d lms"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,4 +55,16 @@ jobs:
         run: make lint
 
       - name: Test
+        env:
+          PYTEST_ADDOPTS: '-m "not db and not live"'
         run: make test
+
+      - name: Enable PostgreSQL extensions
+        run: >-
+          docker exec "${{ job.services.postgres.id }}" psql -v ON_ERROR_STOP=1 -U lms -d lms
+          -c 'CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS unaccent;'
+
+      - name: PostgreSQL tests
+        env:
+          DATABASE_URL: postgresql://lms:testonly@127.0.0.1:${{ job.services.postgres.ports[5432] }}/lms
+        run: uv run --locked pytest -v -rs -m "db and not live"

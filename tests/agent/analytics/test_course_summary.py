@@ -9,8 +9,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import JSON, DateTime, create_engine
-from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -18,35 +16,27 @@ from sqlalchemy.pool import StaticPool
 from lms.agent.analytics import course_summary
 from lms.agent.main import app
 from lms.agent.memory.models import KcMastery, StudentMemory, TutorSession
-from lms.agent.rag.models import Vector
 from lms.core.config import Settings, get_settings
-from lms.core.db import SCHEMA, Base
+from lms.core.db import Base
 from lms.core.models import AgentTrace
-from tests.agent.analytics.conftest import SQLiteTimestamp
+from tests.agent.analytics.conftest import sqlite_test_engine
 
 SECRET = "course-report-test-secret"
 NOW = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def report_db(monkeypatch):
+def report_db():
     tables = [
         AgentTrace.__table__,
         KcMastery.__table__,
         StudentMemory.__table__,
         TutorSession.__table__,
     ]
-    for table in tables:
-        for column in table.c:
-            if isinstance(column.type, DateTime):
-                monkeypatch.setattr(column, "type", SQLiteTimestamp())
-            elif isinstance(column.type, ARRAY | Vector):
-                monkeypatch.setattr(column, "type", JSON())
-    engine = create_engine(
-        "sqlite://",
+    engine = sqlite_test_engine(
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
-    ).execution_options(schema_translate_map={SCHEMA: None})
+    )
     try:
         with (
             engine.connect() as conn,

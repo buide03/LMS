@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import Engine, create_engine, delete, select, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from evals.rag import rag_eval
@@ -37,7 +33,6 @@ from lms.content.schemas import (
     SolutionItem,
     WorkedExample,
 )
-from lms.core.config import get_settings
 
 pytestmark = pytest.mark.db
 
@@ -45,56 +40,11 @@ TEST_COURSE_ID = 90023
 TEST_COURSE_DIR_ID = 90024
 
 
-def _alembic_config() -> Config:
-    root = Path(__file__).resolve().parents[3]
-    cfg = Config(str(root / "alembic.ini"))
-    cfg.set_main_option(
-        "script_location", str(root / "src" / "lms" / "core" / "migrations")
-    )
-    return cfg
-
-
-@pytest.fixture(scope="module")
-def pg_engine() -> Iterator[Engine]:
-    url = get_settings().sqlalchemy_url
-    engine = create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout": 2})
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except SQLAlchemyError as exc:
-        engine.dispose()
-        pytest.skip(f"PostgreSQL không khả dụng để chạy test @pytest.mark.db: {exc}")
-
-    command.upgrade(_alembic_config(), "head")
-    try:
-        yield engine
-    finally:
-        with engine.begin() as conn:
-            conn.execute(
-                delete(RagChunk).where(
-                    RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
-                )
-            )
-        engine.dispose()
-
-
 @pytest.fixture
-def clean_db(pg_engine: Engine) -> Iterator[Engine]:
-    with pg_engine.begin() as conn:
-        conn.execute(
-            delete(RagChunk).where(
-                RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
-            )
-        )
-    try:
-        yield pg_engine
-    finally:
-        with pg_engine.begin() as conn:
-            conn.execute(
-                delete(RagChunk).where(
-                    RagChunk.courseid.in_([TEST_COURSE_ID, TEST_COURSE_DIR_ID])
-                )
-            )
+def clean_db(scratch_engine: Engine, revisions, migrate_scratch) -> Engine:
+    with scratch_engine.begin() as conn:
+        migrate_scratch(conn, revisions.get_revision("20261208_03").module.upgrade)
+    return scratch_engine
 
 
 def _build_pack(
@@ -179,15 +129,18 @@ def _sample_solutions(lesson_id: str = "toan7-t1.C2.L5") -> list[SolutionItem]:
     ]
 
 
-def test_rag_chunk_indexes_and_constraints_exist(clean_db: Engine) -> None:
+def test_rag_chunk_indexes_and_constraints_exist(
+    clean_db: Engine, pg_schema: str
+) -> None:
     with Session(clean_db) as session:
         indexes = {
             row[0]: row[1]
             for row in session.execute(
                 text(
                     "SELECT indexname, indexdef FROM pg_indexes "
-                    "WHERE schemaname = 'aitutor' AND tablename = 'rag_chunk'"
-                )
+                    "WHERE schemaname = :schema AND tablename = 'rag_chunk'"
+                ),
+                {"schema": pg_schema},
             ).all()
         }
         constraints = {
@@ -197,8 +150,9 @@ def test_rag_chunk_indexes_and_constraints_exist(clean_db: Engine) -> None:
                     "SELECT conname FROM pg_constraint c "
                     "JOIN pg_class t ON c.conrelid = t.oid "
                     "JOIN pg_namespace n ON t.relnamespace = n.oid "
-                    "WHERE n.nspname = 'aitutor' AND t.relname = 'rag_chunk'"
-                )
+                    "WHERE n.nspname = :schema AND t.relname = 'rag_chunk'"
+                ),
+                {"schema": pg_schema},
             ).all()
         }
 
@@ -219,7 +173,9 @@ def test_rag_chunk_indexes_and_constraints_exist(clean_db: Engine) -> None:
         "Minh chua hieu cach tim uoc chung lon nhat cua hai so...",
     ],
 )
-def test_natural_vietnamese_question_matches_ingested_fts(clean_db: Engine, query: str):
+def test_natural_vietnamese_question_matches_ingested_fts(
+    clean_db: Engine, pg_schema: str, query: str
+):
     pack = _build_pack(
         sec1_md="Ước chung lớn nhất (ƯCLN) là ước lớn nhất trong các ước chung.",
         sec2_md="Số thập phân tuần hoàn có phần lặp lại.",
@@ -230,7 +186,7 @@ def test_natural_vietnamese_question_matches_ingested_fts(clean_db: Engine, quer
             text(
                 "SELECT tsv @@ to_tsquery('simple', 'uoc & chung'), "
                 "tsv @@ websearch_to_tsquery('simple', unaccent(:query)) "
-                "FROM aitutor.rag_chunk WHERE courseid = :courseid "
+                f"FROM {pg_schema}.rag_chunk WHERE courseid = :courseid "
                 "AND source_type = 'theory' AND metadata->>'anchor' = 'c2-l5-s1'"
             ),
             {"query": query, "courseid": TEST_COURSE_ID},
@@ -248,6 +204,7 @@ def test_natural_vietnamese_question_matches_ingested_fts(clean_db: Engine, quer
 
 def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
     clean_db: Engine,
+    pg_schema: str,
 ) -> None:
     pack = _build_pack()
     solutions = _sample_solutions()
@@ -290,7 +247,7 @@ def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
         # Verify FTS (unaccent + simple) and pgvector cosine distance query both work.
         fts_hits = session.execute(
             text(
-                "SELECT id FROM aitutor.rag_chunk "
+                f"SELECT id FROM {pg_schema}.rag_chunk "
                 "WHERE courseid = :cid "
                 "AND tsv @@ to_tsquery('simple', unaccent('thap & phan'))"
             ),
@@ -304,7 +261,7 @@ def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
         vec_hits = session.execute(
             text(
                 "SELECT id, (embedding <=> CAST(:qvec AS vector(1024))) AS dist "
-                "FROM aitutor.rag_chunk WHERE courseid = :cid ORDER BY dist ASC LIMIT 3"
+                f"FROM {pg_schema}.rag_chunk WHERE courseid = :cid ORDER BY dist ASC LIMIT 3"
             ),
             {"cid": TEST_COURSE_ID, "qvec": query_vec},
         ).all()
@@ -352,7 +309,7 @@ def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
     assert len(embedder.embedded_texts) == 1
     assert "Mục 2 cập nhật" in embedder.embedded_texts[0]
 
-    # 4. Remove section 2: stale chunk deleted without calling embedder.
+    # 4. Removing section 2 also invalidates Q001's inferred section metadata.
     shrunk_pack = _build_pack(include_sec2=False)
     embedder.call_count = 0
     embedder.embedded_texts.clear()
@@ -364,12 +321,36 @@ def test_ingest_is_idempotent_updates_only_changed_section_and_marks_solutions(
             pack=shrunk_pack,
             solutions=solutions,
         )
+    with Session(clean_db) as session:
+        remaining = session.scalars(
+            select(RagChunk).where(RagChunk.courseid == TEST_COURSE_ID)
+        ).all()
 
     assert fourth.total_chunks == 4
-    assert fourth.inserted == 0
-    assert fourth.deleted == 1
-    assert fourth.unchanged == 4
-    assert embedder.call_count == 0
+    assert fourth.inserted == 1
+    assert fourth.deleted == 2
+    assert fourth.unchanged == 3
+    assert embedder.call_count == 1
+    assert embedder.embedded_texts == [solutions[0].solution_md]
+
+    old_solution = next(
+        row for row in solution_rows if row.question_id == solutions[0].question_id
+    )
+    new_solution = next(
+        row for row in remaining if row.question_id == old_solution.question_id
+    )
+    assert old_solution.meta["anchor"] == "c2-l5-s2"
+    assert old_solution.meta["section_title"] == pack.sections[1].title
+    assert new_solution.meta == {
+        **old_solution.meta,
+        "anchor": None,
+        "section_title": None,
+    }
+    assert new_solution.content_hash != old_solution.content_hash
+    assert new_solution.answer_bearing is True
+    assert {row.id for row in remaining if row.id != new_solution.id} == {
+        row.id for row in rows if row.meta["anchor"] != "c2-l5-s2"
+    }
 
 
 def test_ingest_directory_prunes_removed_pack_without_reembedding_other_pack(
@@ -480,13 +461,23 @@ def test_retrieve_filters_course_and_scope_in_both_branches(
         "finished_question_ids": [],
     }
     filters = _filters(**params).clauses
+    eligible = {
+        (lesson_id, source_type, anchor)
+        for lesson_id in expected_lessons
+        for source_type, anchor in (
+            ("theory", "c2-l5-s1"),
+            ("theory", "c2-l5-s2"),
+            ("worked_example", "c2-l5-s1"),
+        )
+    }
     for statement in (
         _vector_query(filters, embedder.embed([query])[0]),
         _fts_query(filters, query),
     ):
         assert {
-            hit.lesson_id for hit in _read_candidates(retrieval_corpus, statement)
-        } == expected_lessons
+            (hit.lesson_id, hit.source_type, hit.chunk_metadata["anchor"])
+            for hit in _read_candidates(retrieval_corpus, statement)
+        } == eligible
 
     hits = retrieve(
         query,
@@ -495,8 +486,9 @@ def test_retrieve_filters_course_and_scope_in_both_branches(
         embedder=embedder,
         reranker=FakeReranker(),
     )
-    assert len(hits) == 5
-    assert {hit.lesson_id for hit in hits} <= expected_lessons
+    visible = {(hit.lesson_id, hit.source_type, hit.lesson_ref.anchor) for hit in hits}
+    assert len(hits) == len(visible) == min(5, len(eligible))
+    assert visible <= eligible
 
 
 def test_retrieve_applies_source_and_kc_filters_and_builds_section_ref(
@@ -644,9 +636,9 @@ def test_practice_candidates_apply_metadata_scope_and_source_filters(
 
 
 def test_synthetic_rag_eval_reports_metrics_and_cleans_up_course(
-    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    clean_db: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(rag_eval, "get_engine", lambda: pg_engine)
+    monkeypatch.setattr(rag_eval, "get_engine", lambda: clean_db)
     report = rag_eval.run_rag_eval(tmp_path)
     assert report is not None
     assert report.query_count >= 20
@@ -660,7 +652,7 @@ def test_synthetic_rag_eval_reports_metrics_and_cleans_up_course(
         assert 0 <= results[name]["mrr"] <= 1
     assert "FakeEmbedder" in results["limitation"]
     courseid = int(artifact.stem.rsplit("-", 1)[-1])
-    with pg_engine.connect() as connection:
+    with clean_db.connect() as connection:
         assert (
             connection.scalar(select(RagChunk.id).where(RagChunk.courseid == courseid))
             is None

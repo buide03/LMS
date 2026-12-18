@@ -1,24 +1,18 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx
 import pytest
-from alembic.config import Config
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from alembic.script import ScriptDirectory
 from sqlalchemy import JSON, MetaData, create_engine, inspect
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy.schema import CreateSchema
 
 from lms.agent.tutor import escalation
 from lms.agent.tutor.auth import Claims
 from lms.agent.tutor.moodle_client import MoodleClient, MoodleError, TeacherNotification
-from lms.core.config import get_settings
 from lms.core.db import SCHEMA
 from lms.core.models import EscalationOutbox
 
@@ -188,31 +182,18 @@ async def test_sweep_keeps_running_after_database_failure(monkeypatch, caplog):
 
 
 @pytest.mark.db
-def test_postgres_outbox_migration_up_down():
-    engine = create_engine(
-        get_settings().sqlalchemy_url, connect_args={"connect_timeout": 2}
+def test_postgres_outbox_migration_up_down(
+    pg_connection, pg_schema, revisions, migrate_scratch
+):
+    revision = revisions.get_revision("20261215_07")
+    assert revision.down_revision == "20261214_06"
+    migrate_scratch(pg_connection, revision.module.upgrade)
+    assert inspect(pg_connection).has_table("escalation_outbox", schema=pg_schema)
+    assert (
+        inspect(pg_connection).get_indexes("escalation_outbox", schema=pg_schema)[0][
+            "name"
+        ]
+        == "ix_escalation_outbox_next_attempt_at"
     )
-    try:
-        try:
-            conn = engine.connect()
-        except OperationalError:
-            pytest.skip("PostgreSQL không khả dụng.")
-        scratch = f"test_escalation_{uuid4().hex}"
-        revision = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
-            "20261215_07"
-        )
-        assert revision.down_revision == "20261214_06"
-        with conn, conn.begin() as transaction:
-            conn.execute(CreateSchema(scratch))
-            conn.execution_options(schema_translate_map={SCHEMA: scratch})
-            with Operations.context(MigrationContext.configure(conn)):
-                revision.module.upgrade()
-                assert inspect(conn).has_table("escalation_outbox", schema=scratch)
-                assert inspect(conn).get_indexes("escalation_outbox", schema=scratch)[
-                    0
-                ]["name"] == ("ix_escalation_outbox_next_attempt_at")
-                revision.module.downgrade()
-                assert not inspect(conn).has_table("escalation_outbox", schema=scratch)
-            transaction.rollback()
-    finally:
-        engine.dispose()
+    migrate_scratch(pg_connection, revision.module.downgrade)
+    assert not inspect(pg_connection).has_table("escalation_outbox", schema=pg_schema)
