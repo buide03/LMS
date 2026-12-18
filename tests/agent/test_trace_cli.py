@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from typer.testing import CliRunner
 
 from lms.agent import cli
@@ -132,3 +133,23 @@ def test_trace_cli_validation_and_db_failure(monkeypatch):
     result = runner.invoke(cli.app, ["trace", "list"])
     assert result.exit_code == 1 and "OperationalError" in result.output
     assert "secret connection string" not in result.output
+
+
+def test_show_payload_reports_missing_database_privilege(monkeypatch):
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.get.return_value = AgentTrace(
+        started_at=datetime.now(UTC), duration_ms=1, status="ok"
+    )
+    session.scalars.side_effect = [
+        [],
+        [],
+        [],
+        DBAPIError(None, None, SimpleNamespace(sqlstate="42501")),
+    ]
+    monkeypatch.setattr(cli, "get_session", lambda: session)
+    result = CliRunner().invoke(
+        cli.app, ["trace", "show", str(uuid4()), "--with-payload"]
+    )
+    assert result.exit_code == 1
+    assert "quyền SELECT trên aitutor.agent_trace_payload" in result.output

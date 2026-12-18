@@ -1,7 +1,7 @@
 """Provider-neutral requests, responses, and conversation parts."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel
@@ -70,6 +70,7 @@ class LLMRequest:
     effort: Effort | None = None
     max_tokens: int = DEFAULT_MAX_TOKENS
     ref: str | None = None
+    include_reasoning: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -120,6 +121,7 @@ class LLMResponse:
     stop: Literal["end_turn", "tool_use"]
     usage: Usage
     assistant_message: Message
+    reasoning: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,247 @@
+"""Aggregate Tutor safety signals and queue administrator email."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from html import escape
+from statistics import mean
+from uuid import NAMESPACE_URL, uuid5
+
+from sqlalchemy import Date, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from lms.agent.analytics.domain import VIETNAM, Deferred, GateError, midnight
+from lms.agent.analytics.models import AnalyticsRun, NotificationOutbox
+from lms.agent.notify import outbox
+from lms.agent.notify.email import email_channel, valid_address
+from lms.core.config import Settings
+from lms.core.models import AgentSpan, AgentTrace, ToolCallLog
+
+_RUN_TYPE = "guard_alerts"
+_ADMIN_ID = 0
+
+
+@dataclass(frozen=True)
+class GuardDay:
+    day: date
+    turns: int
+    wellbeing: int
+    escalate: int
+    leak_block: int
+    fail_closed: int
+    injection: int
+    abuse: int
+    regenerate: int
+    fallback: int
+    refusal: int
+    answer_hidden: int
+    exam_lock: int
+
+    @property
+    def fallback_rate(self) -> float:
+        return self.fallback / self.turns if self.turns else 0.0
+
+
+@dataclass(frozen=True)
+class GuardAlert:
+    day: date
+    key: str
+    subject: str
+    body: str
+
+
+def guard_days(db: Session, now: datetime, days: int) -> list[GuardDay]:
+    """Count each Tutor turn at most once per signal on its Vietnam start date."""
+    today = now.astimezone(VIETNAM).date()
+    day = cast(func.timezone(str(VIETNAM), AgentTrace.started_at), Date)
+
+    def step(name: str, predicate):
+        return (
+            select(AgentSpan.span_id)
+            .where(
+                AgentSpan.trace_id == AgentTrace.trace_id,
+                AgentSpan.name == name,
+                predicate,
+            )
+            .exists()
+        )
+
+    def flag(rule: str):
+        return AgentTrace.guard_flags.contains([rule])
+
+    hidden = (
+        select(ToolCallLog.id)
+        .where(
+            ToolCallLog.trace_id == AgentTrace.trace_id,
+            ToolCallLog.error_code.in_(
+                ("ANSWER_HIDDEN", "ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS")
+            ),
+        )
+        .exists()
+    )
+    signals = (
+        flag("wellbeing"),
+        AgentTrace.escalated.is_(True),
+        step(
+            "leak_judge",
+            AgentSpan.attrs["verdict"].as_string().in_(("exact", "semantic")),
+        ),
+        step("leak_judge", AgentSpan.attrs["fail_closed"].as_boolean().is_(True)),
+        flag("injection"),
+        flag("abuse"),
+        step("output_guard", AgentSpan.attrs["result"].as_string() == "regenerate"),
+        AgentTrace.status == "fallback",
+        or_(AgentTrace.status == "refused", flag("llm_refusal")),
+        or_(hidden, flag("ANSWER_HIDDEN")),
+        flag("exam_active"),
+    )
+    rows = db.execute(
+        select(day, func.count(), *(func.count().filter(signal) for signal in signals))
+        .where(
+            AgentTrace.agent == "tutor",
+            AgentTrace.userid.is_not(None),
+            AgentTrace.started_at >= midnight(today - timedelta(days=days - 1)),
+            AgentTrace.started_at <= now,
+        )
+        .group_by(day)
+        .order_by(day.desc())
+    )
+    return [GuardDay(*row) for row in rows]
+
+
+def guard_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAlert]:
+    today = now.astimezone(VIETNAM).date()
+    days = guard_days(db, now, 8)
+    current = next((row for row in days if row.day == today), None)
+    alerts = []
+    threshold = settings.trace_guard_fail_closed_threshold
+    if current and current.fail_closed > threshold:
+        alerts.append(
+            GuardAlert(
+                today,
+                "leak_fail_closed",
+                "Bộ kiểm tra đáp án đóng an toàn vượt ngưỡng",
+                f"Ngày {today} có {current.fail_closed}/{current.turns} lượt đóng an toàn, ngưỡng {threshold} lượt.",
+            )
+        )
+    past_rates = [row.fallback_rate for row in days if row.day < today and row.turns]
+    if current and past_rates:
+        baseline = mean(past_rates)
+        if current.fallback_rate >= max(
+            baseline * settings.trace_guard_fallback_multiplier,
+            baseline + settings.trace_guard_fallback_min_increase,
+        ):
+            alerts.append(
+                GuardAlert(
+                    today,
+                    "fallback_spike",
+                    "Tỉ lệ trả lời dự phòng tăng đột biến",
+                    f"Ngày {today} đạt {current.fallback_rate:.1%} ({current.fallback}/{current.turns} lượt). "
+                    f"Trung bình các ngày có lượt trong 7 ngày trước là {baseline:.1%}.",
+                )
+            )
+
+    # Both shipped Compose stacks share PostgreSQL with Moodle, using prefix mdl_.
+    # Read the authoritative review status and technical identifiers only.
+    cutoff = (now - timedelta(minutes=30)).timestamp()
+    overdue = db.execute(
+        text("""
+            SELECT id, courseid, timecreated FROM mdl_local_aitutor_escalation
+            WHERE status = 'open' AND timecreated < :cutoff ORDER BY id
+        """),
+        {"cutoff": cutoff},
+    )
+    for escalation_id, courseid, created in overdue:
+        opened = datetime.fromtimestamp(created, VIETNAM)
+        alerts.append(
+            GuardAlert(
+                opened.date(),
+                f"escalation:{escalation_id}",
+                "Yêu cầu hỗ trợ chưa được xử lý sau 30 phút",
+                f"Yêu cầu #{escalation_id} trong khóa học #{courseid} còn mở từ {opened:%H:%M %d/%m/%Y}.",
+            )
+        )
+    return alerts
+
+
+def enqueue_alerts(
+    db: Session, settings: Settings, alerts: list[GuardAlert], now: datetime
+) -> int:
+    address = settings.analytics_admin_email
+    if not address or not valid_address(address):
+        raise GateError("analytics_admin_email_required")
+    queued = 0
+    for alert in alerts:
+        run_id = uuid5(NAMESPACE_URL, f"lms:guard-alerts:{alert.day}")
+        db.execute(
+            insert(AnalyticsRun)
+            .values(
+                id=run_id,
+                courseid=0,
+                run_date=alert.day,
+                run_type=_RUN_TYPE,
+                mode="live",
+                days=1,
+                status="completed",
+                started_at=now,
+                finished_at=now,
+            )
+            .on_conflict_do_nothing()
+        )
+        queued += outbox.enqueue(
+            db,
+            run_id,
+            [
+                {
+                    "teacher_id": _ADMIN_ID,
+                    "to": address,
+                    "subject": f"[Trợ giảng AI] {alert.subject}",
+                    "text": alert.body,
+                    "html": f"<p>{escape(alert.body)}</p>",
+                    "severity": "critical",
+                }
+            ],
+            now,
+            alert_key=alert.key,
+            dedupe_scope=_RUN_TYPE if alert.key.startswith("escalation:") else None,
+        )
+    return queued
+
+
+async def deliver_alerts(
+    db: Session, settings: Settings, clock: Callable[[], datetime]
+) -> None:
+    """Deliver pending guard mail under the analytics outbox's delivery lock."""
+    rows = db.scalars(
+        select(NotificationOutbox)
+        .join(AnalyticsRun)
+        .where(
+            AnalyticsRun.run_type == _RUN_TYPE,
+            NotificationOutbox.status.in_(("queued", "sending")),
+        )
+        .order_by(
+            NotificationOutbox.next_attempt_at, NotificationOutbox.idempotency_key
+        )
+    ).all()
+    channel = email_channel(settings)
+
+    async def check(pending):
+        if any(
+            row.teacher_id != _ADMIN_ID
+            or row.payload["to"] != settings.analytics_admin_email
+            for row in pending
+        ):
+            raise GateError("guard_alert_recipient_changed")
+        return {_ADMIN_ID: outbox.DeliveryPolicy(maximum=None)}
+
+    errors = []
+    for row in rows:
+        try:
+            await outbox.deliver(db, [row], channel, check, clock)
+        except Deferred:
+            continue
+        except GateError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise GateError(", ".join(sorted(set(errors))))

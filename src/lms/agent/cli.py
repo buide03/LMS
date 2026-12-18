@@ -1,5 +1,6 @@
 """Inspect and expire persisted agent traces."""
 
+import asyncio
 import json
 import re
 from collections import defaultdict
@@ -10,12 +11,23 @@ from typing import Annotated
 from uuid import UUID
 
 import typer
-from sqlalchemy import delete, distinct, func, select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import delete, distinct, func, or_, select
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from lms.core.db import get_session
-from lms.core.models import AgentSpan, AgentTrace, ChatMessage, GuardEvent, ToolCallLog
+from lms.agent import guard_monitor
+from lms.agent.analytics.domain import Deferred, GateError
+from lms.agent.analytics.pipeline import postgres_lock
+from lms.core.config import get_settings
+from lms.core.db import get_engine, get_session
+from lms.core.models import (
+    AgentSpan,
+    AgentTrace,
+    AgentTracePayload,
+    ChatMessage,
+    GuardEvent,
+    ToolCallLog,
+)
 from lms.core.tracing import STATUSES
 
 app = typer.Typer(no_args_is_help=True)
@@ -106,8 +118,37 @@ def _waterfall(turn: AgentTrace, steps: list[AgentSpan]) -> None:
         visit(root, 0)
 
 
+def _show_payloads(session: Session, trace_id: UUID) -> None:
+    try:
+        rows = session.scalars(
+            select(AgentTracePayload)
+            .where(AgentTracePayload.trace_id == trace_id)
+            .order_by(AgentTracePayload.kind, AgentTracePayload.id)
+        ).all()
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "42501":
+            typer.echo(
+                "Tài khoản DB cần quyền SELECT trên aitutor.agent_trace_payload.",
+                err=True,
+            )
+            raise typer.Exit(1) from None
+        raise
+    if not rows:
+        typer.echo("Trace này chưa có payload.")
+    kind = None
+    for row in rows:
+        if kind != row.kind:
+            kind = row.kind
+            typer.echo(kind)
+        preview = json.dumps(row.payload, ensure_ascii=False, sort_keys=True)
+        preview = "".join(
+            char if char.isprintable() else f"\\u{ord(char):04x}" for char in preview
+        )
+        typer.echo(f"  {preview[:1200]}{'…' if len(preview) > 1200 else ''}")
+
+
 @traces.command()
-def show(trace_id: UUID, with_chat: bool = False) -> None:
+def show(trace_id: UUID, with_chat: bool = False, with_payload: bool = False) -> None:
     with _session() as session:
         turn = session.get(AgentTrace, trace_id)
         if turn is None:
@@ -148,6 +189,8 @@ def show(trace_id: UUID, with_chat: bool = False) -> None:
                 .order_by(ChatMessage.id)
             ):
                 typer.echo(f"  {row.role} {row.content}")
+        if with_payload:
+            _show_payloads(session, trace_id)
 
 
 @traces.command()
@@ -203,14 +246,85 @@ def stats(since: str = "24h") -> None:
 @traces.command()
 def prune(older_than: str = "90d", dry_run: bool = False) -> None:
     expired = AgentTrace.started_at < _cutoff(older_than)
+    expired_payloads = or_(
+        AgentTracePayload.created_at < _cutoff("30d"),
+        AgentTracePayload.trace_id.in_(select(AgentTrace.trace_id).where(expired)),
+    )
     with _session() as session:
         if dry_run:
             count = session.scalar(
                 select(func.count()).select_from(AgentTrace).where(expired)
             )
+            payload_count = session.scalar(
+                select(func.count())
+                .select_from(AgentTracePayload)
+                .where(expired_payloads)
+            )
         else:
+            payload_count = session.execute(
+                delete(AgentTracePayload).where(expired_payloads)
+            ).rowcount
             count = session.execute(delete(AgentTrace).where(expired)).rowcount
-    typer.echo(f"{'would_delete' if dry_run else 'deleted'}={count}")
+    action = "would_delete" if dry_run else "deleted"
+    typer.echo(f"{action}={count} payloads_{action}={payload_count}")
+
+
+@traces.command()
+def guard_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None:
+    """Hiển thị chỉ số guardrail theo ngày tại Việt Nam."""
+    with _session() as session:
+        rows = guard_monitor.guard_days(session, _clock(), days)
+    typer.echo(
+        "Ngày        Lượt  wellbeing          escalate           leak_block  fail_closed  "
+        "injection  abuse  regenerate  fallback           refusal  ANSWER_HIDDEN  exam_lock"
+    )
+    for row in rows:
+        wellbeing = f"{row.wellbeing} ({row.wellbeing / row.turns:.1%})"
+        escalate = f"{row.escalate} ({row.escalate / row.turns:.1%})"
+        fallback = f"{row.fallback} ({row.fallback_rate:.1%})"
+        typer.echo(
+            f"{row.day} {row.turns:5}  {wellbeing:17}  {escalate:17}  "
+            f"{row.leak_block:10}  {row.fail_closed:11}  {row.injection:9}  "
+            f"{row.abuse:5}  {row.regenerate:10}  {fallback:17}  {row.refusal:7}  "
+            f"{row.answer_hidden:13}  {row.exam_lock:9}"
+        )
+
+
+def _clock() -> datetime:
+    return datetime.now(UTC)
+
+
+@traces.command()
+def guard_alerts(send: bool = False, deliver: bool = False) -> None:
+    """Kiểm tra ngưỡng và đưa cảnh báo admin vào hàng đợi với --send."""
+    if deliver and not send:
+        raise typer.BadParameter("Dùng --deliver cùng --send.", param_hint="--deliver")
+    settings = get_settings()
+    now = _clock()
+    try:
+        with _session() as session:
+            alerts = guard_monitor.guard_alerts(session, settings, now)
+            queued = (
+                guard_monitor.enqueue_alerts(session, settings, alerts, now)
+                if send
+                else 0
+            )
+        for alert in alerts:
+            typer.echo(f"{alert.key} {alert.body}")
+        typer.echo(f"Cảnh báo={len(alerts)} Đã xếp hàng={queued}")
+        if deliver:
+            with (
+                get_engine().connect() as conn,
+                Session(conn, expire_on_commit=False) as session,
+                postgres_lock(session, "analytics:delivery", defer=True),
+            ):
+                asyncio.run(guard_monitor.deliver_alerts(session, settings, _clock))
+    except Deferred:
+        typer.echo("Hàng đợi email đang được xử lý. Tác vụ sẽ thử lại ở lần chạy sau.")
+    except (GateError, SQLAlchemyError) as exc:
+        reason = str(exc) if isinstance(exc, GateError) else type(exc).__name__
+        typer.echo(f"Lỗi cảnh báo guardrail ({reason}).", err=True)
+        raise typer.Exit(1) from None
 
 
 def main() -> None:

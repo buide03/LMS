@@ -39,9 +39,9 @@ Caller chỉ gọi `lms.core.llm.batch_cleanup(batch_id)` sau khi đã lưu kế
 | `ToolResultPart` | `tool_call_id`, `content: str \| list[TextPart \| ImagePart]`, `is_error` | Envelope JSON theo 05-tool-specs §2 |
 | `Message` | `role: user \| assistant \| system`, `parts`, `provider_state: dict \| None` | `system` trong `messages` = chỉ dẫn vận hành giữa hội thoại (Anthropic: mid-conversation system message; OpenAI: message role developer). `provider_state` giữ nguyên dữ liệu riêng provider của lượt assistant (khối thinking của Claude, reasoning item của OpenAI) để gửi lại **không sửa đổi** |
 | `ToolSpec` | `name`, `description`, `input_schema` | Schema theo 05-tool-specs; adapter tự thêm `strict`, `eager_input_streaming` (Anthropic khi stream), định dạng function tool (OpenAI) |
-| `LLMRequest` | `task`, `system: str \| list[TextPart]`, `messages`, `tools`, `output_model: type[BaseModel] \| None`, `effort`, `max_tokens`, `ref` | |
+| `LLMRequest` | `task`, `system: str \| list[TextPart]`, `messages`, `tools`, `output_model: type[BaseModel] \| None`, `effort`, `max_tokens`, `ref`, `include_reasoning: bool` | Harness bật `include_reasoning` khi thu payload. |
 | `Usage` | `input_tokens`, `total_input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `reasoning_tokens` | `input_tokens` đếm phần đầu vào không cache. `total_input_tokens` cộng thêm token đọc và ghi cache |
-| `LLMResponse` | `provider`, `model`, `request_id`, `text`, `tool_calls`, `stop: end_turn \| tool_use`, `usage`, `assistant_message: Message` | `assistant_message` dùng để nối vào lịch sử (đã kèm `provider_state`) |
+| `LLMResponse` | `provider`, `model`, `request_id`, `text`, `tool_calls`, `stop: end_turn \| tool_use`, `usage`, `assistant_message: Message`, `reasoning: str \| None` | `assistant_message` dùng để nối vào lịch sử (đã kèm `provider_state`). `reasoning` chứa phần suy luận provider trả về cho trace nội bộ (§9.1 của 08). |
 | `BatchItemResult` | `status: succeeded \| errored \| canceled \| expired`, `response \| error` | `unwrap_batch_result` / `parse_batch_result` hoạt động trên kiểu này |
 
 Refusal và cắt cụt **không** là giá trị `stop` mà luôn raise `LLMRefusal` / `LLMTruncated` (giữ hành vi hiện tại).
@@ -68,6 +68,7 @@ LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier 
 |---|---|---|
 | SDK | `anthropic` | `openai` (SDK chính thức), **Responses API** |
 | effort | `output_config.effort` + `thinking: adaptive` | `reasoning.effort` |
+| `include_reasoning=true` | `thinking.display: summarized` | `reasoning.summary: auto` |
 | system | `system` | `instructions` (hoặc message developer đầu tiên) |
 | system giữa hội thoại | `role: system` trong `messages` | message `developer` |
 | Structured output | `output_config.format` json_schema | `text.format` json_schema, `strict: true` |

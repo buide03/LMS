@@ -116,7 +116,7 @@ class Wire:
                 {
                     "id": "rs_1",
                     "type": "reasoning",
-                    "summary": [],
+                    "summary": [{"type": "summary_text", "text": "summary"}],
                     "encrypted_content": "opaque",
                 },
                 {
@@ -256,6 +256,7 @@ def test_text(wire: Wire) -> None:
         "req_http",
     )
     assert result.tool_calls == []
+    assert result.reasoning is None
     assert result.usage == llm.Usage(10, 5, 3, reasoning_tokens=2)
     recorded = wire.session.add.call_args.args[0]
     assert (recorded.provider, recorded.reasoning_tokens) == (wire.provider, 2)
@@ -361,8 +362,10 @@ def test_tool_loop(wire: Wire) -> None:
     first = wire.response(kind="tool")
     wire.reply(first)
     wire.reply(wire.response("Kết quả là 2."))
-    turn = llm.create("tutor_chat", **PROMPT, tools=[TOOL])
+    turn = llm.create("tutor_chat", **PROMPT, tools=[TOOL], include_reasoning=True)
     assert turn.stop == "tool_use"
+    assert turn.reasoning == "summary"
+    assert turn.text == ""
     assert turn.tool_calls == [llm.ToolCallPart("call_1", "lookup", {"number": 2})]
     assistant = turn.assistant_message
     result_json = '{"ok":true,"data":{"number":2}}'
@@ -384,6 +387,7 @@ def test_tool_loop(wire: Wire) -> None:
     initial, continuation = wire.bodies
     assert initial["tools"][0]["strict"] is True
     if wire.provider == "openai":
+        assert initial["reasoning"]["summary"] == "auto"
         assert initial["tools"][0]["parameters"] == SCHEMA
         assert initial["tool_choice"] == "auto"
         assert continuation["store"] is False
@@ -396,6 +400,7 @@ def test_tool_loop(wire: Wire) -> None:
         }
         assert assistant.provider_state["items"] == first["output"]
     else:
+        assert initial["thinking"] == {"type": "adaptive", "display": "summarized"}
         assert initial["tool_choice"] == {"type": "auto"}
         assert continuation["messages"][1] == {
             "role": "assistant",

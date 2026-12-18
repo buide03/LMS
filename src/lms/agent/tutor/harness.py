@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from functools import partial
+from hashlib import sha256
 from textwrap import shorten
 from time import monotonic
 from typing import Literal
@@ -216,6 +217,10 @@ async def _report_wellbeing(
             error,
             round((monotonic() - started) * 1000),
         )
+        audit.payload(
+            "tool_io",
+            {"tool": "escalate_to_teacher", "ok": error is None, "error_code": error},
+        )
     return result is not None
 
 
@@ -229,6 +234,7 @@ def _model_turn(
     reading: bool,
     quota: TutorQuota,
     specs: tuple[llm.ToolSpec, ...] | None,
+    include_reasoning: bool,
 ) -> tuple[llm.LLMResponse, list[str]]:
     day = quota.check_budget()
     trace = tracing.current_trace()
@@ -240,6 +246,7 @@ def _model_turn(
         "provider": provider,
         "max_tokens": max_tokens,
         "tools": specs,
+        "include_reasoning": include_reasoning,
     }
     try:
         if reading:
@@ -390,8 +397,8 @@ async def _verify_leak(
                     raise MoodleError("NOT_FOUND")
                 cited_sections[target] = f"{ref.title}\n{section.content_md}"
             day = await run_in_threadpool(quota.check_budget)
-            blocked = await run_in_threadpool(
-                leak_judge.leaks_answer,
+            verdict = await run_in_threadpool(
+                leak_judge.check_answer,
                 ctx.attempt.question_text,
                 reference,
                 answer,
@@ -399,8 +406,10 @@ async def _verify_leak(
                 choices=ctx.attempt.choices,
                 cited_sections=cited_sections,
             )
-            failure = "semantic" if blocked else None
-            outcome = "judged"
+            failure = (
+                "semantic" if verdict.leaks or verdict.reason != "hint_only" else None
+            )
+            outcome = verdict.reason
         else:
             outcome = "missing_reference"
     except (MoodleError, llm.LLMError, QuotaExceeded, RedisError):
@@ -410,6 +419,34 @@ async def _verify_leak(
         action = "retry"
     tools.audit.guard("G4", "answer_leak_judge", action, outcome=outcome)
     return failure
+
+
+def _capture_prompt(
+    audit: TurnAudit,
+    system: list[llm.TextPart],
+    messages: list[llm.Message],
+    round_no: int,
+) -> None:
+    if not audit.capture_content:
+        return
+    version = sha256("\n".join(part.text for part in system).encode()).hexdigest()
+    payload = {"prompt_version": version, "round": round_no}
+    if audit.protect_content:
+        payload["withheld"] = True
+    else:
+        payload["messages"] = [
+            {
+                "role": message.role,
+                "text": [
+                    part.text
+                    for part in message.parts
+                    if isinstance(part, llm.TextPart)
+                    and not part.text.startswith("<reading_sources>")
+                ],
+            }
+            for message in messages
+        ]
+    audit.payload("prompt", payload)
 
 
 async def run_turn(
@@ -446,6 +483,7 @@ async def run_turn(
         if index == MAX_MODEL_TURNS and not retrying:
             break
         pending = [*messages, correction] if retrying else messages.copy()
+        _capture_prompt(tools.audit, ctx.system, pending[len(history) :], index + 1)
         try:
             token = tracing.llm_round.set(index + 1)
             try:
@@ -459,6 +497,7 @@ async def run_turn(
                     reading=reading,
                     quota=quota,
                     specs=tools.specs if not retrying else None,
+                    include_reasoning=tools.audit.capture_content,
                 )
             finally:
                 tracing.llm_round.reset(token)
@@ -489,6 +528,19 @@ async def run_turn(
         provider = response.provider
         if trace:
             trace.fields.update(provider=provider, model=response.model)
+        if tools.audit.capture_content and response.reasoning:
+            tools.audit.payload(
+                "reasoning",
+                {
+                    "round": index + 1,
+                    "provider": response.provider,
+                    **(
+                        {"withheld": True}
+                        if tools.audit.protect_content
+                        else {"text": response.reasoning}
+                    ),
+                },
+            )
         max_tokens = MAX_TOKENS
         if response.stop == "tool_use":
             if retrying or index + 1 == MAX_MODEL_TURNS:
