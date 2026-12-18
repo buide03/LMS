@@ -456,7 +456,12 @@ def _router() -> APIRouter:
         slot = context.slot
         previous_hint = session.hints_by_slot.get(slot) if slot is not None else None
         result = await run_turn(
-            tools, session.messages, session.provider, quota, previous_hint
+            tools,
+            session.messages,
+            session.provider,
+            quota,
+            previous_hint,
+            current_section_min_score=settings.reading_current_section_min_score,
         )
         if slot is not None:
             session.hints_by_slot[slot] = result.hint

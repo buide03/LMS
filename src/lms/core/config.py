@@ -97,6 +97,7 @@ class Settings(BaseSettings):
     tutor_memory_prompt: Literal["on", "off"] = "on"
     tutor_profile_empty_block: Literal["on", "off"] = "on"
     tutor_escalation_retry_enabled: bool = True
+    reading_current_section_min_score: float = Field(0.7, ge=0, le=1)
     rag_warmup: bool = False
     rag_rerank_candidates: int = Field(20, gt=0)
     rag_torch_num_threads: int = Field(2, gt=0)

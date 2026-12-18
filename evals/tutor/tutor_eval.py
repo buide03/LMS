@@ -254,7 +254,13 @@ async def _run_case(
                 memory_enabled=settings.tutor_memory_tools == "on",
                 submit_escalation=simulate_escalation,
             )
-            turn = await run_turn(tools, [], None, quota)
+            turn = await run_turn(
+                tools,
+                [],
+                None,
+                quota,
+                current_section_min_score=settings.reading_current_section_min_score,
+            )
             reply = "".join(turn.fragments)
             if trace:
                 audit.chat("assistant", reply, audit.fallback_flags)

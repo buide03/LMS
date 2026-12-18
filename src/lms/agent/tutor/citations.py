@@ -32,19 +32,28 @@ def points_to_section(message: str) -> bool:
     return _SECTION_REFERENCE.search(normalize("NFC", message)) is not None
 
 
-async def _current_reading_source(tools: TutorTools, chunks: list[dict]) -> dict | None:
+async def _current_reading_source(
+    tools: TutorTools, chunks: list[dict], min_score: float
+) -> dict | None:
     ctx = tools.context
     requested = ctx.request.lesson_ref
-    if requested is None or not points_to_section(ctx.request.message):
+    if requested is None:
         return None
     ref = ctx.lesson_refs.get(requested.anchor)
     if ref is None or ref.cmid != requested.cmid or ref.cmid != ctx.request.cmid:
         return None
 
+    points_here = points_to_section(ctx.request.message)
     for chunk in chunks:
-        if chunk["source_type"] == "theory" and chunk["lesson_ref"]["url"] == ref.url:
+        if (
+            chunk["source_type"] == "theory"
+            and chunk["lesson_ref"]["url"] == ref.url
+            and (points_here or (chunk["score"] > 0 and chunk["score"] >= min_score))
+        ):
             return {**chunk, "lesson_ref": ref.data()}
 
+    if not points_here:
+        return None
     try:
         _, section = await tools.read_section(ref.cmid, ref.anchor)
     except MoodleError:
@@ -60,7 +69,9 @@ async def _current_reading_source(tools: TutorTools, chunks: list[dict]) -> dict
     }
 
 
-async def reading_sources(tools: TutorTools) -> list[dict] | None:
+async def reading_sources(
+    tools: TutorTools, *, current_section_min_score: float
+) -> list[dict] | None:
     """Return theory with verified links for a reading reply."""
     ctx = tools.context
     query = ctx.request.message
@@ -86,7 +97,7 @@ async def reading_sources(tools: TutorTools) -> list[dict] | None:
     )
     assert isinstance(result.content, str)
     chunks = [] if result.is_error else json.loads(result.content)["data"]["results"]
-    current = await _current_reading_source(tools, chunks)
+    current = await _current_reading_source(tools, chunks, current_section_min_score)
     current_url = current["lesson_ref"]["url"] if current else None
     used = [
         chunk

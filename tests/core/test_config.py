@@ -18,6 +18,17 @@ def test_tutor_cache_read_token_percent(monkeypatch: pytest.MonkeyPatch) -> None
         Settings(_env_file=None)
 
 
+def test_reading_current_section_min_score(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "READING_CURRENT_SECTION_MIN_SCORE"
+    monkeypatch.delenv(name, raising=False)
+    assert Settings(_env_file=None).reading_current_section_min_score == 0.7
+    monkeypatch.setenv(name, "0.72")
+    assert Settings(_env_file=None).reading_current_section_min_score == 0.72
+    monkeypatch.setenv(name, "1.01")
+    with pytest.raises(ValidationError, match="reading_current_section_min_score"):
+        Settings(_env_file=None)
+
+
 @pytest.mark.parametrize(
     "field",
     ["tutor_memory_tools", "tutor_memory_prompt", "tutor_profile_empty_block"],

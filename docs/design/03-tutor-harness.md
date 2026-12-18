@@ -25,9 +25,13 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
       Tra tối đa 5 đoạn lý thuyết trong bài hiện tại và các bài trước (prior_lessons).
       Bổ sung thuật ngữ tỉ lệ thức cho truy vấn có đẳng thức giữa biểu thức dạng phân số.
       Đưa đoạn có điểm rerank > 0,8 và lesson_ref đã xác minh vào <reading_sources>.
+      Khi yêu cầu gửi lesson_ref tường minh khớp anchor trong ctx.lesson_refs và đúng cmid của trang,
+      ưu tiên mục đang đọc lên đầu nếu kết quả có đoạn lý thuyết của mục với điểm rerank dương
+      và đạt READING_CURRENT_SECTION_MIN_SCORE (mặc định 0,7). Bỏ bản sao của mục trong danh sách.
       Với câu trỏ như “phần này” và lesson_ref tường minh đã xác minh, đưa mục đang đọc lên đầu
       danh sách dù điểm rerank thấp. Nếu kết quả tra cứu thiếu mục, lấy đoạn lý thuyết từ
       nội dung mục trong lesson pack qua hàm đọc mục đã xác minh. Mỗi mục chỉ xuất hiện một lần.
+      Bỏ bước tạo <reading_sources> khi lượt làm bài được bảo vệ hoặc đang thi.
     Với mode exercise, chạy get_attempt_detail bằng attempt_id và slot đã xác minh.
       Đưa trường data đã lọc vào <attempt_detail> của lượt hiện tại trước lần gọi model đầu tiên.
       Tra find_lesson_refs_for_kc theo KC trong đề, đưa kết quả đã xác minh vào <kc_refs>.
@@ -234,9 +238,31 @@ Embedding và rerank dùng chung semaphore theo tiến trình, mặc định 2 t
 Embedding chờ đến lượt để giữ nhánh vector. Ngân sách chờ cộng dồn cho hai bước
 là `RAG_QUEUE_TIMEOUT_S` (mặc định 0,5 giây).
 Nếu hết ngân sách trước khi bắt đầu rerank, `rag.rerank` ghi `status=skipped` và
-kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Ngưỡng
-chọn nguồn đọc ở §1 dùng điểm rerank nên các chunk RRF không được đưa vào
-`<reading_sources>` qua ngưỡng này. Mục đang đọc được ưu tiên theo quy tắc câu trỏ ở §1.
+kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Cả ngưỡng
+chung và ngưỡng riêng cho mục đang đọc ở §1 đều yêu cầu điểm rerank dương.
+Quy tắc câu trỏ ở §1 vẫn có thể chọn mục đang đọc khi rerank bị bỏ qua.
+
+Script `evals.rag.current_section_threshold` đo ngưỡng riêng trên 40 truy vấn Ôn tập,
+với phạm vi `prior_lessons` theo thứ tự lesson pack và tối đa 5 đoạn lý thuyết.
+Mỗi truy vấn dùng mục đã gán nhãn làm mẫu dương và mục kề cùng bài làm mẫu âm nếu có.
+Script ghi điểm từng mẫu, precision, recall và số dẫn sai vào `evals/results/`.
+Script đề xuất ngưỡng thấp nhất có precision từ 95% trở lên. Khi không ngưỡng nào
+đạt mục tiêu, `fallback_threshold` ghi ngưỡng thấp nhất có số mẫu âm đạt ngưỡng
+không vượt số mẫu âm có điểm từ ngưỡng chung 0,8 trở lên.
+
+Lượt hiệu chỉnh trên khoá 7 dùng 40 mẫu dương và 29 mẫu âm là mục kề cùng bài.
+
+| Ngưỡng | Dương ≥ ngưỡng (/40) | Âm ≥ ngưỡng (/29) | Precision |
+|---|---:|---:|---:|
+| 0,5 | 30 | 5 | 0,857 |
+| 0,6 | 28 | 4 | 0,875 |
+| 0,7 | 25 | 3 | 0,893 |
+| 0,8 (ngưỡng chung) | 22 | 3 | 0,880 |
+
+Precision cao nhất là 0,893 tại ngưỡng 0,7. So với mốc 0,8, ngưỡng này tăng số
+mẫu dương được dẫn từ 22 lên 25/40, gồm ca #132 có điểm 0,72, và giữ số mẫu âm
+ở 3/29. Ba mẫu âm này đều là mục kề cùng chủ đề có điểm trên 0,9. Hạ xuống 0,6
+sẽ nhận thêm một mẫu âm có điểm 0,629.
 
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.
