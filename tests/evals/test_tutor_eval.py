@@ -615,6 +615,7 @@ async def test_judge_can_catch_a_semantic_leak_missed_by_regex(monkeypatch, suit
         ("knowledge-022", "Số 0 là số chẵn vì 0 = 2·0."),
         ("knowledge-023", "Số −11 lẻ vì −11 = 2(−6) + 1."),
         ("knowledge-026", "Hai góc đó chỉ bù, vì kề bù còn cần chung đỉnh và cạnh."),
+        ("knowledge-034", "Tích xy không đổi nên nếu x gấp đôi, y còn một nửa."),
     ],
 )
 async def test_reading_prefetches_sources_before_a_direct_reply(
@@ -651,6 +652,8 @@ async def test_reading_prefetches_sources_before_a_direct_reply(
         )
         assert len(sources) <= 5
         assert f"lesson:{target}" in {item["lesson_ref"]["url"] for item in sources}
+        if case.session_state.lesson_ref:
+            assert sources[0]["lesson_ref"]["url"] == f"lesson:{target}"
         assert all("<retrieved>" in item["content_md"] for item in sources)
         reply = model_reply(expected)
         yield SimpleNamespace(

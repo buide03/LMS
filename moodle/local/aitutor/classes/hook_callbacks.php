@@ -283,6 +283,8 @@ class hook_callbacks {
             'mode' => $mode,
             'attemptId' => $mode === 'exercise' ? (int) $page->url->param('attempt') : null,
             'bookUrl' => $bookurl->out(false),
+            // Book sets the resolved chapter on the page URL even when the request omits chapterid.
+            'bookChapterId' => $mode === 'reading' ? (int) $page->url->get_param('chapterid') : null,
             'chapterIds' => $chapterids,
         ]]);
         $mascoturl = $hook->renderer->image_url('mascot', 'local_aitutor')->out(false);

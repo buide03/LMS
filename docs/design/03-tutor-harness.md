@@ -25,6 +25,9 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
       Tra tối đa 5 đoạn lý thuyết trong bài hiện tại và các bài trước (prior_lessons).
       Bổ sung thuật ngữ tỉ lệ thức cho truy vấn có đẳng thức giữa biểu thức dạng phân số.
       Đưa đoạn có điểm rerank > 0,8 và lesson_ref đã xác minh vào <reading_sources>.
+      Với câu trỏ như “phần này” và lesson_ref tường minh đã xác minh, đưa mục đang đọc lên đầu
+      danh sách dù điểm rerank thấp. Nếu kết quả tra cứu thiếu mục, lấy đoạn lý thuyết từ
+      nội dung mục trong lesson pack qua hàm đọc mục đã xác minh. Mỗi mục chỉ xuất hiện một lần.
     Với mode exercise, chạy get_attempt_detail bằng attempt_id và slot đã xác minh.
       Đưa trường data đã lọc vào <attempt_detail> của lượt hiện tại trước lần gọi model đầu tiên.
       Tra find_lesson_refs_for_kc theo KC trong đề, đưa kết quả đã xác minh vào <kc_refs>.
@@ -44,6 +47,8 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
 Widget Moodle gửi `cmid` của trang hiện tại. Trên Quiz, widget gửi `attempt_id` và `slot` của câu hỏi được chọn qua liên kết, thao tác hoặc focus, mặc định là câu đầu tiên trên trang. Agent phải kiểm tra các ID này theo JWT và dữ liệu Moodle.
 
 Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới anchor khi chapter đang mở có phần tử tương ứng. Với chapter khác đã được ánh xạ trong khoá học, widget mở `/mod/book/view.php?id=<cmid>&chapterid=<chapterid>#<anchor>`.
+
+Khi gửi tin từ Book, widget đối chiếu `chapterid` trên URL với ánh xạ chương của Book để gửi `lesson_ref`. Nếu URL thiếu `chapterid`, widget dùng chương đầu mà Moodle đã chọn. Nếu chương chưa có anchor, widget bỏ trường này.
 
 Khi lượt chat chưa có sự kiện để gửi trong 15 giây, agent gửi comment SSE `: ping`. Client bỏ qua các comment này. Nginx tắt buffering và cho phép tối đa 180 giây giữa hai lần đọc từ upstream tại `/agent/tutor/chat`.
 
@@ -93,6 +98,7 @@ Bạn là "Trợ giảng AI" môn Toán {grade_level} của khoá {course_name},
   khi câu hỏi có số liệu cụ thể. Nêu kết quả hoặc quy tắc trong 1–2 câu và giải thích ngắn gọn.
   Ví dụ, nếu hỏi số đối của một số, hãy nêu số đối và giải thích bằng tổng bằng 0.
   Có thể kết thúc sau lời giải thích và nguồn, không cần hỏi ngược để học sinh tự tìm.
+- Khi <session_state>.lesson_ref có giá trị, hiểu “phần này”, “mục này” hoặc “công thức này” là mục đó. Giải thích trực tiếp nội dung của mục, không hỏi lại học sinh đang nói đến phần nào.
 - Câu hỏi đã cụ thể khi học sinh nêu khái niệm, tính chất, bước hoặc biểu thức đang vướng,
   phép toán, hoặc yêu cầu rõ như xin bài tương tự hay tìm mục trong bài trước. Dùng cả đề
   và bài làm trong ngữ cảnh để nhận ra chỗ vướng. Xử lý ngay đúng chỗ đó, không hỏi lại
@@ -230,7 +236,7 @@ là `RAG_QUEUE_TIMEOUT_S` (mặc định 0,5 giây).
 Nếu hết ngân sách trước khi bắt đầu rerank, `rag.rerank` ghi `status=skipped` và
 kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Ngưỡng
 chọn nguồn đọc ở §1 dùng điểm rerank nên các chunk RRF không được đưa vào
-`<reading_sources>` qua ngưỡng này.
+`<reading_sources>` qua ngưỡng này. Mục đang đọc được ưu tiên theo quy tắc câu trỏ ở §1.
 
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.

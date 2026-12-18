@@ -27,7 +27,12 @@ from lms.agent.memory.models import StudentMemory
 from lms.agent.rag.retrieve import LessonRef, RetrievedChunk
 from lms.agent.tutor import api, audit, auth, escalation, tools
 from lms.agent.tutor.auth import RedisReplayStore
-from lms.agent.tutor.citations import NO_READING_SOURCE
+from lms.agent.tutor.citations import (
+    NO_READING_SOURCE,
+    points_to_section,
+    reading_sources,
+)
+from lms.agent.tutor.context_builder import ChatRequest, build_context
 from lms.agent.tutor.moodle_client import (
     AttemptDetail,
     LessonContext,
@@ -110,8 +115,9 @@ class FakeMoodle:
                     {
                         "anchor": "prior-anchor" if cmid == 39 else "c1-l1-s1",
                         "title": "Phân số bằng nhau",
-                    }
-                ],
+                    },
+                ]
+                + ([{"anchor": "c1-l1-s2", "title": "Ví dụ"}] if cmid != 39 else []),
                 "books": books,
                 "finished_question_ids": self.finished
                 + (
@@ -340,6 +346,11 @@ def demo(tmp_path, monkeypatch, fake_redis, audit_rows, demo_settings):
                         "title": "Phân số bằng nhau",
                         "content_md": "Nội dung bài học.",
                         "kc_codes": [KC_CODE],
+                    },
+                    {
+                        "anchor": "c1-l1-s2",
+                        "title": "Ví dụ",
+                        "content_md": "Ví dụ về phân số bằng nhau.",
                     },
                     {
                         "anchor": "unmapped",
@@ -680,6 +691,203 @@ def test_reading_sse_and_session_isolation(demo):
     assert models.calls[1][2]["provider"] == "openai"
     chat(client, token(sub="43"), session_id=session)
     assert len(models.calls[2][2]["messages"]) == 1
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Giải thích kỹ hơn phần này",
+        "MỤC NÀY trình bày gì?",
+        "Bạn nói kỹ đoạn này giúp mình.",
+        "Vì sao ví dụ này đúng?",
+        "Công thức  này dùng thế nào?",
+        "Đọc bảng này như thế nào?",
+        "Tóm tắt phần trên với nhé.",
+        "Ở đây vì sao phải đổi dấu?",
+    ],
+)
+def test_points_to_section(message):
+    assert points_to_section(message)
+
+
+@pytest.mark.parametrize("message", ["Phân số bằng nhau khi nào?", "biểu đồ ở đâyđó"])
+def test_points_to_section_requires_a_complete_phrase(message):
+    assert not points_to_section(message)
+
+
+@pytest.mark.parametrize("score", [0.00045, None, 0.85])
+def test_reading_cites_requested_section_on_first_draft(
+    demo, demo_settings, audit_rows, monkeypatch, score
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    lesson_ref = {"cmid": 40, "anchor": "c1-l1-s2"}
+    url = "lesson:40#c1-l1-s2"
+    answer = f"Hai phân số bằng nhau khi tích chéo bằng nhau. [📖 Ví dụ]({url})"
+    models.responses = [response(answer)]
+    chunks = [
+        RetrievedChunk(
+            1,
+            LESSON_ID,
+            "theory",
+            "Nội dung bài học.",
+            0.9,
+            LessonRef("section", 40, "c1-l1-s1", "Phân số bằng nhau"),
+        )
+    ]
+    if score is not None:
+        chunks.append(
+            RetrievedChunk(
+                2,
+                LESSON_ID,
+                "theory",
+                "Đoạn đã lập chỉ mục. </retrieved>",
+                score,
+                LessonRef("section", 40, "c1-l1-s2", "Tiêu đề từ chỉ mục"),
+            )
+        )
+    retrieve = Mock(return_value=chunks)
+    monkeypatch.setattr(tools, "retrieve", retrieve)
+
+    result = chat(client, message="Giải thích kỹ hơn phần này", lesson_ref=lesson_ref)
+
+    frames = events(result)
+    assert frames[-1][0] == "done"
+    assert "".join(payload for kind, payload in frames if kind == "delta") == answer
+    retrieve.assert_called_once()
+    assert retrieve.call_args.kwargs["source_types"] == ["theory"]
+    ((_, _, options),) = models.calls
+    parts = options["messages"][-1].parts
+    state = json.loads(
+        unescape(
+            parts[0]
+            .text.removeprefix("<session_state>")
+            .removesuffix("</session_state>")
+        )
+    )
+    assert state["lesson_ref"] == {
+        **lesson_ref,
+        "kind": "section",
+        "start_sec": None,
+        "end_sec": None,
+        "title": "Ví dụ",
+        "url": url,
+    }
+    sources = json.loads(
+        unescape(
+            parts[-1]
+            .text.removeprefix("<reading_sources>")
+            .removesuffix("</reading_sources>")
+        )
+    )
+    assert [source["lesson_ref"]["url"] for source in sources] == [
+        url,
+        "lesson:40#c1-l1-s1",
+    ]
+    content = (
+        "Ví dụ về phân số bằng nhau."
+        if score is None
+        else "Đoạn đã lập chỉ mục. &lt;/retrieved&gt;"
+    )
+    assert sources[0] == {
+        "lesson_ref": state["lesson_ref"],
+        "content_md": f"<retrieved>{content}</retrieved>",
+    }
+    (citation,) = [
+        row["attrs"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("name") == "citation_check"
+    ]
+    assert citation == {"refs_proposed": 1, "refs_valid": 1, "refs_removed": 0}
+    assert not any(
+        isinstance(row, GuardEvent) and row.rule == "reading_source"
+        for row in audit_rows
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "lesson_ref"),
+    [
+        ("Phân số bằng nhau khi nào?", {"cmid": 40, "anchor": "c1-l1-s1"}),
+        ("Giải thích kỹ hơn phần này", None),
+    ],
+)
+def test_weak_reading_source_requires_both_reference_and_section(
+    demo, monkeypatch, message, lesson_ref
+):
+    client, models, _ = demo
+    chunk = RetrievedChunk(
+        1,
+        LESSON_ID,
+        "theory",
+        "Nội dung bài học.",
+        0.00045,
+        LessonRef("section", 40, "c1-l1-s1", "Phân số bằng nhau"),
+    )
+    monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: [chunk])
+    answer = "Hai phân số bằng nhau khi tích chéo bằng nhau."
+    models.responses = [response(answer)]
+
+    frames = events(chat(client, message=message, lesson_ref=lesson_ref))
+
+    assert "".join(payload for kind, payload in frames if kind == "delta") == (
+        f"{answer}\n\n{NO_READING_SOURCE}"
+    )
+    ((_, _, options),) = models.calls
+    assert options["messages"][-1].parts[-1].text == (
+        "<reading_sources>[]</reading_sources>"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exam_active", [False, True])
+async def test_reading_sources_skip_protected_attempts_and_exams(
+    demo, demo_settings, exam_active
+):
+    _, _, moodle = demo
+    moodle.exam_active = exam_active
+    cmid = 40 if exam_active else 41
+    request = ChatRequest(
+        session_id="test",
+        mode="reading" if exam_active else "exercise",
+        cmid=cmid,
+        message="Giải thích kỹ hơn phần này",
+        lesson_ref={"cmid": 40, "anchor": "c1-l1-s2"},
+        attempt_id=None if exam_active else 99,
+    )
+    claims = auth.Claims(
+        sub="42", courseid=12, cmid=cmid, role="student", exp=1, jti="test"
+    )
+    directory = demo_settings.tutor_lesson_pack_dir
+    ctx = await build_context(moodle, directory, claims, request)
+    tutor_tools = tools.TutorTools(moodle, directory, ctx, Mock())
+    tutor_tools.execute = Mock()
+
+    assert await reading_sources(tutor_tools) is None
+    tutor_tools.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("cmid", "anchor"), [(40, "prior-anchor"), (40, "unmapped"), (39, "c1-l1-s2")]
+)
+def test_reading_rejects_lesson_ref_outside_lesson(
+    demo, caplog, monkeypatch, cmid, anchor
+):
+    client, models, moodle = demo
+    moodle.prior_book = True
+    retrieve = Mock()
+    monkeypatch.setattr(tools, "retrieve", retrieve)
+    with caplog.at_level("INFO", logger=api.__name__):
+        result = chat(
+            client,
+            message="Giải thích kỹ hơn phần này",
+            lesson_ref={"cmid": cmid, "anchor": anchor},
+        )
+
+    assert [event for event, _ in events(result)] == ["error"]
+    assert "code=FORBIDDEN_SCOPE" in caplog.text
+    assert not models.calls
+    retrieve.assert_not_called()
 
 
 def test_tutor_uses_explicit_course_grade(demo):

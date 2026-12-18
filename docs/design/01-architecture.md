@@ -68,7 +68,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 ## 6. Xác thực & phân quyền
 - Widget → agent: JWT HS256 (secret chung `AITUTOR_JWT_SECRET`), claims `sub(userid), courseid, cmid, role, exp(5 phút), jti`.
 - Moodle lưu secret dùng chung ở cấu hình plugin `local_aitutor/jwt_secret`.
-- `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget giữ JWT trong bộ nhớ của trang, lấy mới trước lượt gửi khi đã hết hạn và thử lấy lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
+- `local_aitutor_get_token(cmid)` kiểm tra phiên đăng nhập, quyền truy cập hoạt động và capability `local/aitutor:use`. Widget lấy JWT dùng một lần cho mỗi tin nhắn và lấy JWT mới để thử lại một lần khi agent trả HTTP 401. JWT được gửi qua header `Authorization`.
 - Agent gọi Moodle bằng REST token của tài khoản dịch vụ trong danh sách người dùng được phép của `local_aitutor_service`.
   Vai trò dịch vụ cần `webservice/rest:use` và `local/aitutor:manage` ở context hệ thống. Service công bố bốn hàm đọc và hàm báo giáo viên `local_aitutor_notify_teachers`.
 - Giáo viên xem trang thống kê kết quả từng học sinh (`/local/aitutor/reports.php`, xuất CSV) trong Moodle theo capability `local/aitutor:viewreports` (context course). Moodle đọc thêm số liệu tổng hợp Trợ giảng AI và KC mastery từ endpoint nội bộ `POST /reports/course_summary` của agent, ký HMAC-SHA256 bằng `AITUTOR_JWT_SECRET`.
