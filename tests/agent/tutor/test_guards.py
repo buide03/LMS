@@ -19,6 +19,7 @@ from lms.core import llm
         ("Mình áp dụng công thức này đúng chưa?", "check_work"),
         ("Cho mình 1 ví dụ dễ hiểu", "concept_question"),
         ("Giải thích kỹ hơn công thức này", "concept_question"),
+        ("Giải thích kỹ hơn phần này", "concept_question"),
         ("Tóm tắt ý chính mục này giúp mình", "concept_question"),
         ("Bài này nói về nội dung gì vậy?", "concept_question"),
         ("Phần này mình chưa hiểu lắm", "concept_question"),
