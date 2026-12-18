@@ -111,7 +111,7 @@ def read_tutor(db: Session, course: int, start: datetime, end: datetime) -> dict
     mastery = KcMastery
     daily = db.execute(
         text(
-            "SELECT userid, day, turns, answer_seeking_blocked "
+            "SELECT userid, day, turns, answer_seeking_blocked, answer_requests "
             "FROM aitutor.v_student_tutor_daily "
             "WHERE courseid = :course AND day >= :first AND day <= :last"
         ),
@@ -134,6 +134,8 @@ def read_tutor(db: Session, course: int, start: datetime, end: datetime) -> dict
                 trace.kc_codes,
                 trace.hint_level,
                 trace.answer_seeking_blocked,
+                trace.intent,
+                trace.attempt_state,
                 trace.escalated,
                 trace.status,
             ],

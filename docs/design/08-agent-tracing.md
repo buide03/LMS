@@ -28,6 +28,7 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `lesson_id` | text null | mã lesson pack đã xác minh cho phiên memory |
 | `memory_session` | bool null | lượt thuộc phiên memory; lượt cũ để null |
 | `attempt_state` | text null | `inprogress` / `finished` / null |
+| `intent` | text null | Ý định của học sinh do InputGuard phân loại. Dùng cho thống kê. Lượt chưa phân loại hoặc dữ liệu cũ để null. |
 | `provider`, `model` | text | lấy từ router lúc chạy |
 | `started_at`, `ended_at` | timestamptz | |
 | `duration_ms`, `ttfb_ms` | int | `ttfb_ms` là thời gian tới byte SSE đầu tiên có nội dung (không tính `: ping`) |
@@ -66,7 +67,7 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `name` | `attrs` được phép |
 |---|---|
 | `auth`, `quota` | `ok`, `reason_code` |
-| `input_guard` | `category` (on_topic, off_topic, wellbeing, abuse, injection), `pii_redacted` (bool), `llm_used` (bool) |
+| `input_guard` | `category` (on_topic, off_topic, wellbeing, abuse, injection), `intent` (concept_question, hint_request, answer_request, check_work, off_topic, other, bỏ qua khi null), `pii_redacted` (bool), `llm_used` (bool) |
 | `context_build` | `lesson_pack_found` (bool), `sections`, `profile_tokens`, `cached_prefix` (bool) |
 | `llm.call` | `task`, `provider`, `model`, `effort`, `round`, `stop_reason`, `input_tokens`, `total_input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_input_tokens`, `cache_creation_long_ttl_input_tokens`, `reasoning_tokens`, `cost_usd_est`, `llm_usage_id` |
 | `tool.<tên tool>` | `ok`, `error_code`, `is_error` (input chi tiết đã có trong `tool_call_log`, nối qua `trace_id`) |
@@ -113,7 +114,8 @@ dựa trên các span có `status=ok` và `model_loaded=true`.
 Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùng chung bảng này.
 
 ## 5b. Tổng hợp theo học sinh (đầu vào cho agent của giáo viên, 04)
-- View SQL `aitutor.v_student_tutor_daily(userid, courseid, day, sessions, turns, kc_codes, answer_seeking_blocked, escalations, off_topic_turns, p95_duration_ms, cost_usd_est)`, dựng từ `agent_trace`.
+- View SQL `aitutor.v_student_tutor_daily(userid, courseid, day, sessions, turns, kc_codes, answer_seeking_blocked, escalations, off_topic_turns, p95_duration_ms, cost_usd_est, answer_requests)`, dựng từ `agent_trace`.
+- `answer_requests` đếm lượt có `intent = 'answer_request'` và `attempt_state = 'inprogress'`, kể cả khi Tutor tự từ chối bằng lời. Luật `answer_seeking` dùng tổng `answer_requests_7d` ([04 §4b](04-analytics-workflow.md#4b-tương-tác-với-trợ-giảng-ai-theo-từng-học-sinh-bổ-sung-2026-12-14)). `answer_seeking_blocked` ghi số lần cơ chế bảo vệ chặn Tutor đưa đáp án.
 - `day` là ngày bắt đầu lượt theo múi giờ Việt Nam. View lấy lượt Tutor có định danh học sinh và khoá đã xác thực. Mỗi nhóm đếm số phiên phân biệt và hợp các mã KC. Trace từ bộ eval có `agent=tutor_eval`.
 - `memory.writer` (03 §4.2b) đọc `agent_trace` theo `session_id` để tính phần số đếm của `tutor_session`.
 - Khi bật memory, lượt đã vào phiên luôn có dòng trace tối thiểu để tính số đếm. Nếu trace chi tiết bị tắt hoặc lượt không được lấy mẫu, dòng này không có cây span hay ID trace công khai. Khi được lấy mẫu, writer dùng trace riêng với `agent=memory_writer` và cùng `session_id`.

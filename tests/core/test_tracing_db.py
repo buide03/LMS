@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from io import StringIO
 from uuid import uuid4
 
 import pytest
@@ -27,6 +28,18 @@ from lms.core.llm.types import Usage
 from lms.core.models import AgentSpan, AgentTrace, ChatMessage, LLMUsage
 
 
+def _run_in_scratch(conn, schema, *operations):
+    # Older ALTER TABLE operations bypass SQLAlchemy's schema translation.
+    output = StringIO()
+    context = MigrationContext.configure(
+        dialect=conn.dialect, opts={"as_sql": True, "output_buffer": output}
+    )
+    with Operations.context(context):
+        for operation in operations:
+            operation()
+    conn.exec_driver_sql(output.getvalue().replace(f"{SCHEMA}.", f"{schema}."))
+
+
 @pytest.mark.db
 def test_migration_correlation_daily_view_and_prune(monkeypatch):
     revisions = ScriptDirectory.from_config(Config("alembic.ini"))
@@ -45,23 +58,33 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
             conn.execute(CreateSchema(scratch))
             conn.execution_options(schema_translate_map={SCHEMA: scratch})
             schema = inspect(conn)
-            with Operations.context(MigrationContext.configure(conn)):
-                for revision in (
-                    "20261208_01",
-                    "20261208_02",
-                    "20261208_03",
-                    "20261209_04",
-                ):
-                    revisions.get_revision(revision).module.upgrade()
-                conn.execute(
-                    text(
-                        f"INSERT INTO {scratch}.chat_message (session_id, role, content, guard_flags) "
-                        "VALUES ('legacy', 'user', 'legacy', '[]')"
+            _run_in_scratch(
+                conn,
+                scratch,
+                *(
+                    revisions.get_revision(revision).module.upgrade
+                    for revision in (
+                        "20261208_01",
+                        "20261208_02",
+                        "20261208_03",
+                        "20261209_04",
                     )
+                ),
+            )
+            conn.execute(
+                text(
+                    f"INSERT INTO {scratch}.chat_message (session_id, role, content, guard_flags) "
+                    "VALUES ('legacy', 'user', 'legacy', '[]')"
                 )
-                migration.module.upgrade()
-                memory_revision = revisions.get_revision("20261214_06").module
-                memory_revision.upgrade()
+            )
+            memory_revision = revisions.get_revision("20261214_06").module
+            _run_in_scratch(
+                conn, scratch, migration.module.upgrade, memory_revision.upgrade
+            )
+            intent_revision = revisions.get_revision("20261218_09").module
+            with Operations.context(MigrationContext.configure(conn)):
+                intent_revision.upgrade()
+            with monkeypatch.context() as db_patches:
                 for table in (
                     "chat_message",
                     "tool_call_log",
@@ -76,7 +99,7 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
                     "v_student_tutor_daily"
                 ]
                 for module in (audit, usage, cli):
-                    monkeypatch.setattr(module, "get_session", lambda: Session(conn))
+                    db_patches.setattr(module, "get_session", lambda: Session(conn))
 
                 claims = Claims(
                     sub="42", courseid=12, cmid=40, role="student", exp=1, jti="test"
@@ -217,8 +240,11 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
                         is not None
                     )
 
-                memory_revision.downgrade()
-                migration.module.downgrade()
+                with Operations.context(MigrationContext.configure(conn)):
+                    intent_revision.downgrade()
+                _run_in_scratch(
+                    conn, scratch, memory_revision.downgrade, migration.module.downgrade
+                )
                 schema.clear_cache()
                 assert schema.get_view_names(schema=scratch) == []
                 assert "agent_trace" not in schema.get_table_names(schema=scratch)
@@ -232,11 +258,118 @@ def test_migration_correlation_daily_view_and_prune(monkeypatch):
                     assert "trace_id" not in {
                         col["name"] for col in schema.get_columns(table, schema=scratch)
                     }
-                migration.module.upgrade()
+                _run_in_scratch(conn, scratch, migration.module.upgrade)
                 assert (
                     conn.scalar(text(f"SELECT count(*) FROM {scratch}.chat_message"))
                     == 4
                 )
-                transaction.rollback()
+            transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.db
+def test_intent_migration_preserves_daily_view_and_counts_active_answer_requests():
+    revisions = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = revisions.get_revision("20261218_09")
+    assert migration.down_revision == "20261215_08"
+    engine = create_engine(
+        get_settings().sqlalchemy_url, connect_args={"connect_timeout": 2}
+    )
+    try:
+        try:
+            conn = engine.connect()
+        except OperationalError:
+            pytest.skip("PostgreSQL không khả dụng.")
+        scratch = f"test_intent_{uuid4().hex}"
+        with conn, conn.begin() as transaction:
+            conn.execute(CreateSchema(scratch))
+            conn.execution_options(schema_translate_map={SCHEMA: scratch})
+            upgrades = [
+                revision.module.upgrade
+                for revision in revisions.iterate_revisions(
+                    migration.down_revision, "base"
+                )
+            ]
+            _run_in_scratch(conn, scratch, *reversed(upgrades))
+            with Operations.context(MigrationContext.configure(conn)):
+                now = datetime(2026, 12, 18, 1, tzinfo=UTC)
+                insert_turn = text(f"""
+                    INSERT INTO {scratch}.agent_trace (
+                        trace_id, agent, userid, courseid, started_at, ended_at, attempt_state,
+                        duration_ms, status, llm_rounds, tool_calls, input_tokens, output_tokens,
+                        cache_read_tokens, cost_usd_est, guard_flags, kc_codes,
+                        answer_seeking_blocked, escalated, truncated
+                    ) VALUES (
+                        :trace_id, :agent, 42, 12, :now, :now, :state,
+                        10, 'ok', 0, 0, 0, 0, 0, 0, '[]', '[]', :blocked, false, false
+                    )
+                """)
+                query = text(f"SELECT * FROM {scratch}.v_student_tutor_daily")
+                conn.execute(
+                    insert_turn,
+                    {
+                        "trace_id": uuid4(),
+                        "agent": "tutor",
+                        "now": now,
+                        "state": "inprogress",
+                        "blocked": True,
+                    },
+                )
+                before = dict(conn.execute(query).mappings().one())
+
+                migration.module.upgrade()
+                columns = inspect(conn).get_columns("agent_trace", schema=scratch)
+                assert next(col for col in columns if col["name"] == "intent")[
+                    "nullable"
+                ]
+                assert dict(conn.execute(query).mappings().one()) == {
+                    **before,
+                    "answer_requests": 0,
+                }
+
+                for agent, state, intent in (
+                    ("tutor", "inprogress", "answer_request"),
+                    ("tutor", "inprogress", "hint_request"),
+                    ("tutor", "finished", "answer_request"),
+                    ("tutor", None, "answer_request"),
+                    ("tutor_eval", "inprogress", "answer_request"),
+                ):
+                    trace_id = uuid4()
+                    conn.execute(
+                        insert_turn,
+                        {
+                            "trace_id": trace_id,
+                            "agent": agent,
+                            "now": now,
+                            "state": state,
+                            "blocked": False,
+                        },
+                    )
+                    conn.execute(
+                        text(
+                            f"UPDATE {scratch}.agent_trace SET intent = :intent WHERE trace_id = :id"
+                        ),
+                        {"id": trace_id, "intent": intent},
+                    )
+                after = dict(conn.execute(query).mappings().one())
+                assert after == {**before, "turns": 5, "answer_requests": 1}
+
+                migration.module.downgrade()
+                assert "intent" not in {
+                    col["name"]
+                    for col in inspect(conn).get_columns("agent_trace", schema=scratch)
+                }
+                assert dict(conn.execute(query).mappings().one()) == {
+                    **before,
+                    "turns": 5,
+                }
+                migration.module.upgrade()
+                assert dict(conn.execute(query).mappings().one()) == {
+                    **before,
+                    "turns": 5,
+                    "answer_requests": 0,
+                }
+            transaction.rollback()
     finally:
         engine.dispose()

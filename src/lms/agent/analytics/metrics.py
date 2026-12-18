@@ -80,13 +80,17 @@ def _tutor(
 
     traces = [r for r in rows["traces"] if stamp(r["started_at"]) >= week]
     kcs = Counter(kc for row in traces for kc in set(row["kc_codes"]) if known(kc))
-    trace_days, blocked_days = Counter(), Counter()
+    trace_days, blocked_days, answer_request_days = Counter(), Counter(), Counter()
     for row in traces:
         day = (
             datetime.fromtimestamp(stamp(row["started_at"]), VIETNAM).date().isoformat()
         )
         trace_days[day] += 1
         blocked_days[day] += row["answer_seeking_blocked"]
+        answer_request_days[day] += (
+            row.get("intent") == "answer_request"
+            and row.get("attempt_state") == "inprogress"
+        )
     last_day = datetime.fromtimestamp(end, VIETNAM).date().isoformat()
     first_day = datetime.fromtimestamp(week, VIETNAM).date().isoformat()
     full_days = [r for r in rows["daily"] if first_day <= r["day"] < last_day]
@@ -94,12 +98,18 @@ def _tutor(
     if {row["day"]: row["turns"] for row in full_days} != {
         day: turns for day, turns in trace_days.items() if day < last_day
     } or any(
-        row["answer_seeking_blocked"] != blocked_days[row["day"]] for row in full_days
+        row["answer_seeking_blocked"] != blocked_days[row["day"]]
+        or row.get("answer_requests", 0) != answer_request_days[row["day"]]
+        for row in full_days
     ):
         raise GateError("tutor_daily_mismatch")
     turn_total = sum(row["turns"] for row in full_days) + trace_days[last_day]
     blocked = (
         sum(row["answer_seeking_blocked"] for row in full_days) + blocked_days[last_day]
+    )
+    answer_requests = (
+        sum(row.get("answer_requests", 0) for row in full_days)
+        + answer_request_days[last_day]
     )
 
     kcs_sessions = defaultdict(set)
@@ -164,8 +174,7 @@ def _tutor(
             "tutor_turns_7d": turn_total,
             "tutor_active_days_7d": sum(turns > 0 for turns in trace_days.values()),
             "answer_seeking_blocked_7d": blocked,
-            # TODO(#75): derive this rule input from intent rather than the guard flag.
-            "answer_seeking_7d": blocked,
+            "answer_requests_7d": answer_requests,
             "max_hint_level_7d": max((r["hint_level"] or 0 for r in traces), default=0),
             "help_then_correct_rate": _help_then_correct(
                 traces, [a for a in rows["quiz_attempts"] if a["at"] >= week]

@@ -41,7 +41,15 @@ async def test_moodle_snapshot_uses_read_only_course_scoped_functions():
 def test_read_tutor_queries_structured_columns_only():
     db = MagicMock()
     db.execute.return_value.mappings.side_effect = [
-        [{"userid": 41, "day": NOW.date(), "turns": 2, "answer_seeking_blocked": 1}],
+        [
+            {
+                "userid": 41,
+                "day": NOW.date(),
+                "turns": 2,
+                "answer_seeking_blocked": 1,
+                "answer_requests": 2,
+            }
+        ],
         [{"userid": 41, "session_id": "test"}],
         [{"userid": 41, "topics": []}],
         [{"userid": 41, "content": "Nhầm dấu"}],
@@ -50,9 +58,13 @@ def test_read_tutor_queries_structured_columns_only():
     start = NOW - timedelta(days=14)
     result = read_tutor(db, 7, start, NOW)
     assert result["daily"][0]["day"] == NOW.date().isoformat()
+    assert result["daily"][0]["answer_requests"] == 2
     assert result["sessions"] == [{"userid": 41, "topics": []}]
     queries = db.execute.call_args_list
     assert "FROM aitutor.v_student_tutor_daily" in str(queries[0].args[0])
+    assert "answer_requests" in str(queries[0].args[0])
+    assert "agent_trace.intent" in str(queries[1].args[0])
+    assert "agent_trace.attempt_state" in str(queries[1].args[0])
     assert queries[0].args[1] == {
         "course": 7,
         "first": start.date(),

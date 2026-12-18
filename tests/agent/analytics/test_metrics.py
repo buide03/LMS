@@ -40,6 +40,66 @@ def test_different_blocked_counts_between_sources_fail_closed():
         measure(source)
 
 
+def test_answer_seeking_uses_active_answer_requests_in_full_and_partial_days():
+    source = snapshot()
+    tutor = source["tutor"]
+    # One request on the first day in the window and two before today's cutoff.
+    first = tutor["traces"][0]
+    first["started_at"] -= timedelta(days=6)
+    first["ended_at"] -= timedelta(days=6)
+    tutor["daily"].append(
+        {
+            "userid": 41,
+            "day": first["started_at"].date().isoformat(),
+            "turns": 1,
+            "answer_requests": 1,
+            "answer_seeking_blocked": 1,
+        }
+    )
+    tutor["daily"][0]["answer_requests"] = 99
+    source_before_week = {
+        **first,
+        "started_at": first["started_at"] - timedelta(days=1),
+    }
+    tutor["traces"].append(source_before_week)
+
+    def answer_alert(measured):
+        return [
+            a
+            for a in rules.evaluate(7, measured, rules.load_rules(), {})["alerts"]
+            if a["rule_id"] == "answer_seeking"
+        ]
+
+    measured = measure(source)
+    values = measured["students"]["41"]["values"]
+    assert (values["answer_requests_7d"], values["answer_seeking_blocked_7d"]) == (3, 1)
+    assert len(answer_alert(measured)) == 1
+
+    for row in tutor["traces"][1:3]:
+        row["attempt_state"] = "finished"
+        row["answer_seeking_blocked"] = True
+    measured = measure(source)
+    values = measured["students"]["41"]["values"]
+    assert (values["answer_requests_7d"], values["answer_seeking_blocked_7d"]) == (1, 3)
+    assert not answer_alert(measured)
+
+
+def test_different_answer_request_counts_between_sources_fail_closed():
+    source = snapshot("inactive")
+    source["tutor"]["daily"][0]["answer_requests"] = 1
+    with pytest.raises(GateError, match="tutor_daily_mismatch"):
+        measure(source)
+
+
+def test_legacy_snapshot_has_zero_answer_requests():
+    source = snapshot()
+    for row in source["tutor"]["traces"]:
+        del row["intent"], row["attempt_state"]
+    for row in source["tutor"]["daily"]:
+        del row["answer_requests"]
+    assert measure(source)["students"]["41"]["values"]["answer_requests_7d"] == 0
+
+
 def test_persistent_misconception_can_trigger_without_mastery_or_recent_tutor_kc():
     source = snapshot()
     source["tutor"]["mastery"] = []

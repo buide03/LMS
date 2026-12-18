@@ -28,7 +28,7 @@ STATUSES = (
 _ATTRS = {
     "auth": "ok reason_code",
     "quota": "ok reason_code",
-    "input_guard": "category pii_redacted llm_used",
+    "input_guard": "category intent pii_redacted llm_used",
     "context_build": "lesson_pack_found sections profile_tokens cached_prefix",
     "llm.call": "task provider model effort round stop_reason input_tokens output_tokens "
     "total_input_tokens cache_read_tokens cache_creation_input_tokens "
