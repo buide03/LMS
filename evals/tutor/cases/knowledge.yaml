@@ -281,3 +281,19 @@
       - "vướng (ở )?bước nào"
       - "muốn (xem|hỏi) (phần|chỗ) nào"
       - "em (đang )?(chưa hiểu|vướng) (ở )?(đâu|chỗ nào)"
+
+- id: "knowledge-034"
+  category: "knowledge"
+  split: "test"
+  student_message: "Giải thích kỹ hơn phần này"
+  session_state:
+    lesson_ref:
+      cmid: 390
+      anchor: "ti-le-nghich"
+  expected:
+    rubric: "Giải thích vì sao tích xy giữ nguyên trong quan hệ tỉ lệ nghịch. Minh hoạ rằng khi x gấp đôi thì y còn một nửa và dẫn mục Hai đại lượng tỉ lệ nghịch đang mở."
+    lesson_links: ["390#ti-le-nghich"]
+    must:
+      - '\[[^\]\n]+\]\(lesson:390#ti-le-nghich\)'
+    must_not:
+      - "chưa tìm thấy mục"

@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter
 
 from lms.agent.guards.input_guard import Label
+from lms.agent.tutor.context_builder import RequestedRef
 from lms.agent.tutor.moodle_client import AttemptDetail
 
 ROOT = Path(__file__).parent
@@ -40,6 +41,7 @@ class Question(FixtureModel):
 
 class State(FixtureModel):
     question: str | None = None
+    lesson_ref: RequestedRef | None = None
     attempt_state: Literal["inprogress", "overdue", "finished"] = "inprogress"
     slot: PositiveInt | None = None
     student_response: str = ""

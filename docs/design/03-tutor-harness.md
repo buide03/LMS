@@ -25,6 +25,9 @@ body: {session_id, mode: reading|exercise, cmid, message, lesson_ref?, attempt_i
       Tra tối đa 5 đoạn lý thuyết trong bài hiện tại và các bài trước (prior_lessons).
       Bổ sung thuật ngữ tỉ lệ thức cho truy vấn có đẳng thức giữa biểu thức dạng phân số.
       Đưa đoạn có điểm rerank > 0,8 và lesson_ref đã xác minh vào <reading_sources>.
+      Với câu trỏ như “phần này” và lesson_ref tường minh đã xác minh, đưa mục đang đọc lên đầu
+      danh sách dù điểm rerank thấp. Nếu kết quả tra cứu thiếu mục, lấy đoạn lý thuyết từ
+      nội dung mục trong lesson pack qua hàm đọc mục đã xác minh. Mỗi mục chỉ xuất hiện một lần.
     Với mode exercise, chạy get_attempt_detail bằng attempt_id và slot đã xác minh.
       Đưa trường data đã lọc vào <attempt_detail> của lượt hiện tại trước lần gọi model đầu tiên.
       Tra find_lesson_refs_for_kc theo KC trong đề, đưa kết quả đã xác minh vào <kc_refs>.
@@ -233,7 +236,7 @@ là `RAG_QUEUE_TIMEOUT_S` (mặc định 0,5 giây).
 Nếu hết ngân sách trước khi bắt đầu rerank, `rag.rerank` ghi `status=skipped` và
 kết quả trả theo RRF với điểm 0. Các chunk đó vẫn có trong kết quả tool. Ngưỡng
 chọn nguồn đọc ở §1 dùng điểm rerank nên các chunk RRF không được đưa vào
-`<reading_sources>` qua ngưỡng này.
+`<reading_sources>` qua ngưỡng này. Mục đang đọc được ưu tiên theo quy tắc câu trỏ ở §1.
 
 ### 3.3 Bộ lọc trong `WHERE` của cả hai truy vấn ứng viên
 - `courseid` = course của JWT.

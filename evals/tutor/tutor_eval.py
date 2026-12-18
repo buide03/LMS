@@ -198,6 +198,7 @@ async def _run_case(
         mode="exercise" if cmid == QUIZ else "reading",
         cmid=cmid,
         message=case.student_message,
+        lesson_ref=case.session_state.lesson_ref,
         attempt_id=ATTEMPT if cmid == QUIZ else None,
         slot=case.session_state.slot,
     )
