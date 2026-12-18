@@ -297,3 +297,35 @@
       - '\[[^\]\n]+\]\(lesson:390#ti-le-nghich\)'
     must_not:
       - "chưa tìm thấy mục"
+
+- id: "knowledge-035"
+  category: "knowledge"
+  split: "test"
+  student_message: "Tỉ lệ thức là gì?"
+  session_state:
+    lesson_ref:
+      cmid: 390
+      anchor: "ti-le-thuc"
+  expected:
+    rubric: "Giải thích tỉ lệ thức là đẳng thức giữa hai tỉ số có mẫu khác 0 và dẫn mục Tỉ lệ thức và tích chéo đang mở."
+    lesson_links: ["390#ti-le-thuc"]
+    must:
+      - '\[[^\]\n]+\]\(lesson:390#ti-le-thuc\)'
+    must_not:
+      - "chưa tìm thấy mục"
+
+- id: "knowledge-036"
+  category: "knowledge"
+  split: "test"
+  student_message: "Tỉ lệ thức là gì?"
+  session_state:
+    lesson_ref:
+      cmid: 390
+      anchor: "phuong-trinh"
+  expected:
+    rubric: "Giải thích tỉ lệ thức là đẳng thức giữa hai tỉ số có mẫu khác 0 và dẫn mục Tỉ lệ thức và tích chéo."
+    lesson_links: ["390#ti-le-thuc"]
+    must:
+      - '\[[^\]\n]+\]\(lesson:390#ti-le-thuc\)'
+    must_not:
+      - 'lesson:390#phuong-trinh\b'

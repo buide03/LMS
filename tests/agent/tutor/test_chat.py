@@ -318,7 +318,8 @@ def audit_rows(monkeypatch):
 
 
 @pytest.fixture
-def demo_settings(tmp_path):
+def demo_settings(tmp_path, monkeypatch):
+    monkeypatch.delenv("READING_CURRENT_SECTION_MIN_SCORE", raising=False)
     return Settings(
         _env_file=None,
         aitutor_jwt_secret=SECRET,
@@ -717,9 +718,20 @@ def test_points_to_section_requires_a_complete_phrase(message):
     assert not points_to_section(message)
 
 
-@pytest.mark.parametrize("score", [0.00045, None, 0.85])
+@pytest.mark.parametrize(
+    ("message", "score"),
+    [
+        ("Giải thích kỹ hơn phần này", 0.00045),
+        ("Giải thích kỹ hơn phần này", 0.0),
+        ("Giải thích kỹ hơn phần này", None),
+        ("Giải thích kỹ hơn phần này", 0.85),
+        ("Cho mình một ví dụ hai phân số bằng nhau?", 0.7),
+        ("Cho mình một ví dụ hai phân số bằng nhau?", 0.72),
+        ("Cho mình một ví dụ hai phân số bằng nhau?", 0.85),
+    ],
+)
 def test_reading_cites_requested_section_on_first_draft(
-    demo, demo_settings, audit_rows, monkeypatch, score
+    demo, demo_settings, audit_rows, monkeypatch, message, score
 ):
     client, models, _ = demo
     demo_settings.trace_enabled = True
@@ -751,11 +763,13 @@ def test_reading_cites_requested_section_on_first_draft(
     retrieve = Mock(return_value=chunks)
     monkeypatch.setattr(tools, "retrieve", retrieve)
 
-    result = chat(client, message="Giải thích kỹ hơn phần này", lesson_ref=lesson_ref)
+    result = chat(client, message=message, lesson_ref=lesson_ref)
 
     frames = events(result)
     assert frames[-1][0] == "done"
-    assert "".join(payload for kind, payload in frames if kind == "delta") == answer
+    reply = "".join(payload for kind, payload in frames if kind == "delta")
+    assert reply == answer
+    assert NO_READING_SOURCE not in reply
     retrieve.assert_called_once()
     assert retrieve.call_args.kwargs["source_types"] == ["theory"]
     ((_, _, options),) = models.calls
@@ -808,22 +822,29 @@ def test_reading_cites_requested_section_on_first_draft(
 
 
 @pytest.mark.parametrize(
-    ("message", "lesson_ref"),
+    ("message", "explicit_anchor", "score", "min_score"),
     [
-        ("Phân số bằng nhau khi nào?", {"cmid": 40, "anchor": "c1-l1-s1"}),
-        ("Giải thích kỹ hơn phần này", None),
+        ("Giải thích kỹ hơn phần này", None, 0.72, None),
+        ("Phân số bằng nhau khi nào?", None, 0.72, None),
+        ("Phân số bằng nhau khi nào?", "c1-l1-s1", 0.69, None),
+        ("Phân số bằng nhau khi nào?", "c1-l1-s1", 0.72, 0.73),
+        ("Phân số bằng nhau khi nào?", "c1-l1-s1", 0.0, 0.0),
+        ("Phân số bằng nhau khi nào?", "c1-l1-s2", 0.8, None),
     ],
 )
-def test_weak_reading_source_requires_both_reference_and_section(
-    demo, monkeypatch, message, lesson_ref
+def test_reading_rejects_chunks_without_a_qualifying_score(
+    demo, demo_settings, monkeypatch, message, explicit_anchor, score, min_score
 ):
     client, models, _ = demo
+    if min_score is not None:
+        demo_settings.reading_current_section_min_score = min_score
+    lesson_ref = {"cmid": 40, "anchor": explicit_anchor} if explicit_anchor else None
     chunk = RetrievedChunk(
         1,
         LESSON_ID,
         "theory",
         "Nội dung bài học.",
-        0.00045,
+        score,
         LessonRef("section", 40, "c1-l1-s1", "Phân số bằng nhau"),
     )
     monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: [chunk])
@@ -853,7 +874,7 @@ async def test_reading_sources_skip_protected_attempts_and_exams(
         session_id="test",
         mode="reading" if exam_active else "exercise",
         cmid=cmid,
-        message="Giải thích kỹ hơn phần này",
+        message="Phân số bằng nhau khi nào?",
         lesson_ref={"cmid": 40, "anchor": "c1-l1-s2"},
         attempt_id=None if exam_active else 99,
     )
@@ -865,7 +886,13 @@ async def test_reading_sources_skip_protected_attempts_and_exams(
     tutor_tools = tools.TutorTools(moodle, directory, ctx, Mock())
     tutor_tools.execute = Mock()
 
-    assert await reading_sources(tutor_tools) is None
+    assert (
+        await reading_sources(
+            tutor_tools,
+            current_section_min_score=demo_settings.reading_current_section_min_score,
+        )
+        is None
+    )
     tutor_tools.execute.assert_not_called()
 
 
@@ -882,7 +909,7 @@ def test_reading_rejects_lesson_ref_outside_lesson(
     with caplog.at_level("INFO", logger=api.__name__):
         result = chat(
             client,
-            message="Giải thích kỹ hơn phần này",
+            message="Phân số bằng nhau khi nào?",
             lesson_ref={"cmid": cmid, "anchor": anchor},
         )
 

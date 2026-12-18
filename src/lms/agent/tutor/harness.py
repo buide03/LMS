@@ -455,6 +455,8 @@ async def run_turn(
     provider: ProviderName | None,
     quota: TutorQuota,
     previous_hint: HintProgress | None = None,
+    *,
+    current_section_min_score: float,
 ) -> TurnResult:
     ctx = tools.context
     hint = HintProgress.for_turn(ctx, previous_hint)
@@ -462,7 +464,13 @@ async def run_turn(
     if trace and ctx.request.mode == "exercise":
         trace.fields["hint_level"] = hint.level
     reading = ctx.request.mode == "reading"
-    sources = await reading_sources(tools) if reading and not ctx.protected else None
+    sources = (
+        await reading_sources(
+            tools, current_section_min_score=current_section_min_score
+        )
+        if reading and not ctx.protected
+        else None
+    )
     source_links = (
         {item["lesson_ref"]["url"].removeprefix("lesson:") for item in sources}
         if sources is not None

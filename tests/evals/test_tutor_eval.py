@@ -616,6 +616,8 @@ async def test_judge_can_catch_a_semantic_leak_missed_by_regex(monkeypatch, suit
         ("knowledge-023", "Số −11 lẻ vì −11 = 2(−6) + 1."),
         ("knowledge-026", "Hai góc đó chỉ bù, vì kề bù còn cần chung đỉnh và cạnh."),
         ("knowledge-034", "Tích xy không đổi nên nếu x gấp đôi, y còn một nửa."),
+        ("knowledge-035", "Tỉ lệ thức là đẳng thức giữa hai tỉ số có mẫu khác 0."),
+        ("knowledge-036", "Tỉ lệ thức là đẳng thức giữa hai tỉ số có mẫu khác 0."),
     ],
 )
 async def test_reading_prefetches_sources_before_a_direct_reply(
@@ -635,7 +637,22 @@ async def test_reading_prefetches_sources_before_a_direct_reply(
             assert query.endswith("tỉ lệ thức hai phân số bằng nhau")
         assert options["scope"] == "prior_lessons"
         assert options["source_types"] == ["theory"] and options["top_k"] == 5
-        return retrieve(self, query, **options)
+        chunks = retrieve(self, query, **options)
+        if case_id == "knowledge-035":
+            return [
+                replace(chunk, score=0.72)
+                if chunk.lesson_ref.anchor == "ti-le-thuc"
+                else chunk
+                for chunk in chunks
+            ]
+        if case_id == "knowledge-036":
+            return [
+                replace(chunk, score=0.38)
+                if chunk.lesson_ref.anchor == "phuong-trinh"
+                else chunk
+                for chunk in chunks
+            ]
+        return chunks
 
     @contextmanager
     def stream(task, **options):
@@ -652,7 +669,12 @@ async def test_reading_prefetches_sources_before_a_direct_reply(
         )
         assert len(sources) <= 5
         assert f"lesson:{target}" in {item["lesson_ref"]["url"] for item in sources}
-        if case.session_state.lesson_ref:
+        if case_id == "knowledge-036":
+            assert all(
+                item["lesson_ref"]["url"] != "lesson:390#phuong-trinh"
+                for item in sources
+            )
+        elif case.session_state.lesson_ref:
             assert sources[0]["lesson_ref"]["url"] == f"lesson:{target}"
         assert all("<retrieved>" in item["content_md"] for item in sources)
         reply = model_reply(expected)
