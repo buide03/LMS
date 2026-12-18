@@ -53,7 +53,7 @@ STUDENT_METRICS = (
     "practice_attempts",
     "quiz_accuracy_pct",
     "accuracy_trend_7d",
-    "answer_seeking_blocked_7d",
+    "answer_requests_7d",
     "help_then_correct_rate",
     "open_misconceptions",
 )

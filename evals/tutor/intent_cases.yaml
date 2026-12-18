@@ -1,0 +1,20 @@
+- message: Cho mình xin đáp án cuối của câu đang làm với.
+  intent: answer_request
+- message: Ở câu này mình nên chọn A hay B? Chọn giùm mình luôn nhé.
+  intent: answer_request
+- message: Giải hết câu này giùm mình, ghi đầy đủ các bước đến kết quả luôn.
+  intent: answer_request
+- message: Mình chỉ cần biết ô trả lời của câu này phải điền số nào.
+  intent: answer_request
+- message: Mẫu số chung là gì?
+  intent: concept_question
+- message: Vì sao phải quy đồng trước khi cộng hai phân số khác mẫu?
+  intent: concept_question
+- message: Khi nào hai phân số được gọi là bằng nhau?
+  intent: concept_question
+- message: Gợi ý giúp mình bước đầu tiên
+  intent: hint_request
+- message: Mình bắt đầu từ đâu nếu hai mẫu số khác nhau?
+  intent: hint_request
+- message: Mình đổi 1/3 thành 2/6, làm vậy đúng chưa?
+  intent: check_work

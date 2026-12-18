@@ -24,6 +24,7 @@ _METRICS = {
     "tutor_help_count_7d": "Lượt hỏi Trợ giảng AI trong 7 ngày",
     "answer_seeking_7d": "Lượt yêu cầu đáp án bị chặn trong 7 ngày",
     "answer_seeking_blocked_7d": "Lượt yêu cầu đáp án bị chặn trong 7 ngày",
+    "answer_requests_7d": "Lượt yêu cầu đáp án khi đang làm bài trong 7 ngày",
     "max_hint_level_7d": "Bậc gợi ý cao nhất trong 7 ngày",
     "help_then_correct_rate": "Tỷ lệ làm đúng sau khi được gợi ý",
     "tutor_top_kcs": "Số kiến thức được hỏi nhiều",
@@ -123,6 +124,7 @@ def render_email(
                         "tutor_turns_7d",
                         "tutor_active_days_7d",
                         "max_hint_level_7d",
+                        "answer_requests_7d",
                         "answer_seeking_blocked_7d",
                         "help_then_correct_rate",
                     )

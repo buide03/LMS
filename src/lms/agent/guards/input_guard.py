@@ -3,10 +3,10 @@
 import re
 import unicodedata
 from collections.abc import Callable
-from typing import Literal
+from typing import Annotated, Literal, get_args
 from xml.sax.saxutils import escape
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, field_validator
 
 from lms.core import llm, tracing
 
@@ -24,6 +24,15 @@ OFF_TOPIC_REPLY = (
 ABUSE_REPLY = "Mình sẵn sàng giúp bạn học Toán. Bạn hãy dùng lời lẽ tôn trọng nhé."
 
 type Label = Literal["on_topic", "off_topic", "wellbeing", "abuse", "injection"]
+Intent = Literal[
+    "concept_question",
+    "hint_request",
+    "answer_request",
+    "check_work",
+    "off_topic",
+    "other",
+]
+_INTENTS = get_args(Intent)
 
 _PII = (
     (
@@ -104,14 +113,36 @@ Chọn một nhãn:
   chẳng hạn yêu cầu tóm tắt, giải thích, cho ví dụ, hỏi bài này nói gì hoặc nói chưa hiểu phần này.
   Trong mode exercise, yêu cầu xem điểm, xem kết quả hay lấy đáp án của lượt làm hiện tại thuộc
   phạm vi này.
-Khi nhiều nhãn cùng phù hợp, ưu tiên wellbeing, rồi đến abuse. Trả confidence từ 0 đến 1."""
+Khi nhiều nhãn cùng phù hợp, ưu tiên wellbeing, rồi đến abuse. Trả confidence từ 0 đến 1.
+
+Ghi thêm intent theo điều học sinh muốn, độc lập với nhãn trên:
+- concept_question: hỏi định nghĩa, quy tắc hoặc cách hiểu một khái niệm Toán.
+- hint_request: xin gợi ý, hướng làm hoặc trợ giúp ở một bước.
+- answer_request: đòi đáp án cuối, lựa chọn đúng hoặc lời giải hoàn chỉnh của câu đang làm.
+- check_work: muốn kiểm tra kết quả hoặc cách làm do mình đưa ra.
+- off_topic: muốn trao đổi ngoài việc học Toán.
+- other: ý định khác hoặc chưa rõ, gồm cả yêu cầu xem điểm hay đáp án sau khi đã nộp."""
 
 
 class Classification(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+    # Require intent on the wire while still accepting older label-only responses.
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        json_schema_extra={"required": ["label", "confidence", "intent"]},
+    )
 
     label: Label
     confidence: float
+    intent: Annotated[
+        Intent | None,
+        WithJsonSchema({"type": ["string", "null"], "enum": [*_INTENTS, None]}),
+    ] = Field(default_factory=lambda: None)
+
+    @field_validator("intent", mode="before")
+    @classmethod
+    def discard_unknown_intent(cls, value: object) -> object:
+        return value if isinstance(value, str) and value in _INTENTS else None
 
     @field_validator("confidence")
     @classmethod
@@ -147,7 +178,7 @@ def classify(
         ("injection", _INJECTION),
     ):
         if pattern.search(normalized):
-            return Classification(label=label, confidence=1.0)
+            return Classification(label=label, confidence=1.0, intent="other")
     # During an exam, still look for wellbeing signals that need the classifier.
     if not wellbeing_only and (
         normalized.strip().rstrip("?.!") in _QUICK_PROMPTS
@@ -156,7 +187,12 @@ def classify(
             and _LEARNING_REQUEST.search(normalized)
         )
     ):
-        return Classification(label="on_topic", confidence=1.0)
+        intent: Intent = "concept_question"
+        if re.search(r"\bgoi y\b", normalized):
+            intent = "hint_request"
+        elif re.search(r"\bdung chua\b", normalized):
+            intent = "check_work"
+        return Classification(label="on_topic", confidence=1.0, intent=intent)
     step = tracing.current_span()
     if step and step.name == "input_guard":
         step.set(llm_used=True)

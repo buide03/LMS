@@ -173,6 +173,8 @@ class FakeLLM:
         item = self.classifications.pop(0) if self.classifications else "on_topic"
         if isinstance(item, Exception):
             raise item
+        if isinstance(item, dict):
+            return options["output_model"].model_validate(item)
         return options["output_model"](label=item, confidence=0.9)
 
     def _next(self, transport, task, **options):
@@ -1917,6 +1919,42 @@ def test_traced_turn_links_spans_audit_and_usage(
     assert next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)[
         "answer_seeking_blocked"
     ]
+
+
+@pytest.mark.parametrize(
+    ("message", "intent"),
+    [
+        ("Mẫu số chung là gì?", "concept_question"),
+        ("Cho mình đáp án cuối cùng của câu đang làm.", "answer_request"),
+    ],
+)
+def test_active_quiz_traces_student_intent_without_blocking(
+    demo, demo_settings, audit_rows, message, intent
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    models.classifications = [
+        {"label": "on_topic", "confidence": 0.9, "intent": intent}
+    ]
+    hint = "Bạn thử quy đồng nhé."
+    models.responses = [response(hint)]
+    reply = chat(
+        client, mode="exercise", cmid=41, attempt_id=99, slot=1, message=message
+    )
+    assert events(reply) == [
+        ("delta", hint),
+        ("done", {"trace_id": reply.headers["X-Trace-Id"]}),
+    ]
+    turn = next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)
+    guard = next(
+        row
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("name") == "input_guard"
+    )
+    assert turn["attempt_state"] == "inprogress"
+    assert turn["intent"] == guard["attrs"]["intent"] == intent
+    assert turn["answer_seeking_blocked"] is False
+    assert guard["attrs"]["category"] == "on_topic"
 
 
 def test_trace_kcs_include_only_reading_chunks_used_in_context(

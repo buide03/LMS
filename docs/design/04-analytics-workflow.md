@@ -82,7 +82,8 @@ Ngưỡng `min_data_points` dùng dữ liệu trong 14 ngày để phát hiện 
 | `tutor_top_kcs` | 3 KC được hỏi nhiều nhất (theo số lượt) |
 | `tutor_not_yet_kcs` | KC có `understanding = not_yet` ở ≥ 1 phiên và chưa có phiên sau `understood` |
 | `open_misconceptions` | danh sách `{kc_code, description}` đang `open` (đã qua validator, không PII) |
-| `answer_seeking_blocked_7d` | số lượt bị chặn vì đòi đáp án khi đang làm bài |
+| `answer_requests_7d` | số lượt học sinh xin đáp án cuối, lựa chọn đúng hoặc lời giải hoàn chỉnh khi đang làm bài |
+| `answer_seeking_blocked_7d` | số lượt cơ chế bảo vệ chặn Tutor đưa đáp án |
 | `max_hint_level_7d` | bậc gợi ý cao nhất đã phải dùng |
 | `help_then_correct_rate` | tỉ lệ câu làm đúng ở lần thử ngay sau khi được Tutor giảng lại |
 | `tutor_needs_attention` | phiên có `needs_teacher_attention.flag = true` (kèm `reason_code`) |
@@ -97,12 +98,14 @@ Ngưỡng `min_data_points` dùng dữ liệu trong 14 ngày để phát hiện 
     when: misconception.open_days >= 7 and misconception.seen_again
     severity: warning
   - id: answer_seeking
-    when: answer_seeking_blocked_7d >= 3
+    when: answer_requests_7d >= 3
     severity: info
   - id: tutor_flagged_attention
     when: tutor_needs_attention and reason_code != wellbeing   # wellbeing đã đi realtime_alert
     severity: warning
 ```
+
+`answer_requests_7d` cộng `answer_requests` từ view cho các ngày đã kết thúc trong cửa sổ 7 ngày theo giờ Việt Nam. Ngày chốt lấy từ `agent_trace` trước thời điểm snapshot, với cùng điều kiện `intent = 'answer_request'` và `attempt_state = 'inprogress'`.
 
 **Báo cáo:**
 - `ClassReport.students_needing_attention[].evidence` được dùng các `metric_key` ở trên.

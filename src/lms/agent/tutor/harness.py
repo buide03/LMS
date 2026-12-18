@@ -132,7 +132,9 @@ async def guard_turn_input(
         else:
             label = classification.label
             if step:
-                step.set(category=label)
+                step.set(category=label, intent=classification.intent)
+            if audit.trace:
+                audit.trace.fields["intent"] = classification.intent
             if wellbeing_only and label != "wellbeing":
                 return request, None
             if audit.trace and (label == "wellbeing" or label in _EXERCISE_REDIRECTS):
