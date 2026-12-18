@@ -336,7 +336,6 @@ export const init = async(context) => {
 
     const sessionId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const getSlot = context.attemptId ? trackQuizSlot() : () => 0;
-    let credentials = null;
     let busy = false;
 
     bindMascotParallax(open);
@@ -354,7 +353,6 @@ export const init = async(context) => {
         true, true, true, 15000)[0];
     const showFailure = error => {
         if (error?.errorcode === 'error_exam_active') {
-            credentials = null;
             examLock.hidden = false;
             status.textContent = '';
         } else {
@@ -369,7 +367,8 @@ export const init = async(context) => {
         }
         send.disabled = true;
         try {
-            credentials = await getToken();
+            // Refresh the exam lock when opening the panel. Each submit gets its own token.
+            await getToken();
             examLock.hidden = true;
             status.textContent = '';
         } catch (error) {
@@ -431,6 +430,17 @@ export const init = async(context) => {
             return;
         }
         const payload = {session_id: sessionId, mode: context.mode, cmid: context.cmid, message: text};
+        if (context.mode === 'reading') {
+            const chapterId = Number(new URLSearchParams(window.location.search).get('chapterid')) || context.bookChapterId;
+            const prefix = context.cmid + '#';
+            const match = Object.entries(context.chapterIds ?? {}).find(
+                ([key, id]) => id === chapterId && key.startsWith(prefix)
+            );
+            const anchor = match?.[0].slice(prefix.length);
+            if (anchor) {
+                payload.lesson_ref = {cmid: context.cmid, anchor};
+            }
+        }
         if (context.attemptId) {
             payload.attempt_id = context.attemptId;
             const slot = getSlot();
@@ -453,15 +463,10 @@ export const init = async(context) => {
         const timer = window.setTimeout(() => controller.abort(), 90000);
         let answer = '';
         try {
-            if (!credentials || credentials.expires_at <= Date.now() / 1000) {
-                credentials = await getToken();
-            }
-            let response = await requestChat(credentials, payload, controller.signal);
+            let response = await requestChat(await getToken(), payload, controller.signal);
             if (response.status === 401) {
-                credentials = null;
                 await response.body?.cancel();
-                credentials = await getToken();
-                response = await requestChat(credentials, payload, controller.signal);
+                response = await requestChat(await getToken(), payload, controller.signal);
             }
             if (response.status === 403) {
                 const failure = await response.json();

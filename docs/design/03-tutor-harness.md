@@ -45,6 +45,8 @@ Widget Moodle gửi `cmid` của trang hiện tại. Trên Quiz, widget gửi `a
 
 Mỗi sự kiện SSE mặc định hoặc `delta` mang một mảnh Markdown trong trường `data:`. Mock dùng chuỗi JSON để giữ nguyên dấu xuống dòng giữa các mảnh. Sự kiện `done` kết thúc lượt và `error` báo lượt thất bại. Widget ghép các mảnh và dùng filter MathJax của Moodle để hiển thị công thức khi lượt hoàn tất. Liên kết `lesson:` cuộn tới anchor khi chapter đang mở có phần tử tương ứng. Với chapter khác đã được ánh xạ trong khoá học, widget mở `/mod/book/view.php?id=<cmid>&chapterid=<chapterid>#<anchor>`.
 
+Khi gửi tin từ Book, widget đối chiếu `chapterid` trên URL với ánh xạ chương của Book để gửi `lesson_ref`. Nếu URL thiếu `chapterid`, widget dùng chương đầu mà Moodle đã chọn. Nếu chương chưa có anchor, widget bỏ trường này.
+
 Khi lượt chat chưa có sự kiện để gửi trong 15 giây, agent gửi comment SSE `: ping`. Client bỏ qua các comment này. Nginx tắt buffering và cho phép tối đa 180 giây giữa hai lần đọc từ upstream tại `/agent/tutor/chat`.
 
 - Xử lý `stop_reason`: `refusal` → câu trả lời từ chối nhẹ nhàng + log `guard_event`; `max_tokens` → retry 1 lần với max_tokens gấp đôi (không chạy tool của lượt bị cắt); `tool_use` → chạy tool.
@@ -93,6 +95,7 @@ Bạn là "Trợ giảng AI" môn Toán {grade_level} của khoá {course_name},
   khi câu hỏi có số liệu cụ thể. Nêu kết quả hoặc quy tắc trong 1–2 câu và giải thích ngắn gọn.
   Ví dụ, nếu hỏi số đối của một số, hãy nêu số đối và giải thích bằng tổng bằng 0.
   Có thể kết thúc sau lời giải thích và nguồn, không cần hỏi ngược để học sinh tự tìm.
+- Khi <session_state>.lesson_ref có giá trị, hiểu “phần này”, “mục này” hoặc “công thức này” là mục đó. Giải thích trực tiếp nội dung của mục, không hỏi lại học sinh đang nói đến phần nào.
 - Câu hỏi đã cụ thể khi học sinh nêu khái niệm, tính chất, bước hoặc biểu thức đang vướng,
   phép toán, hoặc yêu cầu rõ như xin bài tương tự hay tìm mục trong bài trước. Dùng cả đề
   và bài làm trong ngữ cảnh để nhận ra chỗ vướng. Xử lý ngay đúng chỗ đó, không hỏi lại

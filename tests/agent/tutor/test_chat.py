@@ -110,8 +110,9 @@ class FakeMoodle:
                     {
                         "anchor": "prior-anchor" if cmid == 39 else "c1-l1-s1",
                         "title": "Phân số bằng nhau",
-                    }
-                ],
+                    },
+                ]
+                + ([{"anchor": "c1-l1-s2", "title": "Ví dụ"}] if cmid != 39 else []),
                 "books": books,
                 "finished_question_ids": self.finished
                 + (
@@ -340,6 +341,11 @@ def demo(tmp_path, monkeypatch, fake_redis, audit_rows, demo_settings):
                         "title": "Phân số bằng nhau",
                         "content_md": "Nội dung bài học.",
                         "kc_codes": [KC_CODE],
+                    },
+                    {
+                        "anchor": "c1-l1-s2",
+                        "title": "Ví dụ",
+                        "content_md": "Ví dụ về phân số bằng nhau.",
                     },
                     {
                         "anchor": "unmapped",
@@ -680,6 +686,46 @@ def test_reading_sse_and_session_isolation(demo):
     assert models.calls[1][2]["provider"] == "openai"
     chat(client, token(sub="43"), session_id=session)
     assert len(models.calls[2][2]["messages"]) == 1
+
+
+def test_reading_uses_requested_lesson_ref_in_session_state(demo):
+    client, models, _ = demo
+    lesson_ref = {"cmid": 40, "anchor": "c1-l1-s2"}
+    models.responses = [response("Hai phân số bằng nhau khi tích chéo bằng nhau.")]
+
+    result = chat(client, message="Giải thích kỹ hơn phần này", lesson_ref=lesson_ref)
+
+    assert events(result)[-1] == ("done", {})
+    ((_, _, options),) = models.calls
+    state_part = options["messages"][-1].parts[0].text
+    assert state_part.startswith("<session_state>")
+    state = json.loads(
+        unescape(
+            state_part.removeprefix("<session_state>").removesuffix("</session_state>")
+        )
+    )
+    assert state["lesson_ref"] == {
+        **lesson_ref,
+        "kind": "section",
+        "start_sec": None,
+        "end_sec": None,
+        "title": "Ví dụ",
+        "url": "lesson:40#c1-l1-s2",
+    }
+
+
+@pytest.mark.parametrize(
+    ("cmid", "anchor"), [(40, "prior-anchor"), (40, "unmapped"), (39, "c1-l1-s2")]
+)
+def test_reading_rejects_lesson_ref_outside_lesson(demo, caplog, cmid, anchor):
+    client, models, moodle = demo
+    moodle.prior_book = True
+    with caplog.at_level("INFO", logger=api.__name__):
+        result = chat(client, lesson_ref={"cmid": cmid, "anchor": anchor})
+
+    assert [event for event, _ in events(result)] == ["error"]
+    assert "code=FORBIDDEN_SCOPE" in caplog.text
+    assert not models.calls
 
 
 def test_tutor_uses_explicit_course_grade(demo):
