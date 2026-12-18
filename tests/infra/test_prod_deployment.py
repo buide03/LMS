@@ -1,6 +1,7 @@
 import codecs
 import json
 import re
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,67 @@ def test_prepare_rejects_bad_production_settings(
     with pytest.raises(ValueError, match=message) as error:
         prepare_export(config, tmp_path / "export", tmp_path / "stage")
     assert "private-test-key" not in str(error.value)
+
+
+@pytest.mark.parametrize("email", ["", "   ", "admin@example.invalid"])
+def test_prepare_warns_when_guard_alert_recipient_is_blank(
+    email, tmp_path, monkeypatch, capsys
+):
+    config = {
+        "services": {
+            "caddy": {"environment": {"LMS_DOMAIN": "lms.example.org"}},
+            "agent": {
+                "environment": {
+                    "LLM_PROVIDER_BY_TASK": "{}",
+                    "LLM_DEFAULT_PROVIDER": "openai",
+                    "OPENAI_API_KEY": "private-test-key",
+                    "OPENAI_MODEL": "example-model",
+                    "TUTOR_LESSON_PACK_DIR": "/var/lib/lms/export/book/lesson_packs",
+                    "ANALYTICS_ADMIN_EMAIL": email,
+                }
+            },
+        },
+    }
+    monkeypatch.setattr("infra.prod.deploy_files.stage_export", lambda *_: None)
+    monkeypatch.setattr("sys.argv", ["deploy_files", "prepare", str(tmp_path)])
+    monkeypatch.setattr(
+        "sys.stdin", TextIOWrapper(BytesIO(json.dumps(config).encode()))
+    )
+
+    main()
+
+    stdout, stderr = capsys.readouterr()
+    assert stdout == "book\n"
+    if email.strip():
+        assert stderr == ""
+    else:
+        assert "Cảnh báo: ANALYTICS_ADMIN_EMAIL" in stderr
+        assert "Timer vẫn dọn trace hết hạn" in stderr
+
+
+def test_bootstrap_installs_guard_alert_timer_and_prunes_first():
+    bootstrap = (PROD / "bootstrap.sh").read_text(encoding="utf-8")
+    install = (
+        "install -m 0644 infra/prod/systemd/lms-guard-alerts@.service "
+        "infra/prod/systemd/lms-guard-alerts@.timer /etc/systemd/system/"
+    )
+    assert (
+        bootstrap.index(install)
+        < bootstrap.index("systemctl daemon-reload")
+        < bootstrap.index('systemctl enable --now "lms-guard-alerts@$instance.timer"')
+    )
+    assert 'instance=$(systemd-escape --path "$PWD")' in bootstrap
+
+    service = (PROD / "systemd/lms-guard-alerts@.service").read_text(encoding="utf-8")
+    assert "Type=oneshot\n" in service and "TimeoutStartSec=5min\n" in service
+    command = (
+        "ExecStart=/usr/bin/docker compose --project-name lms-prod --env-file .env "
+        "-f infra/prod/docker-compose.prod.yml exec -T agent lms-agent trace "
+    )
+    assert [line for line in service.splitlines() if line.startswith("ExecStart=")] == [
+        command + "prune",
+        command + "guard-alerts --send --deliver",
+    ]
 
 
 def test_production_service_exposure_and_internal_urls():

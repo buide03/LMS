@@ -160,6 +160,7 @@ def create(
     ref: str | None = None,
     provider: ProviderName | None = None,
     on_usage: Callable[[Usage], None] | None = None,
+    include_reasoning: bool = False,
 ) -> LLMResponse:
     request = LLMRequest(
         task=task,
@@ -170,6 +171,7 @@ def create(
         effort=effort,
         max_tokens=max_tokens,
         ref=ref,
+        include_reasoning=include_reasoning,
     )
     routes = _routes(request, provider)
     for attempt, name in enumerate(routes):
@@ -314,6 +316,7 @@ def stream(
     max_tokens: int = DEFAULT_STREAM_MAX_TOKENS,
     ref: str | None = None,
     provider: ProviderName | None = None,
+    include_reasoning: bool = False,
 ) -> Iterator[LLMStream]:
     request = LLMRequest(
         task=task,
@@ -324,6 +327,7 @@ def stream(
         effort=effort,
         max_tokens=max_tokens,
         ref=ref,
+        include_reasoning=include_reasoning,
     )
     wrapped = LLMStream(request, _routes(request, provider))
     try:

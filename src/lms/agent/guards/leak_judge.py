@@ -32,7 +32,7 @@ class LeakVerdict(BaseModel):
     reason: Literal["hint_only", "final_answer", "copyable_solution", "uncertain"]
 
 
-def leaks_answer(
+def check_answer(
     question: str,
     reference: str,
     candidate: str,
@@ -40,8 +40,8 @@ def leaks_answer(
     *,
     choices: list[str],
     cited_sections: dict[str, str],
-) -> bool:
-    verdict = llm.parse(
+) -> LeakVerdict:
+    return llm.parse(
         "leak_judge",
         system=_PROMPT,
         messages=[
@@ -67,4 +67,3 @@ def leaks_answer(
         max_tokens=1024,
         on_usage=on_usage,
     )
-    return verdict.leaks or verdict.reason != "hint_only"

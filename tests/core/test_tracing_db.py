@@ -53,6 +53,8 @@ def test_migration_correlation_daily_view_and_prune(
     intent_revision = revisions.get_revision("20261218_09").module
     with Operations.context(MigrationContext.configure(conn)):
         intent_revision.upgrade()
+    payload_revision = revisions.get_revision("20261218_10").module
+    migrate_scratch(conn, payload_revision.upgrade)
     with monkeypatch.context() as db_patches:
         for table in (
             "chat_message",
@@ -195,7 +197,12 @@ def test_migration_correlation_daily_view_and_prune(
 
         with Operations.context(MigrationContext.configure(conn)):
             intent_revision.downgrade()
-        migrate_scratch(conn, memory_revision.downgrade, migration.module.downgrade)
+        migrate_scratch(
+            conn,
+            payload_revision.downgrade,
+            memory_revision.downgrade,
+            migration.module.downgrade,
+        )
         schema.clear_cache()
         assert schema.get_view_names(schema=scratch) == []
         assert "agent_trace" not in schema.get_table_names(schema=scratch)

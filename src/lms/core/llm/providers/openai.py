@@ -131,6 +131,8 @@ def _params(resolved: ResolvedRequest) -> dict[str, Any]:
         "store": False,
         "include": ["reasoning.encrypted_content"],
     }
+    if req.include_reasoning:
+        params["reasoning"]["summary"] = "auto"
     if req.output_model is not None:
         schema = openai.pydantic_function_tool(req.output_model)["function"][
             "parameters"
@@ -211,6 +213,7 @@ def _normalize(response: Response, request_id: str | None = None) -> LLMResponse
         raise error
 
     parts = []
+    summaries = []
     for item in response.output:
         if item.type == "message":
             parts.extend(
@@ -218,6 +221,8 @@ def _normalize(response: Response, request_id: str | None = None) -> LLMResponse
                 for part in item.content
                 if part.type == "output_text"
             )
+        elif item.type == "reasoning":
+            summaries.extend(part.text for part in item.summary or [] if part.text)
         elif item.type == "function_call":
             try:
                 arguments = json.loads(item.arguments)
@@ -247,6 +252,7 @@ def _normalize(response: Response, request_id: str | None = None) -> LLMResponse
         assistant_message=Message(
             "assistant", parts, {"provider": "openai", "items": items}
         ),
+        reasoning="\n\n".join(summaries) or None,
     )
 
 

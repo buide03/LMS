@@ -564,7 +564,12 @@ def _router() -> APIRouter:
                 cache_read_token_percent=settings.tutor_cache_read_token_percent,
             )
             if lesson.exam_active:
-                audit = TurnAudit(claims, request.session_id, trace)
+                audit = TurnAudit(
+                    claims,
+                    request.session_id,
+                    trace,
+                    capture_content=settings.trace_capture_content,
+                )
                 reply = None
                 if len(request.message) <= input_guard.MAX_MESSAGE_LENGTH:
                     try:
@@ -592,6 +597,7 @@ def _router() -> APIRouter:
                     background.add_task(audit.persist)
                     return ChatStream(wellbeing_events(), background, trace)
 
+                audit.guard("G1", "exam_active", "reject")
                 return rejected(
                     403,
                     "Trợ giảng AI tạm khoá trong lúc bạn làm bài kiểm tra.",
@@ -603,7 +609,12 @@ def _router() -> APIRouter:
 
         if trace is None and settings.tutor_memory_enabled:
             trace = tracing.Trace("tutor", {"mode": request.mode}, collect_spans=False)
-        audit = TurnAudit(claims, request.session_id, trace)
+        audit = TurnAudit(
+            claims,
+            request.session_id,
+            trace,
+            capture_content=settings.trace_capture_content,
+        )
         lease = TurnLease()
         background.add_task(lease.persist, audit)
         return ChatStream(

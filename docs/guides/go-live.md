@@ -27,6 +27,8 @@ sudoedit .env
 - Đặt `LMS_DOMAIN` thành tên miền viết thường, ví dụ `lms.example.org`.
   Điền `ACME_EMAIL` và `MOODLE_ADMIN_EMAIL`. Chọn mã khoá qua `LMS_COURSE_SHORTNAME`,
   mặc định `TOAN-ONTAP`.
+- Điền `ANALYTICS_ADMIN_EMAIL` trong `.env` để nhận cảnh báo guardrail. Khi bỏ trống,
+  bootstrap in cảnh báo và vẫn cài timer dọn trace.
 - Với OpenAI, điền `OPENAI_API_KEY` và `OPENAI_MODEL` đã được cấp. Với Anthropic,
   đặt `LLM_DEFAULT_PROVIDER=anthropic`, điền `ANTHROPIC_API_KEY` và chọn model
   qua `ANTHROPIC_MODEL` nếu cần. Có thể dùng `LLM_PROVIDER_BY_TASK` nếu khoá của
@@ -50,6 +52,17 @@ Bootstrap cài Docker và UFW, cho phép 22/80/443, tạo swap 4 GB nếu VPS ch
 swap, cài hoặc nâng cấp Moodle, nhập khoá bằng importer hiện có, chạy Alembic
 và ingest RAG. Caddy mở cổng sau khi Moodle, cron và agent khởi động. Lần đầu
 có thể cần vài phút để tải image, gói `vi` và mô hình RAG.
+
+Bootstrap bật timer `lms-guard-alerts@` mỗi 15 phút. Xem lịch và kết quả từng lần chạy.
+
+```sh
+sudo systemctl list-timers 'lms-guard-alerts@*'
+sudo journalctl -u 'lms-guard-alerts@*'
+```
+
+Timer chạy `trace prune` trước khi gửi cảnh báo. Khi bước gửi lỗi, journal ghi
+kết quả dọn trace và lỗi gửi. Nếu bổ sung địa chỉ email sau khi triển khai,
+chạy `sudo bash infra/prod/compose.sh up -d --wait agent` để áp dụng cấu hình.
 
 Lên lịch bảo trì trước khi chạy lại bootstrap để cập nhật image hoặc export.
 Giữ cùng tên miền, mã khoá và secret đã cấp. Nếu bootstrap dừng giữa chừng,

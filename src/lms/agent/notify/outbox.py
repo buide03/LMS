@@ -19,7 +19,7 @@ BACKOFF = (1, 5, 15)
 
 @dataclass(frozen=True)
 class DeliveryPolicy:
-    maximum: int = 5
+    maximum: int | None = 5
     quiet: tuple[time, time] | None = None
 
 
@@ -27,22 +27,36 @@ def message_key(*parts: object) -> str:
     return sha256("|".join(map(str, parts)).encode()).hexdigest()
 
 
-def enqueue(db: Session, run_id: UUID, payloads: list[dict], now: datetime) -> None:
+def enqueue(
+    db: Session,
+    run_id: UUID,
+    payloads: list[dict],
+    now: datetime,
+    *,
+    alert_key: str = "digest",
+    dedupe_scope: str | None = None,
+) -> int:
+    queued = 0
     for payload in payloads:
         teacher_id = payload["teacher_id"]
-        db.execute(
+        inserted = db.scalar(
             insert(NotificationOutbox)
             .values(
-                idempotency_key=message_key(run_id, teacher_id, "email", "digest"),
+                idempotency_key=message_key(
+                    dedupe_scope or run_id, teacher_id, "email", alert_key
+                ),
                 run_id=run_id,
                 teacher_id=teacher_id,
                 channel="email",
-                alert_key="digest",
+                alert_key=alert_key,
                 payload=payload,
                 next_attempt_at=now,
             )
             .on_conflict_do_nothing()
+            .returning(NotificationOutbox.idempotency_key)
         )
+        queued += inserted is not None
+    return queued
 
 
 def _quiet_end(now: datetime, start: time, end: time) -> datetime | None:
@@ -128,7 +142,9 @@ async def deliver(
             waiting = True
             db.commit()
             continue
-        if _daily_count(db, row.teacher_id, current) >= min(5, policy.maximum):
+        if policy.maximum is not None and _daily_count(
+            db, row.teacher_id, current
+        ) >= min(5, policy.maximum):
             row.status = "suppressed"
             row.last_error = "daily_limit"
             db.commit()

@@ -77,6 +77,7 @@ def test_retrieval_traces_parallel_stages_and_cold_load(monkeypatch, counts_avai
                 lesson_id="one",
                 source_type="theory",
                 content_md=private,
+                answer_bearing=False,
                 chunk_metadata={"anchor": "section-one", "kc_codes": ["G7.C1.K1"]},
             )
         ]
@@ -134,6 +135,7 @@ def test_retrieve_reranks_configured_candidates_and_returns_requested_limit(
             lesson_id="one",
             source_type="theory",
             content_md=str(index),
+            answer_bearing=False,
             chunk_metadata={"title": "Phân số"},
         )
         for index in range(1, 31)
@@ -182,6 +184,7 @@ def test_retrieve_fills_top_k_with_distinct_theory_sections(
             lesson_id="lesson",
             source_type="theory",
             content_md=str(index),
+            answer_bearing=False,
             chunk_metadata={"anchor": anchor, "section_title": f"Mục {anchor} (tr. 9)"},
         )
         for index, anchor in enumerate(["A", "A", "A", *other_anchors], 1)
@@ -233,6 +236,7 @@ def test_retrieve_deduplicates_questions_within_each_lesson_and_source(monkeypat
             source_type=source,
             question_id=qid,
             content_md="Nội dung",
+            answer_bearing=False,
             chunk_metadata={"anchor": anchor},
         )
         for index, (lesson, source, qid, anchor) in enumerate(
@@ -286,6 +290,7 @@ def test_queue_timeout_keeps_rrf_order_and_records_skipped(
             lesson_id="one",
             source_type="theory",
             content_md=str(chunk_id),
+            answer_bearing=False,
             chunk_metadata={},
         )
         for chunk_id in (1, 2, 3)
@@ -351,6 +356,7 @@ def test_embedding_waits_for_an_active_rerank(monkeypatch):
         lesson_id="lesson",
         source_type="theory",
         content_md="Phân số",
+        answer_bearing=False,
         chunk_metadata={},
     )
 

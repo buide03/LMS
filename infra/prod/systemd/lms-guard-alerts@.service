@@ -1,0 +1,13 @@
+[Unit]
+Description=Gửi cảnh báo guardrail LMS và dọn trace hết hạn cho %f
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%f
+TimeoutStartSec=5min
+# Run retention first so an alert failure cannot prevent it.
+ExecStart=/usr/bin/docker compose --project-name lms-prod --env-file .env -f infra/prod/docker-compose.prod.yml exec -T agent lms-agent trace prune
+ExecStart=/usr/bin/docker compose --project-name lms-prod --env-file .env -f infra/prod/docker-compose.prod.yml exec -T agent lms-agent trace guard-alerts --send --deliver
+UMask=0077

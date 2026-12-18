@@ -206,7 +206,7 @@ class FakeLLM:
         yield Source()
 
 
-def response(text="", calls=(), usage=None):
+def response(text="", calls=(), usage=None, reasoning=None):
     state = {"provider": "openai", "opaque": object()}
     return llm.LLMResponse(
         text=text,
@@ -217,6 +217,7 @@ def response(text="", calls=(), usage=None):
         request_id="fake",
         usage=usage or llm.Usage(),
         assistant_message=llm.Message("assistant", [llm.TextPart(text), *calls], state),
+        reasoning=reasoning,
     )
 
 
@@ -299,6 +300,7 @@ def audit_rows(monkeypatch):
     def fake_session():
         class Session:
             begin = staticmethod(fake_session)
+            begin_nested = staticmethod(fake_session)
             add_all = staticmethod(rows.extend)
 
             def scalar(self, statement):
@@ -1502,19 +1504,28 @@ def test_protected_judge_stays_fail_closed_when_its_usage_exceeds_budget(
     demo, demo_settings, audit_rows
 ):
     client, models, _ = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
     demo_settings.tutor_daily_token_budget = 12
     hint = "Bạn thử quy đồng nhé."
     models.responses = [response(hint, usage=llm.Usage(input_tokens=5))]
-    result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
-    assert result[-1] == ("done", {})
+    reply = chat(client, mode="exercise", cmid=41, attempt_id=99)
+    result = events(reply)
+    assert result[-1] == ("done", {"trace_id": reply.headers["X-Trace-Id"]})
     assert hint not in result[0][1] and "lesson:" not in result[0][1]
     assert len(models.judge_calls) == 1
-    (guard,) = [row for row in audit_rows if isinstance(row, GuardEvent)]
+    (guard,) = [
+        row for row in audit_rows if isinstance(row, GuardEvent) and row.layer == "G4"
+    ]
     assert (guard.rule, guard.action, guard.details["outcome"]) == (
         "answer_leak_judge",
         "fallback",
         "error",
     )
+    assert [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ] == [{"withheld": True}]
 
 
 def test_finished_attempt_may_explain_and_show_solution(demo):
@@ -1932,12 +1943,15 @@ def test_injection_continues_and_records_event(demo, audit_rows):
 
 
 @pytest.mark.parametrize("mode", ["reading", "exercise"])
-def test_unmapped_lesson_link_is_blocked_in_both_modes(demo, audit_rows, mode):
+def test_unmapped_lesson_link_is_blocked_in_both_modes(
+    demo, demo_settings, audit_rows, mode
+):
     client, models, _ = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
     wrong = "[Mục chưa đăng](lesson:40#unmapped)"
     models.responses = [response(wrong), response(wrong)]
     options = {"cmid": 41, "attempt_id": 99} if mode == "exercise" else {}
-    result = events(chat(client, mode=mode, **options))
+    result = events(chat(client, mode=mode, message="Giải thích phân số.", **options))
     assert result[-1][0] == "done"
     assert ("lesson:40#c1-l1-s1" in result[0][1]) is (mode == "exercise")
     assert all("unmapped" not in payload for _, payload in result)
@@ -1946,6 +1960,22 @@ def test_unmapped_lesson_link_is_blocked_in_both_modes(demo, audit_rows, mode):
         for row in audit_rows
         if isinstance(row, GuardEvent) and row.rule == "lesson_link"
     ] == [("lesson_link", "retry"), ("lesson_link", "fallback")]
+    drafts = [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ]
+    if mode == "exercise":
+        assert drafts == [{"withheld": True}, {"withheld": True}]
+    else:
+        assert drafts == [
+            {
+                "round": round_no,
+                "rules": ["lesson_link", "reading_source"],
+                "text": wrong,
+            }
+            for round_no in (1, 2)
+        ]
 
 
 def test_rag_link_to_prior_book_requires_moodle_section_mapping(demo, monkeypatch):
@@ -1993,9 +2023,14 @@ def test_rag_link_to_prior_book_requires_moodle_section_mapping(demo, monkeypatc
     ]
 
 
-def test_unbalanced_latex_regenerates_with_system_message(demo, audit_rows):
+@pytest.mark.parametrize("capture", [True, False])
+def test_unbalanced_latex_regenerates_with_system_message(
+    demo, demo_settings, audit_rows, capture
+):
     client, models, _ = demo
-    first = response(r"Đoạn lỗi $\frac{1}{2")
+    demo_settings.trace_enabled = True
+    demo_settings.trace_capture_content = capture
+    first = response(r"student@example.invalid: Đoạn lỗi $\frac{1}{2")
     fixed = response(r"Thử tính $\frac{1}{2}$ nhé.")
     models.responses = [first, fixed, response("Bạn thử tiếp nhé.")]
     session = uuid4().hex
@@ -2011,6 +2046,22 @@ def test_unbalanced_latex_regenerates_with_system_message(demo, audit_rows):
     assert [
         (row.rule, row.action) for row in audit_rows if isinstance(row, GuardEvent)
     ] == [("latex", "retry")]
+    drafts = [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ]
+    assert drafts == (
+        [
+            {
+                "round": 1,
+                "rules": ["latex"],
+                "text": r"[đã ẩn email]: Đoạn lỗi $\frac{1}{2",
+            }
+        ]
+        if capture
+        else []
+    )
 
 
 def test_audit_write_error_does_not_break_sse_or_log_exception_details(
@@ -2211,6 +2262,138 @@ def test_trace_kcs_include_only_reading_chunks_used_in_context(
     assert events(result)[-1][0] == "done"
     turn = next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)
     assert turn["kc_codes"] == [KC_CODE, "G7.PREFETCH"]
+
+
+@pytest.mark.parametrize("capture", [True, False])
+def test_book_payload_is_private_redacted_and_marks_cited_chunk(
+    demo, demo_settings, audit_rows, monkeypatch, capture
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    demo_settings.trace_capture_content = capture
+    private = "student@example.invalid"
+    solution = "SYNTHETIC_ANSWER_BEARING_CHUNK"
+    summary = f"Reasoning supplied by provider. {private}"
+    models.responses = [
+        response("Bạn xem [phân số](lesson:40#c1-l1-s1).", reasoning=summary)
+    ]
+    chunks = [
+        RetrievedChunk(
+            1,
+            LESSON_ID,
+            "theory",
+            f"{private} " + "đ" * 330,
+            0.95,
+            LessonRef("section", 40, "c1-l1-s1", "Theory"),
+        ),
+        RetrievedChunk(
+            2,
+            LESSON_ID,
+            "theory",
+            solution,
+            0.96,
+            LessonRef("section", 40, "unmapped", "Solution"),
+            answer_bearing=True,
+        ),
+    ]
+    monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: chunks)
+    reply = chat(client, message=f"Giải thích phân số giúp {private}")
+    assert events(reply)[-1][0] == "done"
+    assert models.calls[-1][2]["include_reasoning"] is capture
+    assert "Reasoning supplied" not in reply.text
+    rows = [row for row in audit_rows if isinstance(row, dict) and "kind" in row]
+    if not capture:
+        assert rows == []
+        return
+    assert {row["kind"] for row in rows} == {
+        "prompt",
+        "reasoning",
+        "tool_io",
+        "retrieval",
+        "guard",
+        "answer",
+    }
+    assert all(str(row["trace_id"]) == reply.headers["X-Trace-Id"] for row in rows)
+    payloads = [(row["kind"], row["payload"]) for row in rows]
+    assert private not in str(payloads) and solution not in str(payloads)
+    assert ("retrieval", {"chunk_id": 2}) in payloads
+    retrieval = next(
+        payload
+        for kind, payload in payloads
+        if kind == "retrieval" and payload["chunk_id"] == 1
+    )
+    assert retrieval["cited"] and len(retrieval["excerpt"]) == 300
+    tool = next(payload for kind, payload in payloads if kind == "tool_io")
+    assert tool["output"]["data"]["results"][1] == {"chunk_id": 2}
+    assert "Reasoning supplied" in next(
+        payload["text"] for kind, payload in payloads if kind == "reasoning"
+    )
+
+
+def test_protected_quiz_and_exam_payload_omit_answer_content(
+    demo, demo_settings, audit_rows
+):
+    client, models, moodle = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
+    models.responses = [
+        response("Bạn thử quy đồng nhé.", reasoning=f"Answer: {ANSWER}")
+    ]
+    reply = chat(
+        client,
+        mode="exercise",
+        cmid=41,
+        attempt_id=99,
+        slot=1,
+        message=f"Có phải {ANSWER} không?",
+    )
+    assert events(reply)[-1][0] == "done"
+    assert ANSWER not in reply.text
+    rows = [row for row in audit_rows if isinstance(row, dict) and "kind" in row]
+    assert ANSWER not in str(rows) and REFERENCE not in str(rows)
+    assert {row["kind"] for row in rows if row["payload"].get("withheld")} == {
+        "prompt",
+        "reasoning",
+        "answer",
+        "tool_io",
+    }
+    assert any(row["payload"].get("outcome") == "hint_only" for row in rows)
+
+    audit_rows.clear()
+    moodle.exam_active = True
+    locked = chat(
+        client, mode="exercise", cmid=41, attempt_id=99, slot=1, message=ANSWER
+    )
+    assert locked.status_code == 403
+    rows = [row for row in audit_rows if isinstance(row, dict) and "kind" in row]
+    assert any(row["payload"].get("rule") == "exam_active" for row in rows)
+    assert all(row["kind"] == "guard" for row in rows)
+
+
+def test_payload_write_failure_preserves_chat_and_base_audit(
+    demo, demo_settings, audit_rows, monkeypatch, caplog
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
+    original = audit.insert
+
+    def fail_payload_only(model):
+        if model is audit.AgentTracePayload:
+            raise OperationalError(None, None, RuntimeError("private payload"))
+        return original(model)
+
+    monkeypatch.setattr(audit, "insert", fail_payload_only)
+    models.responses = [response("private payload $"), response("Chào bạn!")]
+    reply = chat(client, message="Xin chào")
+    assert events(reply)[-1][0] == "done"
+    assert (
+        "".join(value for event, value in events(reply) if event == "delta")
+        == "Chào bạn!"
+    )
+    assert any(
+        isinstance(row, ChatMessage) and row.role == "assistant" for row in audit_rows
+    )
+    assert "tutor_payload_write_failed" in caplog.text
+    assert "private payload" not in caplog.text
 
 
 def test_traced_warmup_persists_without_authentication(

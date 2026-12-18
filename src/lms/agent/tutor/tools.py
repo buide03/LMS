@@ -55,6 +55,7 @@ from lms.agent.tutor.moodle_client import (
     MoodleClient,
     MoodleError,
 )
+from lms.agent.tutor.trace_payload import redact_payload_text
 from lms.content.schemas import KcItem, LessonPack, LessonPackSection
 from lms.core.db import get_session
 from lms.core.llm import ToolCallPart, ToolResultPart, ToolSpec
@@ -288,6 +289,8 @@ class TutorTools:
         self.directory = directory
         self.context = context
         self.audit = audit
+        self.audit.protect_content = context.protected or context.lesson.exam_active
+        self._answer_bearing_chunks: set[int] = set()
         self.retriever = retriever if retriever is not None else retrieve
         self.practice_lookup = practice_lookup
         self.verified_refs: set[LessonRef] = set()
@@ -323,6 +326,8 @@ class TutorTools:
                     if result.is_error
                     else None
                 )
+                if self.audit.capture_content:
+                    self._capture_tool_io(name, audit_arguments, result, error_code)
                 if self.audit.trace and not result.is_error and not prefetch_reading:
                     if name == "search_course_knowledge":
                         chunks = json.loads(result.content)["data"]["results"]
@@ -355,6 +360,30 @@ class TutorTools:
                     error_code,
                     round((monotonic() - started) * 1000),
                 )
+
+    def _capture_tool_io(
+        self, name: str, arguments: dict, result: ToolResultPart, error: str | None
+    ) -> None:
+        payload = {"tool": name, "ok": not result.is_error, "error_code": error}
+        if not self.audit.protect_content and name != "unknown":
+            payload["input"] = arguments
+        if result.is_error or name == "escalate_to_teacher":
+            self.audit.payload("tool_io", payload)
+            return
+        output = json.loads(result.content)
+        if name == "search_course_knowledge":
+            for index, chunk in enumerate(output["data"]["results"]):
+                if (
+                    self.audit.protect_content
+                    or chunk["chunk_id"] in self._answer_bearing_chunks
+                ):
+                    output["data"]["results"][index] = {"chunk_id": chunk["chunk_id"]}
+            payload["output"] = output
+        elif not self.audit.protect_content:
+            payload["output"] = output
+        if self.audit.protect_content:
+            payload["withheld"] = True
+        self.audit.payload("tool_io", payload)
 
     async def _execute(self, call: ToolCallPart) -> ToolResultPart:
         try:
@@ -566,7 +595,26 @@ class TutorTools:
                     "score": chunk.score,
                 }
             )
+            if self.audit.capture_content:
+                self._capture_retrieval(chunk, cmid, ref_data["anchor"])
         return {"results": results}
+
+    def _capture_retrieval(self, chunk: RetrievedChunk, cmid: int, anchor: str) -> None:
+        if chunk.answer_bearing:
+            self._answer_bearing_chunks.add(chunk.chunk_id)
+        payload = {"chunk_id": chunk.chunk_id}
+        if not (chunk.answer_bearing or self.audit.protect_content):
+            payload.update(
+                lesson_id=chunk.lesson_id,
+                cmid=cmid,
+                anchor=anchor,
+                source_type=chunk.source_type,
+                score=chunk.score,
+                # Redact before slicing so a partial address cannot escape detection.
+                excerpt=redact_payload_text(chunk.content_md)[:300],
+                cited=False,
+            )
+        self.audit.payload("retrieval", payload)
 
     async def _practice(self, args: GetPracticeProblem) -> dict | None:
         ctx = self.context
@@ -743,4 +791,6 @@ class TutorTools:
             data.update(
                 correct_answer=attempt.correct_answer, solution_md=attempt.solution
             )
+        else:
+            self.audit.guard("G3", "ANSWER_HIDDEN", "withhold")
         return data

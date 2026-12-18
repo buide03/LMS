@@ -102,12 +102,12 @@ dựa trên các span có `status=ok` và `model_loaded=true`.
 - **Ghi DB:** gom trong bộ nhớ, ghi **một transaction** ở background task cuối lượt, cùng chỗ với `TurnAudit.persist`. Ghi trace lỗi chỉ log cảnh báo và **không bao giờ** làm hỏng câu trả lời (giống quy tắc của `llm_usage`).
 - **Tương quan:** response chat có header `X-Trace-Id`; event SSE `done` có `{"trace_id": ...}`; log của agent kèm `trace_id=`. Widget không hiển thị `trace_id` cho học sinh, nhưng giữ trong DOM (`data-trace-id`) để hỗ trợ kỹ thuật.
 - **Lấy mẫu:** 100% (quy mô < 500 học sinh). Có cấu hình `TRACE_SAMPLE_RATE` và `TRACE_ENABLED`.
-- Chạy `lms-agent trace prune` để dọn trace quá 90 ngày. Lệnh dọn idempotent và xoá span theo trace. Các bảng audit và usage giữ chu kỳ lưu trữ riêng.
+- Chạy `lms-agent trace prune` để dọn trace quá 90 ngày và payload quá 30 ngày. Xoá một trace cũng xoá toàn bộ span và payload của trace đó. Các bảng audit và usage giữ chu kỳ lưu trữ riêng.
 
 ## 5. Công cụ xem (giai đoạn này: CLI, chỉ đọc)
 `lms-agent trace …`:
 - `list [--since 1h] [--status error|fallback|…] [--slow-ms 30000] [--cmid N] [--limit 50]`: bảng gồm thời gian, trạng thái, `duration_ms`, `ttfb_ms`, `llm_rounds`, chi phí.
-- `show <trace_id>`: cây span dạng waterfall (thụt lề theo parent, cột ms và thanh tỉ lệ), kèm `attrs` đã whitelist, các dòng `guard_event` và `tool_call_log` liên quan. Tuỳ chọn `--with-chat` in thêm `chat_message` (đã redact).
+- `show <trace_id>`: cây span dạng waterfall (thụt lề theo parent, cột ms và thanh tỉ lệ), kèm `attrs` đã whitelist, các dòng `guard_event` và `tool_call_log` liên quan. Tuỳ chọn `--with-chat` in thêm `chat_message` đã redact. `--with-payload` in theo kind khi tài khoản DB có quyền đọc `agent_trace_payload`.
 - `stats [--since 24h]`: p50 / p95 / max theo từng `name` span; tỉ lệ `status`; tổng token và chi phí; số lượt có `model_loaded=false` (khởi động lạnh).
 - `prune --older-than 90d [--dry-run]`.
 
@@ -141,22 +141,24 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 Giai đoạn 1 (mục 1–8) giữ span **không chứa nội dung**, đủ để đo thời gian, chi phí và đếm theo học sinh. Giai đoạn 2 cho phép kỹ sư và quản trị **xem lại toàn bộ cách agent suy nghĩ và hành động** trong một lượt, đồng thời theo dõi chất lượng (eval) và an toàn (guardrail) liên tục.
 
 ### 9.1 Dữ liệu ghi thêm: bảng `agent_trace_payload`, quyền hạn chế
-Mỗi lượt có thêm payload gắn với `span_id`. Bảng `agent_trace_payload(trace_id, span_id, kind, content jsonb, created_at)`, **giữ 30 ngày**, chỉ vai trò admin/dev đọc được:
+Phase A (#84) gắn payload với `trace_id`. Bảng `agent_trace_payload(id, trace_id, kind, payload jsonb, created_at)` **giữ 30 ngày**. Chỉ cấp quyền đọc bảng cho vai trò vận hành cần xem nội dung.
 
 | `kind` | Nội dung | Nguồn |
 |---|---|---|
-| `reasoning` | **Tóm tắt suy luận** của mô hình | OpenAI Responses: `reasoning.summary="auto"` (API **không** trả chuỗi suy luận đầy đủ, chỉ bản tóm tắt). Anthropic: khối `thinking` mà API trả về |
-| `prompt` | `prompt_version` (hash system prompt) và các message của lượt (đã redact) | harness |
+| `reasoning` | **Tóm tắt suy luận** của mô hình | OpenAI Responses `reasoning.summary="auto"` và khối `thinking` của Anthropic khi yêu cầu `thinking.display="summarized"` |
+| `prompt` | `prompt_version` (hash system prompt), số vòng và phần văn bản của các message thuộc lượt hiện tại | harness |
 | `tool_io` | input và output của tool (cắt ≤ 4 KB, đã redact) | tools |
 | `retrieval` | chunk trả về: id, lesson, anchor, điểm, **trích 300 ký tự**; đánh dấu chunk **được trích dẫn** | rag + citation_check |
 | `guard` | quyết định và **lý do** của từng guard (input category, leak_judge verdict và reason, output checks, regenerate hay fallback) | guards |
+| `draft` | mỗi bản nháp bị output guard từ chối, gồm `round` (vòng LLM), `rules` và `text` | harness |
 | `answer` | câu trả lời cuối gửi học sinh | stream |
 
 Quy tắc:
-- Bật bằng `TRACE_CAPTURE_CONTENT=true`.
-- Mọi nội dung qua `redact_pii` trước khi ghi.
+- Bật bằng `TRACE_CAPTURE_CONTENT=true` cho các lượt Tutor được lấy mẫu. Mặc định cờ tắt.
+- Nội dung qua `redact_pii` trước khi ghi. Giới hạn mỗi payload là 32 KiB, riêng `tool_io` là 4 KiB. Payload vượt giới hạn lưu bản rút gọn với `truncated=true`.
 - **Không bao giờ** hiển thị `reasoning` cho học sinh hay giáo viên.
-- Trong lúc đề kiểm tra đang mở (#81), không ghi `tool_io` hay `retrieval` có lời giải của câu thuộc đề.
+- Các chunk `answer_bearing` chỉ lưu `chunk_id` trong `tool_io` và `retrieval`. Với attempt đang bảo vệ hoặc đề đang mở (#81), chỉ ghi metadata và quyết định guard vì văn bản prompt, suy luận và câu trả lời có thể nhắc đến đáp án.
+- Với lượt được bảo vệ, mỗi payload `draft` là `{"withheld": true}`. Dùng `trace show <trace_id> --with-payload` để xem nhóm `draft`.
 
 ### 9.2 Xuất và xem: OpenTelemetry tới Arize Phoenix tự host
 - `lms.core.tracing` thêm **exporter OTLP**, ánh xạ span sang quy ước **OpenInference**:
@@ -181,15 +183,25 @@ Quy tắc:
 - **Con người:** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace; giáo viên duyệt mẫu 5% (G5).
 
 ### 9.4 Theo dõi guardrail
-- Bảng điều khiển theo ngày:
+- `lms-agent trace guard-report --days N` tổng hợp theo ngày Việt Nam. Mỗi chỉ số đếm tối đa một lần trên mỗi lượt Tutor có định danh đã xác thực:
   - tỉ lệ `wellbeing` và escalate;
   - leak_judge chặn và fail-closed;
   - injection, abuse;
   - regenerate, fallback, refusal;
   - `ANSWER_HIDDEN`;
   - lượt bị khoá do đang thi.
-- **Cảnh báo admin qua email** khi:
-  - leak_judge fail-closed vượt ngưỡng;
-  - có escalate chưa ai xử lý sau 30 phút;
-  - tỉ lệ fallback tăng đột biến;
-  - điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.
+- `lms-agent trace guard-alerts --send` xếp email vào `notification_outbox` cho `ANALYTICS_ADMIN_EMAIL`. `--send --deliver` xử lý email đã xếp hàng bằng kênh email của Analytics.
+  - Leak judge fail-closed cảnh báo một lần mỗi ngày Việt Nam khi số lượt vượt `TRACE_GUARD_FAIL_CLOSED_THRESHOLD` (mặc định 3).
+  - Escalation cảnh báo một lần theo ID khi bản ghi Moodle còn `open` hơn 30 phút. Truy vấn dùng chung PostgreSQL với Moodle trong các stack Compose của repo.
+  - Fallback cảnh báo một lần mỗi ngày Việt Nam khi tỉ lệ đạt cả hệ số `TRACE_GUARD_FALLBACK_MULTIPLIER` (mặc định 2) và mức tăng `TRACE_GUARD_FALLBACK_MIN_INCREASE` (mặc định 5 điểm phần trăm). Đường cơ sở là trung bình tỉ lệ theo ngày trong 7 ngày trước, tính trên các ngày có lượt.
+  - Phase B (#122) theo dõi điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.
+
+Bootstrap production cài và bật timer `lms-guard-alerts@` chạy mỗi 15 phút. Điền
+`ANALYTICS_ADMIN_EMAIL` trong `.env` để nhận cảnh báo. Service chạy `trace prune`
+trước `trace guard-alerts --send --deliver` và đặt `TimeoutStartSec=5min` cho mỗi lệnh `ExecStart`.
+Khi bước gửi lỗi, journal vẫn có kết quả prune và systemd ghi trạng thái lỗi.
+
+```sh
+sudo systemctl list-timers 'lms-guard-alerts@*'
+sudo journalctl -u 'lms-guard-alerts@*'
+```

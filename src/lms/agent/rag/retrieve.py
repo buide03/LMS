@@ -50,6 +50,7 @@ _COLUMNS = (
     RagChunk.question_id,
     RagChunk.content_md,
     RagChunk.meta.label("chunk_metadata"),
+    RagChunk.answer_bearing,
 )
 
 
@@ -78,6 +79,7 @@ class RetrievedChunk:
     score: float
     lesson_ref: LessonRef
     kc_codes: tuple[str, ...] = ()
+    answer_bearing: bool = False
 
 
 def rrf_merge(rankings: list[list[int]], k: int = 60) -> list[int]:
@@ -362,6 +364,7 @@ def retrieve(
                     content_md=row.content_md,
                     score=score,
                     kc_codes=tuple(meta.get("kc_codes") or ()),
+                    answer_bearing=row.answer_bearing,
                     lesson_ref=LessonRef(
                         kind="section",
                         cmid=meta.get("cmid"),

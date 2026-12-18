@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     rag_queue_timeout_s: float = Field(0.5, gt=0, allow_inf_nan=False)
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)
+    trace_capture_content: bool = False
+    trace_guard_fail_closed_threshold: int = Field(3, ge=0)
+    trace_guard_fallback_multiplier: float = Field(2.0, gt=1, allow_inf_nan=False)
+    trace_guard_fallback_min_increase: float = Field(0.05, gt=0, le=1)
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(

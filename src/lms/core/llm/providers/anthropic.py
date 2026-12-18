@@ -142,6 +142,8 @@ def _params(resolved: ResolvedRequest, *, streaming: bool = False) -> dict[str, 
         "thinking": {"type": "adaptive"},
         "output_config": config,
     }
+    if req.include_reasoning:
+        params["thinking"]["display"] = "summarized"
     if req.tools:
         params["tools"] = [
             {
@@ -213,6 +215,12 @@ def _normalize(message: BetaMessage, request_id: str | None = None) -> LLMRespon
         assistant_message=Message(
             "assistant", parts, {"provider": "anthropic", "items": items}
         ),
+        reasoning="\n\n".join(
+            block["thinking"]
+            for block in items
+            if block["type"] == "thinking" and block.get("thinking")
+        )
+        or None,
     )
 
 

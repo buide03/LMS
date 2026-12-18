@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Identity,
@@ -176,6 +177,30 @@ class AgentSpan(Base):
     attrs_dropped: Mapped[int] = mapped_column(Integer)
 
 
+class AgentTracePayload(Base):
+    __tablename__ = "agent_trace_payload"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('reasoning', 'prompt', 'tool_io', 'retrieval', 'guard', 'answer', 'draft')",
+            name="ck_agent_trace_payload_kind",
+        ),
+        CheckConstraint(
+            "octet_length(payload::text) <= 32768", name="ck_agent_trace_payload_size"
+        ),
+        Index("ix_agent_trace_payload_trace_id_kind", "trace_id", "kind"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    trace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("aitutor.agent_trace.trace_id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), index=True, server_default=func.now()
+    )
+
+
 class EscalationOutbox(Base):
     __tablename__ = "escalation_outbox"
     __table_args__ = (Index("ix_escalation_outbox_next_attempt_at", "next_attempt_at"),)
@@ -189,6 +214,7 @@ class EscalationOutbox(Base):
 __all__ = [
     "AgentSpan",
     "AgentTrace",
+    "AgentTracePayload",
     "AlertHistory",
     "AnalyticsRun",
     "AnalyticsRunStep",

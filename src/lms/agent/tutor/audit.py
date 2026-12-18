@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections import Counter
 from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import UUID
@@ -11,10 +12,23 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from lms.agent.guards.input_guard import redact_pii
+from lms.agent.guards.output_guard import lesson_citations
 from lms.agent.memory.validator import redact_memory_pii
 from lms.agent.tutor.auth import Claims
+from lms.agent.tutor.trace_payload import (
+    MAX_ROWS_PER_KIND,
+    PayloadKind,
+    bounded_payload,
+)
 from lms.core.db import get_session
-from lms.core.models import AgentSpan, AgentTrace, ChatMessage, GuardEvent, ToolCallLog
+from lms.core.models import (
+    AgentSpan,
+    AgentTrace,
+    AgentTracePayload,
+    ChatMessage,
+    GuardEvent,
+    ToolCallLog,
+)
 from lms.core.tracing import Trace
 
 logger = logging.getLogger(__name__)
@@ -35,9 +49,19 @@ def _redact_json(value):
 
 class TurnAudit:
     def __init__(
-        self, claims: Claims | None, client_session_id: str, trace: Trace | None = None
+        self,
+        claims: Claims | None,
+        client_session_id: str,
+        trace: Trace | None = None,
+        *,
+        capture_content: bool = False,
     ) -> None:
         self.trace = trace
+        self.capture_content = bool(capture_content and trace and trace.collect_spans)
+        self.protect_content = True
+        self._payloads: list[dict] = []
+        self._payload_counts: Counter[str] = Counter()
+        self._citations: set[str] = set()
         self.scope = (
             {}
             if claims is None
@@ -74,6 +98,12 @@ class TurnAudit:
         ]
 
     def chat(self, role: str, content: str, flags: list[str]) -> None:
+        if self.capture_content and role == "assistant":
+            self._citations = lesson_citations(content)
+            self.payload(
+                "answer",
+                {"withheld": True} if self.protect_content else {"text": content},
+            )
         self.rows.append(
             ChatMessage(
                 session_id=self.session_id,
@@ -86,6 +116,9 @@ class TurnAudit:
         )
 
     def guard(self, layer: str, rule: str, action: str, **details: object) -> None:
+        self.payload(
+            "guard", {"layer": layer, "rule": rule, "action": action, **details}
+        )
         self.rows.append(
             GuardEvent(
                 session_id=self.session_id,
@@ -97,6 +130,53 @@ class TurnAudit:
                 created_at=datetime.now(UTC),
             )
         )
+
+    def draft(self, round_no: int, rules: list[str], text: str) -> None:
+        self.payload(
+            "draft",
+            {"withheld": True}
+            if self.protect_content
+            else {"round": round_no, "rules": rules, "text": text},
+        )
+
+    def payload(self, kind: PayloadKind, data: dict) -> None:
+        if not self.capture_content:
+            return
+        if self._payload_counts[kind] >= MAX_ROWS_PER_KIND:
+            self.trace.truncated = True
+            return
+        try:
+            payload = bounded_payload(kind, data)
+            if payload.get("truncated"):
+                self.trace.truncated = True
+            self._payloads.append(
+                {"trace_id": self.trace_id, "kind": kind, "payload": payload}
+            )
+            self._payload_counts[kind] += 1
+        except (TypeError, ValueError, RecursionError) as exc:
+            logger.warning(
+                "tutor_payload_capture_failed type=%s trace_id=%s",
+                type(exc).__name__,
+                self.trace_id,
+            )
+
+    def _persist_payloads(self, session: Session) -> None:
+        for row in self._payloads:
+            payload = row["payload"]
+            if row["kind"] == "retrieval" and "cited" in payload:
+                payload["cited"] = (
+                    f"{payload['cmid']}#{payload['anchor']}" in self._citations
+                )
+        if self._payloads:
+            try:
+                with session.begin_nested():
+                    session.execute(insert(AgentTracePayload), self._payloads)
+            except Exception as exc:  # noqa: BLE001 - Keep the trace and audit if optional content fails.
+                logger.warning(
+                    "tutor_payload_write_failed type=%s trace_id=%s",
+                    type(exc).__name__,
+                    self.trace_id,
+                )
 
     def tool(
         self, name: str, arguments: dict, error_code: str | None, latency_ms: int
@@ -148,6 +228,18 @@ class TurnAudit:
     def persist_trace(self, session: Session) -> bool:
         trace = self.trace
         assert trace is not None
+        if self.capture_content:
+            for step in trace.spans:
+                if step.name in (
+                    "input_guard",
+                    "output_guard",
+                    "leak_judge",
+                    "citation_check",
+                ):
+                    self.payload(
+                        "guard",
+                        {"stage": step.name, "status": step.status, **step.attrs},
+                    )
         tools = [row for row in self.rows if isinstance(row, ToolCallLog)]
         statement = (
             pg_insert(AgentTrace)
@@ -198,4 +290,5 @@ class TurnAudit:
                     for step in trace.spans
                 ],
             )
+        self._persist_payloads(session)
         return True

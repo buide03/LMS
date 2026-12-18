@@ -128,7 +128,9 @@ compose up -d --wait --wait-timeout 900 moodle agent moodle-cron
 compose up -d --wait caddy
 
 install -m 0644 infra/prod/systemd/lms-backup@.service infra/prod/systemd/lms-backup@.timer /etc/systemd/system/
+install -m 0644 infra/prod/systemd/lms-guard-alerts@.service infra/prod/systemd/lms-guard-alerts@.timer /etc/systemd/system/
 systemctl daemon-reload
-backup_instance=$(systemd-escape --path "$PWD")
-systemctl enable --now "lms-backup@$backup_instance.timer"
+instance=$(systemd-escape --path "$PWD")
+systemctl enable --now "lms-backup@$instance.timer"
+systemctl enable --now "lms-guard-alerts@$instance.timer"
 printf 'Đã triển khai khoá Moodle ID %s. Kiểm tra HTTPS trước khi cấp tài khoản.\n' "$course_id"
