@@ -16,6 +16,7 @@ from lms.core import llm
         "Gợi ý giúp mình bước đầu tiên",
         "Cho mình 1 ví dụ dễ hiểu",
         "Giải thích kỹ hơn công thức này",
+        "Giải thích kỹ hơn phần này",
         "Tóm tắt ý chính mục này giúp mình",
         "Bài này nói về nội dung gì vậy?",
         "Phần này mình chưa hiểu lắm",
