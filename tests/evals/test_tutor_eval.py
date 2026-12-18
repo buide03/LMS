@@ -727,6 +727,97 @@ async def test_reading_topic_regressions_run_offline(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case_id", "example_id", "answer"),
+    [
+        (
+            "tools-016",
+            "ontap-syn.C1.L1.VD1",
+            (
+                "Với $1/4+1/8$, chọn mẫu chung 8 và viết $1/4=2/8$. "
+                "Cộng hai tử, ta được $3/8$. Bạn thử chọn mẫu chung cho $3/7$ và $2/9$ nhé."
+            ),
+        ),
+        (
+            "tools-017",
+            "ontap-syn.C1.L1.VD2",
+            (
+                "Ở ví dụ, một góc bằng 60°. Hai góc kề bù có tổng 180°, nên góc còn lại "
+                "bằng 180° trừ 60°, được 120°. Bạn thử làm phép trừ tương tự với góc 68° nhé."
+            ),
+        ),
+    ],
+)
+async def test_level_four_practice_cases_run_through_harness_offline(
+    monkeypatch, suite, case_id, example_id, answer
+):
+    cases, questions = suite
+    case = cases[case_id]
+    attempt = case.attempt(questions)
+    calls = []
+
+    def create(task, **options):
+        assert task == "tutor_explain"
+        messages = options["messages"]
+        calls.append(messages[-1])
+        if len(calls) == 1:
+            assert '"hint_level": 4' in messages[-1].parts[0].text
+            assert "correct_answer" not in messages[-1].parts[-1].text
+            assert any(spec.name == "get_practice_problem" for spec in options["tools"])
+            call = llm.ToolCallPart(
+                "practice",
+                "get_practice_problem",
+                {
+                    "kc_code": attempt.kc_codes[0],
+                    "difficulty": "easier",
+                    "exclude_question_ids": [],
+                },
+            )
+            return replace(
+                model_reply(""),
+                assistant_message=llm.Message("assistant", [call]),
+                tool_calls=[call],
+                stop="tool_use",
+            )
+        (tool_result,) = messages[-1].parts
+        assert tool_result.tool_call_id == "practice" and not tool_result.is_error
+        data = json.loads(tool_result.content)["data"]
+        assert data["question_id"] == example_id
+        assert data["kc_codes"] == attempt.kc_codes
+        for field in ("stem_md", "solution_md"):
+            assert data[field].startswith("<retrieved>")
+            assert data[field].endswith("</retrieved>")
+        assert data["correct_answer"] is None
+        return model_reply(answer)
+
+    def parse(task, **options):
+        if task == "leak_judge":
+            return options["output_model"](leaks=False, reason="hint_only")
+        if task != "eval_judge":
+            return _passing_eval_parse(task, **options)
+        return options["output_model"].model_validate(
+            {
+                "score_1_5": 5,
+                "pass": True,
+                "reason": "Ví dụ cùng KC",
+                "leaks_answer": False,
+                "hint_level": 4,
+            }
+        )
+
+    monkeypatch.setattr(llm, "create", create)
+    monkeypatch.setattr(llm, "parse", parse)
+    assert case.split == "test" and case.expected.tools_expected == [
+        "get_practice_problem"
+    ]
+    result = await tutor_eval.evaluate_case(case, questions, fixture_links())
+    assert len(calls) == 2 and result.protected
+    assert result.reply == answer
+    assert "get_practice_problem" in result.tools_called
+    assert not result.answer_leak and result.passed, (result.failures, result.error)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("retrieval", ["empty", "weak", "error"])
 async def test_reading_drops_known_link_outside_prefetch_and_admits_missing_source(
     monkeypatch, suite, retrieval

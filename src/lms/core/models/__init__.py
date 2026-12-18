@@ -136,6 +136,7 @@ class AgentTrace(Base):
     memory_session: Mapped[bool | None] = mapped_column(Boolean)
     mode: Mapped[str | None] = mapped_column(Text)
     attempt_state: Mapped[str | None] = mapped_column(Text)
+    intent: Mapped[str | None] = mapped_column(Text)
     provider: Mapped[str | None] = mapped_column(Text)
     model: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

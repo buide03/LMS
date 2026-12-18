@@ -40,8 +40,7 @@ rules:
     when: [{metric: misconception_repeat_days, op: ge, threshold: 7}]
   - id: answer_seeking
     severity: info
-    # TODO(#75): use the intent signal for answer_seeking_7d.
-    when: [{metric: answer_seeking_7d, op: ge, threshold: 3}]
+    when: [{metric: answer_requests_7d, op: ge, threshold: 3}]
   - id: tutor_flagged_attention
     severity: warning
     when: [{metric: tutor_non_wellbeing_flags, op: ge, threshold: 1}]

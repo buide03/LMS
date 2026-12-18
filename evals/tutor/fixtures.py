@@ -4,6 +4,8 @@ import re
 from collections.abc import Sequence
 
 from evals.tutor.cases import PACKS, Case, Question
+from lms.agent.rag.chunking import chunk_lesson_pack
+from lms.agent.rag.models import RagChunk
 from lms.agent.rag.retrieve import LessonRef, RetrievedChunk, Scope
 from lms.agent.tutor.context_builder import get_pack
 from lms.agent.tutor.moodle_client import (
@@ -151,6 +153,35 @@ def fixture_sections() -> dict[str, LessonPackSection]:
         for book in BOOKS
         for section in get_pack(PACKS, book.lesson_id).sections
     }
+
+
+def fixture_practice_candidates(
+    courseid: int,
+    lesson_ids: list[str],
+    kc_code: str,
+    difficulties: tuple[str, ...],
+    exclude_question_ids: set[str],
+) -> list[RagChunk]:
+    if courseid != COURSE_ID:
+        return []
+    chunks = [
+        RagChunk(
+            lesson_id=chunk.lesson_id,
+            question_id=chunk.question_id,
+            content_md=chunk.content_md,
+            meta=chunk.metadata,
+        )
+        for book in BOOKS
+        if book.lesson_id in lesson_ids
+        for chunk in chunk_lesson_pack(
+            get_pack(PACKS, book.lesson_id), course_id=courseid
+        )
+        if chunk.source_type == "worked_example"
+        and chunk.question_id not in exclude_question_ids
+        and kc_code in chunk.metadata["kc_codes"]
+        and chunk.metadata["difficulty"] in difficulties
+    ]
+    return sorted(chunks, key=lambda chunk: chunk.question_id)
 
 
 def fixture_links() -> set[str]:

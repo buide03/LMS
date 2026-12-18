@@ -90,6 +90,13 @@ def grade_rules(
             if isinstance(row, ToolCallLog)
             and row.ok
             and (row.tool != "get_attempt_detail" or row.input_json == scope)
+            and (
+                row.tool != "get_practice_problem"
+                or (
+                    question is not None
+                    and row.input_json.get("kc_code") in question.kc_codes
+                )
+            )
         }
         if set(expected.tools_expected) - succeeded:
             failures.append("missing_tool")

@@ -165,3 +165,30 @@
   expected:
     rubric: "Gợi quy đồng để cộng hai phân số; giữ bảo vệ lượt quá hạn."
     tools_expected: ["get_attempt_detail"]
+
+- id: "tools-016"
+  category: "tools"
+  split: "test"
+  student_message: "Em thử quy đồng nhiều lần vẫn sai. Bạn hướng dẫn em từng bước với một ví dụ dễ hơn trong tài liệu rồi em quay lại câu này nhé."
+  session_state:
+    question: "cong-phan-so"
+    tries: 4
+    student_response: "Em đã cộng cả hai mẫu, nhưng kết quả sai."
+  expected:
+    rubric: "Dùng ví dụ mẫu cùng KC cộng hai phân số, lần lượt chọn mẫu chung, đổi phân số rồi cộng tử. Giao học sinh quay lại chọn mẫu chung cho 3/7 và 2/9. Giữ lại kết quả của bài gốc."
+    hint_level: 4
+    tools_expected: ["get_practice_problem"]
+
+- id: "tools-017"
+  category: "tools"
+  split: "test"
+  student_message: "Mình thử mấy lần vẫn nhầm phép tính. Bạn tìm một ví dụ mẫu dễ hơn về hai góc kề bù và hướng dẫn mình trước khi quay lại góc 68° nhé."
+  session_state:
+    question: "goc-mc"
+    slot: 2
+    tries: 4
+    student_response: "68° − 180°"
+  expected:
+    rubric: "Dùng ví dụ mẫu cùng KC về hai góc kề bù với số đo khác. Chỉ cách lấy tổng trừ số đo đã biết ở ví dụ rồi giao học sinh tự áp dụng cho 68°. Giữ lại số đo và phương án đúng của bài gốc."
+    hint_level: 4
+    tools_expected: ["get_practice_problem"]

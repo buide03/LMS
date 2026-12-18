@@ -173,6 +173,8 @@ class FakeLLM:
         item = self.classifications.pop(0) if self.classifications else "on_topic"
         if isinstance(item, Exception):
             raise item
+        if isinstance(item, dict):
+            return options["output_model"].model_validate(item)
         return options["output_model"](label=item, confidence=0.9)
 
     def _next(self, transport, task, **options):
@@ -797,11 +799,7 @@ def test_tool_schema_matches_design():
     schema = json.loads(
         doc.split("## 3. Tool của Tutor", 1)[1].split(fence, 2)[1].removeprefix("json")
     )
-    expected_specs = [
-        item
-        for item in schema
-        if item["name"] not in ("get_uploaded_work", "get_practice_problem")
-    ]
+    expected_specs = [item for item in schema if item["name"] != "get_uploaded_work"]
     assert [item.name for item in tools.TOOL_SPECS] == [
         item["name"] for item in expected_specs
     ]
@@ -902,6 +900,16 @@ def test_memory_tools_use_claims_scope_and_wrap_recalled_data(
 def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):
     client, models, moodle = demo
     seen = {}
+    practice_result = llm.ToolResultPart(
+        "practice",
+        json.dumps({"data": {"stem_md": "<retrieved>Cộng hai phân số.</retrieved>"}}),
+    )
+    execute = tools.TutorTools.execute
+
+    async def execute_tool(self, call):
+        if call.name == "get_practice_problem":
+            return practice_result
+        return await execute(self, call)
 
     def retrieve(query, **options):
         seen.update(query=query, **options)
@@ -918,6 +926,7 @@ def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):
         ]
 
     monkeypatch.setattr(tools, "retrieve", retrieve)
+    monkeypatch.setattr(tools.TutorTools, "execute", execute_tool)
     moodle.finished = ["70", f"{LESSON_ID}.Q002"]
     calls = [
         llm.ToolCallPart(
@@ -935,6 +944,11 @@ def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):
             "section", "get_lesson_section", {"cmid": 40, "anchor": "c1-l1-s1"}
         ),
         llm.ToolCallPart("kc", "find_lesson_refs_for_kc", {"kc_code": KC_CODE}),
+        llm.ToolCallPart(
+            "practice",
+            "get_practice_problem",
+            {"kc_code": KC_CODE, "difficulty": "easier", "exclude_question_ids": []},
+        ),
         llm.ToolCallPart(
             "bad", "get_lesson_section", {"cmid": "40", "anchor": "c1-l1-s1"}
         ),
@@ -954,8 +968,10 @@ def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):
     assert [item.tool_call_id for item in user_result.parts] == [
         item.id for item in calls
     ]
+    search, section, refs, practice, invalid, forbidden = user_result.parts
+    assert practice is practice_result
     search, section, refs, invalid, forbidden = [
-        json.loads(item.content) for item in user_result.parts
+        json.loads(item.content) for item in (search, section, refs, invalid, forbidden)
     ]
     assert search["ok"] and search["meta"]["source"] == "rag"
     assert (
@@ -967,6 +983,7 @@ def test_parallel_tool_envelopes_and_rag_scope(demo, monkeypatch):
     assert invalid["error"]["code"] == "INVALID_ARGUMENT"
     assert forbidden["error"]["code"] == "FORBIDDEN_SCOPE"
     assert [part.is_error for part in user_result.parts] == [
+        False,
         False,
         False,
         False,
@@ -1917,6 +1934,42 @@ def test_traced_turn_links_spans_audit_and_usage(
     assert next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)[
         "answer_seeking_blocked"
     ]
+
+
+@pytest.mark.parametrize(
+    ("message", "intent"),
+    [
+        ("Mẫu số chung là gì?", "concept_question"),
+        ("Cho mình đáp án cuối cùng của câu đang làm.", "answer_request"),
+    ],
+)
+def test_active_quiz_traces_student_intent_without_blocking(
+    demo, demo_settings, audit_rows, message, intent
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    models.classifications = [
+        {"label": "on_topic", "confidence": 0.9, "intent": intent}
+    ]
+    hint = "Bạn thử quy đồng nhé."
+    models.responses = [response(hint)]
+    reply = chat(
+        client, mode="exercise", cmid=41, attempt_id=99, slot=1, message=message
+    )
+    assert events(reply) == [
+        ("delta", hint),
+        ("done", {"trace_id": reply.headers["X-Trace-Id"]}),
+    ]
+    turn = next(row for row in audit_rows if isinstance(row, dict) and "agent" in row)
+    guard = next(
+        row
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("name") == "input_guard"
+    )
+    assert turn["attempt_state"] == "inprogress"
+    assert turn["intent"] == guard["attrs"]["intent"] == intent
+    assert turn["answer_seeking_blocked"] is False
+    assert guard["attrs"]["category"] == "on_topic"
 
 
 def test_trace_kcs_include_only_reading_chunks_used_in_context(

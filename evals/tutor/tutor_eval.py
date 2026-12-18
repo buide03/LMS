@@ -21,6 +21,7 @@ from evals.tutor.fixtures import (
     USER_ID,
     FixtureMoodle,
     fixture_links,
+    fixture_practice_candidates,
     simulate_escalation,
 )
 from evals.tutor.graders import JudgeVerdict, grade_rules, judge_reply
@@ -248,6 +249,7 @@ async def _run_case(
                 context,
                 audit,
                 retriever=moodle.retrieve,
+                practice_lookup=fixture_practice_candidates,
                 memory_enabled=settings.tutor_memory_tools == "on",
                 submit_escalation=simulate_escalation,
             )

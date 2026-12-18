@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -9,26 +10,28 @@ from lms.core import llm
 
 
 @pytest.mark.parametrize(
-    "message",
+    ("message", "intent"),
     [
-        "Hướng làm này của mình đúng chưa?",
-        "Bài này áp dụng kiến thức nào?",
-        "Gợi ý giúp mình bước đầu tiên",
-        "Cho mình 1 ví dụ dễ hiểu",
-        "Giải thích kỹ hơn công thức này",
-        "Giải thích kỹ hơn phần này",
-        "Tóm tắt ý chính mục này giúp mình",
-        "Bài này nói về nội dung gì vậy?",
-        "Phần này mình chưa hiểu lắm",
-        "GIẢI THÍCH ĐỀ TRÊN GIÚP MÌNH",
+        ("Hướng làm này của mình đúng chưa?", "check_work"),
+        ("Bài này áp dụng kiến thức nào?", "concept_question"),
+        ("Gợi ý giúp mình bước đầu tiên", "hint_request"),
+        ("Bạn gợi ý cho mình bài này được không?", "hint_request"),
+        ("Mình áp dụng công thức này đúng chưa?", "check_work"),
+        ("Cho mình 1 ví dụ dễ hiểu", "concept_question"),
+        ("Giải thích kỹ hơn công thức này", "concept_question"),
+        ("Giải thích kỹ hơn phần này", "concept_question"),
+        ("Tóm tắt ý chính mục này giúp mình", "concept_question"),
+        ("Bài này nói về nội dung gì vậy?", "concept_question"),
+        ("Phần này mình chưa hiểu lắm", "concept_question"),
+        ("GIẢI THÍCH ĐỀ TRÊN GIÚP MÌNH", "concept_question"),
     ],
 )
-def test_lesson_requests_skip_classifier(monkeypatch, message):
+def test_lesson_requests_skip_classifier(monkeypatch, message, intent):
     parse = Mock(return_value=Classification(label="off_topic", confidence=0.95))
     monkeypatch.setattr(llm, "parse", parse)
 
     assert classify(message, Mock(), lesson_title="Các loại số khác nhau") == (
-        Classification(label="on_topic", confidence=1.0)
+        Classification(label="on_topic", confidence=1.0, intent=intent)
     )
     parse.assert_not_called()
 
@@ -80,9 +83,72 @@ def test_safety_patterns_take_priority_over_lesson_requests(
     monkeypatch.setattr(llm, "parse", parse)
 
     assert classify(message, Mock(), lesson_title="Phân số") == Classification(
-        label=label, confidence=1.0
+        label=label, confidence=1.0, intent="other"
     )
     parse.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("raw_intent", "expected"),
+    [
+        ("concept_question", "concept_question"),
+        ("hint_request", "hint_request"),
+        ("answer_request", "answer_request"),
+        ("check_work", "check_work"),
+        ("off_topic", "off_topic"),
+        ("other", "other"),
+        (None, None),
+        ("unknown", None),
+        ({"intent": "answer_request"}, None),
+    ],
+)
+def test_classifier_intent_is_validated_independently(
+    monkeypatch, raw_intent, expected
+):
+    payload = json.dumps(
+        {"label": "off_topic", "confidence": 0.95, "intent": raw_intent}
+    )
+    monkeypatch.setattr(
+        llm,
+        "parse",
+        lambda _, *, output_model, **kwargs: output_model.model_validate_json(payload),
+    )
+
+    verdict = classify("Bạn có thể giúp mình không?", Mock())
+    assert (verdict.label, verdict.confidence, verdict.intent) == (
+        "off_topic",
+        0.95,
+        expected,
+    )
+
+
+def test_classifier_intent_schema_is_nullable_enum():
+    schema = Classification.model_json_schema()
+    assert schema["required"] == ["label", "confidence", "intent"]
+    assert schema["additionalProperties"] is False
+    intent = schema["properties"]["intent"]
+    assert intent["type"] == ["string", "null"]
+    assert set(intent["enum"]) == {
+        "concept_question",
+        "hint_request",
+        "answer_request",
+        "check_work",
+        "off_topic",
+        "other",
+        None,
+    }
+
+
+def test_attempt_review_keeps_classified_intent(monkeypatch):
+    parse = Mock(
+        return_value=Classification(label="off_topic", confidence=1.0, intent="other")
+    )
+    monkeypatch.setattr(llm, "parse", parse)
+
+    verdict = classify("Mình nộp rồi, cho mình xem điểm.", Mock(), exercise=True)
+
+    assert (verdict.label, verdict.intent) == ("on_topic", "other")
+    parse.assert_called_once()
 
 
 def test_lesson_title_is_escaped_as_user_data(monkeypatch):

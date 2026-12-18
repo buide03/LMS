@@ -30,7 +30,9 @@ def snapshot(case: str = "needs_help", *, end: datetime = NOW) -> dict:
             "cmid": 10,
             "kc_codes": [KC],
             "hint_level": index + 1,
-            "answer_seeking_blocked": case == "needs_help",
+            "intent": "answer_request" if case == "needs_help" else "hint_request",
+            "attempt_state": "inprogress",
+            "answer_seeking_blocked": case == "needs_help" and index == 0,
             "escalated": case == "escalation" and index == 0,
             "status": "ok",
         }
@@ -85,6 +87,7 @@ def snapshot(case: str = "needs_help", *, end: datetime = NOW) -> dict:
             "answer_seeking_blocked": sum(
                 row["answer_seeking_blocked"] for row in traces
             ),
+            "answer_requests": len(traces) if case == "needs_help" else 0,
         }
     ]
     tutor = {
