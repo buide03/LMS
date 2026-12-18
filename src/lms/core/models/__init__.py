@@ -181,7 +181,7 @@ class AgentTracePayload(Base):
     __tablename__ = "agent_trace_payload"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('reasoning', 'prompt', 'tool_io', 'retrieval', 'guard', 'answer')",
+            "kind IN ('reasoning', 'prompt', 'tool_io', 'retrieval', 'guard', 'answer', 'draft')",
             name="ck_agent_trace_payload_kind",
         ),
         CheckConstraint(

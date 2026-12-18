@@ -604,6 +604,7 @@ async def run_turn(
                 if failure == "semantic":
                     rules = ["answer_leak"]
                 elif failure is not None:
+                    tools.audit.draft(index + 1, ["answer_leak"], response.text)
                     if failure == "unverified":
                         fallback_ref = None
                     break
@@ -615,6 +616,7 @@ async def run_turn(
                     else "pass",
                 )
             if rules:
+                tools.audit.draft(index + 1, rules, response.text)
                 if retrying:
                     break
                 correction = llm.Message(

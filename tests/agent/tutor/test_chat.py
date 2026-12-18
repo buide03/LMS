@@ -1296,11 +1296,13 @@ def test_protected_judge_stays_fail_closed_when_its_usage_exceeds_budget(
     demo, demo_settings, audit_rows
 ):
     client, models, _ = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
     demo_settings.tutor_daily_token_budget = 12
     hint = "Bạn thử quy đồng nhé."
     models.responses = [response(hint, usage=llm.Usage(input_tokens=5))]
-    result = events(chat(client, mode="exercise", cmid=41, attempt_id=99))
-    assert result[-1] == ("done", {})
+    reply = chat(client, mode="exercise", cmid=41, attempt_id=99)
+    result = events(reply)
+    assert result[-1] == ("done", {"trace_id": reply.headers["X-Trace-Id"]})
     assert hint not in result[0][1] and "lesson:" not in result[0][1]
     assert len(models.judge_calls) == 1
     (guard,) = [
@@ -1311,6 +1313,11 @@ def test_protected_judge_stays_fail_closed_when_its_usage_exceeds_budget(
         "fallback",
         "error",
     )
+    assert [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ] == [{"withheld": True}]
 
 
 def test_finished_attempt_may_explain_and_show_solution(demo):
@@ -1728,12 +1735,15 @@ def test_injection_continues_and_records_event(demo, audit_rows):
 
 
 @pytest.mark.parametrize("mode", ["reading", "exercise"])
-def test_unmapped_lesson_link_is_blocked_in_both_modes(demo, audit_rows, mode):
+def test_unmapped_lesson_link_is_blocked_in_both_modes(
+    demo, demo_settings, audit_rows, mode
+):
     client, models, _ = demo
+    demo_settings.trace_enabled = demo_settings.trace_capture_content = True
     wrong = "[Mục chưa đăng](lesson:40#unmapped)"
     models.responses = [response(wrong), response(wrong)]
     options = {"cmid": 41, "attempt_id": 99} if mode == "exercise" else {}
-    result = events(chat(client, mode=mode, **options))
+    result = events(chat(client, mode=mode, message="Giải thích phân số.", **options))
     assert result[-1][0] == "done"
     assert ("lesson:40#c1-l1-s1" in result[0][1]) is (mode == "exercise")
     assert all("unmapped" not in payload for _, payload in result)
@@ -1742,6 +1752,22 @@ def test_unmapped_lesson_link_is_blocked_in_both_modes(demo, audit_rows, mode):
         for row in audit_rows
         if isinstance(row, GuardEvent) and row.rule == "lesson_link"
     ] == [("lesson_link", "retry"), ("lesson_link", "fallback")]
+    drafts = [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ]
+    if mode == "exercise":
+        assert drafts == [{"withheld": True}, {"withheld": True}]
+    else:
+        assert drafts == [
+            {
+                "round": round_no,
+                "rules": ["lesson_link", "reading_source"],
+                "text": wrong,
+            }
+            for round_no in (1, 2)
+        ]
 
 
 def test_rag_link_to_prior_book_requires_moodle_section_mapping(demo, monkeypatch):
@@ -1789,9 +1815,14 @@ def test_rag_link_to_prior_book_requires_moodle_section_mapping(demo, monkeypatc
     ]
 
 
-def test_unbalanced_latex_regenerates_with_system_message(demo, audit_rows):
+@pytest.mark.parametrize("capture", [True, False])
+def test_unbalanced_latex_regenerates_with_system_message(
+    demo, demo_settings, audit_rows, capture
+):
     client, models, _ = demo
-    first = response(r"Đoạn lỗi $\frac{1}{2")
+    demo_settings.trace_enabled = True
+    demo_settings.trace_capture_content = capture
+    first = response(r"student@example.invalid: Đoạn lỗi $\frac{1}{2")
     fixed = response(r"Thử tính $\frac{1}{2}$ nhé.")
     models.responses = [first, fixed, response("Bạn thử tiếp nhé.")]
     session = uuid4().hex
@@ -1807,6 +1838,22 @@ def test_unbalanced_latex_regenerates_with_system_message(demo, audit_rows):
     assert [
         (row.rule, row.action) for row in audit_rows if isinstance(row, GuardEvent)
     ] == [("latex", "retry")]
+    drafts = [
+        row["payload"]
+        for row in audit_rows
+        if isinstance(row, dict) and row.get("kind") == "draft"
+    ]
+    assert drafts == (
+        [
+            {
+                "round": 1,
+                "rules": ["latex"],
+                "text": r"[đã ẩn email]: Đoạn lỗi $\frac{1}{2",
+            }
+        ]
+        if capture
+        else []
+    )
 
 
 def test_audit_write_error_does_not_break_sse_or_log_exception_details(
@@ -2127,7 +2174,7 @@ def test_payload_write_failure_preserves_chat_and_base_audit(
         return original(model)
 
     monkeypatch.setattr(audit, "insert", fail_payload_only)
-    models.responses = [response("Chào bạn!", reasoning="private payload")]
+    models.responses = [response("private payload $"), response("Chào bạn!")]
     reply = chat(client, message="Xin chào")
     assert events(reply)[-1][0] == "done"
     assert (

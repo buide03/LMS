@@ -7,7 +7,7 @@ from typing import Literal
 from lms.agent.memory.validator import redact_memory_pii
 
 type PayloadKind = Literal[
-    "reasoning", "prompt", "tool_io", "retrieval", "guard", "answer"
+    "reasoning", "prompt", "tool_io", "retrieval", "guard", "answer", "draft"
 ]
 
 MAX_PAYLOAD_BYTES = 32 * 1024

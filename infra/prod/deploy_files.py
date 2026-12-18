@@ -119,9 +119,18 @@ def main() -> None:
             except ValueError:
                 parser.exit(1, "Không đọc được cấu hình Compose.\n")
             try:
-                print(prepare_export(config, Path("data/export"), args.stage))
+                book = prepare_export(config, Path("data/export"), args.stage)
             except ValueError as exc:
                 parser.exit(1, f"{exc}\n")
+            environment = config["services"]["agent"]["environment"]
+            if not (environment.get("ANALYTICS_ADMIN_EMAIL") or "").strip():
+                print(
+                    "Cảnh báo: ANALYTICS_ADMIN_EMAIL trong .env đang để trống. "
+                    "Timer vẫn dọn trace hết hạn. Điền địa chỉ email quản trị "
+                    "để nhận cảnh báo guardrail.",
+                    file=sys.stderr,
+                )
+            print(book)
         elif args.action == "save-token":
             print(save_token(ENV_FILE, args.provision))
         else:

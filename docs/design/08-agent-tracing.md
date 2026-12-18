@@ -150,6 +150,7 @@ Phase A (#84) gắn payload với `trace_id`. Bảng `agent_trace_payload(id, tr
 | `tool_io` | input và output của tool (cắt ≤ 4 KB, đã redact) | tools |
 | `retrieval` | chunk trả về: id, lesson, anchor, điểm, **trích 300 ký tự**; đánh dấu chunk **được trích dẫn** | rag + citation_check |
 | `guard` | quyết định và **lý do** của từng guard (input category, leak_judge verdict và reason, output checks, regenerate hay fallback) | guards |
+| `draft` | mỗi bản nháp bị output guard từ chối, gồm `round` (vòng LLM), `rules` và `text` | harness |
 | `answer` | câu trả lời cuối gửi học sinh | stream |
 
 Quy tắc:
@@ -157,6 +158,7 @@ Quy tắc:
 - Nội dung qua `redact_pii` trước khi ghi. Giới hạn mỗi payload là 32 KiB, riêng `tool_io` là 4 KiB. Payload vượt giới hạn lưu bản rút gọn với `truncated=true`.
 - **Không bao giờ** hiển thị `reasoning` cho học sinh hay giáo viên.
 - Các chunk `answer_bearing` chỉ lưu `chunk_id` trong `tool_io` và `retrieval`. Với attempt đang bảo vệ hoặc đề đang mở (#81), chỉ ghi metadata và quyết định guard vì văn bản prompt, suy luận và câu trả lời có thể nhắc đến đáp án.
+- Với lượt được bảo vệ, mỗi payload `draft` là `{"withheld": true}`. Dùng `trace show <trace_id> --with-payload` để xem nhóm `draft`.
 
 ### 9.2 Xuất và xem: OpenTelemetry tới Arize Phoenix tự host
 - `lms.core.tracing` thêm **exporter OTLP**, ánh xạ span sang quy ước **OpenInference**:
@@ -188,8 +190,18 @@ Quy tắc:
   - regenerate, fallback, refusal;
   - `ANSWER_HIDDEN`;
   - lượt bị khoá do đang thi.
-- `lms-agent trace guard-alerts --send` xếp email vào `notification_outbox` cho `ANALYTICS_ADMIN_EMAIL`. `--send --deliver` xử lý email đã xếp hàng bằng kênh email của Analytics. Có mẫu timer chạy mỗi 15 phút trong `infra/prod/systemd/`.
+- `lms-agent trace guard-alerts --send` xếp email vào `notification_outbox` cho `ANALYTICS_ADMIN_EMAIL`. `--send --deliver` xử lý email đã xếp hàng bằng kênh email của Analytics.
   - Leak judge fail-closed cảnh báo một lần mỗi ngày Việt Nam khi số lượt vượt `TRACE_GUARD_FAIL_CLOSED_THRESHOLD` (mặc định 3).
   - Escalation cảnh báo một lần theo ID khi bản ghi Moodle còn `open` hơn 30 phút. Truy vấn dùng chung PostgreSQL với Moodle trong các stack Compose của repo.
   - Fallback cảnh báo một lần mỗi ngày Việt Nam khi tỉ lệ đạt cả hệ số `TRACE_GUARD_FALLBACK_MULTIPLIER` (mặc định 2) và mức tăng `TRACE_GUARD_FALLBACK_MIN_INCREASE` (mặc định 5 điểm phần trăm). Đường cơ sở là trung bình tỉ lệ theo ngày trong 7 ngày trước, tính trên các ngày có lượt.
   - Phase B (#122) theo dõi điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.
+
+Bootstrap production cài và bật timer `lms-guard-alerts@` chạy mỗi 15 phút. Điền
+`ANALYTICS_ADMIN_EMAIL` trong `.env` để nhận cảnh báo. Service chạy `trace prune`
+trước `trace guard-alerts --send --deliver` và đặt `TimeoutStartSec=5min` cho mỗi lệnh `ExecStart`.
+Khi bước gửi lỗi, journal vẫn có kết quả prune và systemd ghi trạng thái lỗi.
+
+```sh
+sudo systemctl list-timers 'lms-guard-alerts@*'
+sudo journalctl -u 'lms-guard-alerts@*'
+```

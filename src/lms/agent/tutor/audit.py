@@ -131,6 +131,14 @@ class TurnAudit:
             )
         )
 
+    def draft(self, round_no: int, rules: list[str], text: str) -> None:
+        self.payload(
+            "draft",
+            {"withheld": True}
+            if self.protect_content
+            else {"round": round_no, "rules": rules, "text": text},
+        )
+
     def payload(self, kind: PayloadKind, data: dict) -> None:
         if not self.capture_content:
             return

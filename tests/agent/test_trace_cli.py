@@ -8,7 +8,14 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from typer.testing import CliRunner
 
 from lms.agent import cli
-from lms.core.models import AgentSpan, AgentTrace, ChatMessage, GuardEvent, ToolCallLog
+from lms.core.models import (
+    AgentSpan,
+    AgentTrace,
+    AgentTracePayload,
+    ChatMessage,
+    GuardEvent,
+    ToolCallLog,
+)
 
 
 def test_trace_commands(monkeypatch):
@@ -94,6 +101,24 @@ def test_trace_commands(monkeypatch):
         [ChatMessage(role="user", content="redacted")],
     ]
     assert "user redacted" in run("show", str(trace_id), "--with-chat")
+    payloads = MagicMock()
+    payloads.all.return_value = [
+        AgentTracePayload(kind="answer", payload={"text": "Câu trả lời cuối."}),
+        AgentTracePayload(
+            kind="draft",
+            payload={
+                "round": 1,
+                "rules": ["lesson_link"],
+                "text": "lesson:40#unmapped",
+            },
+        ),
+        AgentTracePayload(kind="draft", payload={"withheld": True}),
+    ]
+    session.scalars.side_effect = [*rows, payloads]
+    output = run("show", str(trace_id), "--with-payload")
+    assert output.count("\ndraft\n") == 1
+    assert '"rules": ["lesson_link"], "text": "lesson:40#unmapped"' in output
+    assert '  {"withheld": true}' in output
 
     summary = MagicMock()
     summary.one.return_value = (10, 5, 2, Decimal("0.42"))

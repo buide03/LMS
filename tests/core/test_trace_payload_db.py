@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import Text, func, inspect, select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
@@ -117,8 +118,6 @@ def test_rejected_payload_insert_rolls_back_only_content(
 
 @pytest.mark.db
 def test_payload_fk_check_and_size_check(migrated, pg_connection):
-    from sqlalchemy.exc import IntegrityError
-
     with Session(pg_connection) as session, session.begin():
         trace_id = uuid4()
         now = datetime.now(UTC)
@@ -154,3 +153,39 @@ def test_payload_fk_check_and_size_check(migrated, pg_connection):
                     AgentTracePayload(trace_id=parent, kind=kind, payload=content)
                 )
                 session.flush()
+
+
+@pytest.mark.db
+def test_draft_migration(migrated, revisions, pg_connection, migrate_scratch):
+    draft_revision = revisions.get_revision("20261218_11")
+    assert draft_revision.down_revision == "20261218_10"
+    migration = draft_revision.module
+    migrate_scratch(pg_connection, migration.downgrade)
+
+    trace = tracing.Trace("tutor")
+    record = audit.TurnAudit(None, "", trace, capture_content=True)
+    record.protect_content = False
+    record.payload("answer", {"text": "Câu trả lời cuối."})
+    trace.finish()
+    draft = AgentTracePayload(
+        trace_id=trace.trace_id,
+        kind="draft",
+        payload={"round": 1, "rules": ["lesson_link"], "text": "lesson:40#unmapped"},
+    )
+    with Session(pg_connection) as session, session.begin():
+        assert record.persist_trace(session)
+        with pytest.raises(IntegrityError), session.begin_nested():
+            session.add(draft)
+            session.flush()
+
+    migrate_scratch(pg_connection, migration.upgrade)
+    with Session(pg_connection) as session, session.begin():
+        session.add(draft)
+        session.flush()
+        assert session.scalars(
+            select(AgentTracePayload.kind).order_by(AgentTracePayload.id)
+        ).all() == ["answer", "draft"]
+
+    migrate_scratch(pg_connection, migration.downgrade)
+    with Session(pg_connection) as session:
+        assert session.scalars(select(AgentTracePayload.kind)).all() == ["answer"]
