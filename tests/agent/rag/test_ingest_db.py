@@ -27,6 +27,7 @@ from lms.agent.rag.retrieve import (
     _vector_query,
     retrieve,
 )
+from lms.agent.tutor import tools
 from lms.content.schemas import (
     KcItem,
     LessonPack,
@@ -592,6 +593,54 @@ def test_retrieve_shows_exact_solution_only_after_submission_in_both_branches(
         reranker=FakeReranker(),
     )
     assert example.source_type == "worked_example"
+
+
+def test_practice_candidates_apply_metadata_scope_and_source_filters(
+    retrieval_corpus: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools, "get_session", lambda: Session(retrieval_corpus))
+    with Session(retrieval_corpus) as session, session.begin():
+        example = session.scalar(
+            select(RagChunk).where(RagChunk.question_id == "m-current.EX1")
+        )
+        assert example is not None
+        # Give each rejected row otherwise eligible metadata.
+        for question_id, source_type, answer_bearing, kc_codes, difficulty in [
+            ("a-theory", "theory", False, ["G7.C2.L5.K1"], "easy"),
+            ("a-solution", "solution", False, ["G7.C2.L5.K1"], "easy"),
+            ("a-answer", "worked_example", True, ["G7.C2.L5.K1"], "easy"),
+            ("a-other-kc", "worked_example", False, ["G7.C2.L5.K10"], "easy"),
+            ("a-too-hard", "worked_example", False, ["G7.C2.L5.K1"], "hard"),
+            ("a-no-level", "worked_example", False, ["G7.C2.L5.K1"], None),
+            ("a-eligible", "worked_example", False, ["G7.C2.L5.K1"], "medium"),
+        ]:
+            session.add(
+                RagChunk(
+                    courseid=TEST_COURSE_ID,
+                    lesson_id="m-current",
+                    question_id=question_id,
+                    source_type=source_type,
+                    answer_bearing=answer_bearing,
+                    content_md=example.content_md,
+                    content_hash=question_id,
+                    embedding=example.embedding,
+                    tsv=example.tsv,
+                    meta={
+                        **example.meta,
+                        "kc_codes": kc_codes,
+                        "difficulty": difficulty,
+                    },
+                )
+            )
+
+    candidates = tools.load_practice_candidates(
+        TEST_COURSE_ID,
+        ["z-before", "m-current", "other-course"],
+        "G7.C2.L5.K1",
+        ("easy", "medium"),
+        {"m-current.EX1"},
+    )
+    assert [chunk.question_id for chunk in candidates] == ["a-eligible", "z-before.EX1"]
 
 
 def test_synthetic_rag_eval_reports_metrics_and_cleans_up_course(

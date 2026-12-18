@@ -19,6 +19,7 @@
 ```
 - Khi `ok:false` → khối `tool_result` đặt `is_error: true`.
 - Mã lỗi: `NOT_FOUND`, `FORBIDDEN_SCOPE`, `ANSWER_HIDDEN_ATTEMPT_IN_PROGRESS`, `INVALID_ARGUMENT`, `TIMEOUT`, `RATE_LIMITED`, `INTERNAL`.
+- `get_practice_problem` trả `no_practice_problem` khi không có ví dụ phù hợp. Khi thành công, tool escape và bọc riêng `stem_md` và `solution_md` trong thẻ `<retrieved>` ngay trong JSON trả về.
 - Nhiều tool_use trong 1 lượt → chạy song song, trả **tất cả** tool_result trong **một** user message.
 - Riêng `get_uploaded_work`: `content` là mảng `[ {type:"text", text:<envelope JSON>}, {type:"image", source:{type:"base64", media_type, data}} ]`.
 
@@ -74,7 +75,7 @@ Trong ngữ cảnh và kết quả tool Tutor, mục đọc đã xác minh có t
   "required":["upload_id"]}},
 
 {"name":"get_practice_problem",
- "description":"Lấy một bài tương tự đã được giáo viên duyệt theo KC (học sinh chưa làm), kèm lời giải để hướng dẫn. Dùng ở bậc 4 của thang gợi ý.",
+ "description":"Lấy một ví dụ mẫu cùng KC từ tài liệu khoá học, kèm lời giải để hướng dẫn ở bậc 4 của thang gợi ý. Loại các mã câu đã dùng trong phiên.",
  "strict":true,"eager_input_streaming":true,
  "input_schema":{"type":"object","additionalProperties":false,
   "properties":{
@@ -140,7 +141,7 @@ Trong ngữ cảnh và kết quả tool Tutor, mục đọc đã xác minh có t
 | `find_lesson_refs_for_kc` | `{kc:{code,name}, refs:[lesson_ref]}` |
 | `get_attempt_detail` | `{attempt_state, question:{question_id, type, stem_md, choices[]}, student_response, tries, kc_codes[], correct_answer?, solution_md?}` — `correct_answer`/`solution_md` **vắng mặt** khi `inprogress` |
 | `get_uploaded_work` | text `{upload_id, question:{stem_md}, uploaded_at}` + khối ảnh |
-| `get_practice_problem` | `{question_id, stem_md, choices[], correct_answer, solution_md, kc_codes[], difficulty}` |
+| `get_practice_problem` | `{question_id, stem_md, choices:[], correct_answer:null, solution_md, kc_codes[], difficulty, lesson_ref}` — lấy từ chunk `worked_example` cùng khoá và KC. Chế độ bài tập chỉ tra bài hiện tại và các bài trước mà học sinh được xem, đồng thời loại câu hiện tại và mã bài luyện tập của lesson pack hiện tại. Thứ tự ưu tiên lần lượt là `easy → medium` cho `easier`, `medium → easy → hard` cho `same` và `hard → medium` cho `harder`. Trong mỗi mức, dùng thứ tự mã câu. |
 | `get_student_mastery` | `{items:[{kc_code, p_mastery, attempts, correct, trend_7d}]}` |
 | `recall_student_memory` | `{items:[{memory_id, type, kc_code, content, status, last_seen_at}]}` |
 | `save_student_memory` | `{memory_id, deduplicated:boolean}` |
