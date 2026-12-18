@@ -7,41 +7,67 @@ from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import pytest
-from sqlalchemy import DateTime, create_engine
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import DateTime, Engine, create_engine
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.sqlite import DATETIME, JSON
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
-from sqlalchemy.types import TypeDecorator
 
 from evals.analytics.fixtures import NOW, snapshot
 from lms.agent.analytics import grounding, pipeline, workflow
 from lms.agent.analytics.models import AnalyticsRun
 from lms.agent.analytics.snapshot import CourseActivity, Teacher
 from lms.agent.notify.email import FileEmail
+from lms.agent.rag.models import Vector
 from lms.core import llm
 from lms.core.config import Settings
 from lms.core.db import SCHEMA, Base
 from lms.core.models import AgentSpan, AgentTrace
 
 
+@compiles(ARRAY, "sqlite")
+@compiles(Vector, "sqlite")
 @compiles(JSONB, "sqlite")
 def sqlite_json(_element, _compiler, **_kwargs):
     return "JSON"
 
 
-class SQLiteTimestamp(TypeDecorator):
-    impl = DateTime(timezone=True)
-    cache_ok = True
+class SQLiteTimestamp(DATETIME):
+    def bind_processor(self, dialect):
+        bind = super().bind_processor(dialect)
 
-    def process_bind_param(self, value, dialect):
-        return value.astimezone(UTC).replace(tzinfo=None) if value is not None else None
+        def process(value):
+            if value is not None:
+                value = value.astimezone(UTC).replace(tzinfo=None)
+            return bind(value)
 
-    def process_result_value(self, value, dialect):
-        return value.replace(tzinfo=UTC) if value is not None else None
+        return process
+
+    def result_processor(self, dialect, coltype):
+        read = super().result_processor(dialect, coltype)
+
+        def process(value):
+            value = read(value)
+            return value.replace(tzinfo=UTC) if value is not None else None
+
+        return process
+
+
+def sqlite_test_engine(**kwargs) -> Engine:
+    engine = create_engine("sqlite://", **kwargs)
+    # Scope SQLite adaptations to this dialect instance. ORM comparators can
+    # retain the column type even after a monkeypatch restores the column.
+    engine.dialect.colspecs = {
+        **engine.dialect.colspecs,
+        DateTime: SQLiteTimestamp,
+        ARRAY: JSON,
+        Vector: JSON,
+    }
+    return engine.execution_options(schema_translate_map={SCHEMA: None})
 
 
 @pytest.fixture
-def db(monkeypatch):
+def db():
     tables = [
         table
         for table in Base.metadata.tables.values()
@@ -60,13 +86,7 @@ def db(monkeypatch):
             AgentSpan.__tablename__,
         }
     ]
-    for table in tables:
-        for column in table.c:
-            if isinstance(column.type, DateTime):
-                monkeypatch.setattr(column, "type", SQLiteTimestamp())
-    engine = create_engine("sqlite://").execution_options(
-        schema_translate_map={SCHEMA: None}
-    )
+    engine = sqlite_test_engine()
     try:
         with (
             engine.connect() as conn,

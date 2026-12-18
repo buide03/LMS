@@ -4,6 +4,33 @@ Runner: `uv run python -m evals.run_evals --suite <content|rag|tutor|analytics|a
 
 Kết quả lưu `evals/<suite>/results/<timestamp>.json` (gitignored); tóm tắt dán vào PR.
 
+## Chạy test PostgreSQL local
+
+Dùng database dành riêng cho test. Có thể khởi động PostgreSQL 16 với cùng image
+pgvector được ghim trong Python CI.
+
+```sh
+docker run --rm -d --name lms-testdb -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=lms -e POSTGRES_PASSWORD=testonly -e POSTGRES_DB=lms \
+  pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+docker exec lms-testdb pg_isready -h 127.0.0.1 -U lms -d lms
+```
+
+Khi PostgreSQL báo đã nhận kết nối, cấu hình URL rồi chạy hai lượt liên tiếp trên
+cùng database. Migration trong test tự bật `vector` và `unaccent`. Mỗi test tạo
+schema riêng và xóa schema khi kết thúc.
+
+```sh
+export DATABASE_URL=postgresql://lms:testonly@127.0.0.1:55432/lms
+uv run --locked pytest -v -m "db and not live"
+uv run --locked pytest -v -m "db and not live"
+```
+
+Trong PowerShell, dùng `$env:DATABASE_URL = "postgresql://lms:testonly@127.0.0.1:55432/lms"`
+thay cho dòng `export`. Chạy `uv run --locked pytest` với cùng URL để kiểm tra cả
+suite Python. Nếu đã đặt `DATABASE_URL` mà PostgreSQL không kết nối được, test
+DB báo lỗi ngay ở bước thiết lập.
+
 ## 1. Nguyên tắc chung
 - Bộ nghiệm thu dùng **dữ liệu thật đã ẩn danh** hoặc dữ liệu do giáo viên soạn. Không sinh hàng loạt bằng LLM rồi tự chấm.
   Suite RAG tổng hợp ở §3 kiểm tra luồng tìm kiếm trước khi có dữ liệu thật.
