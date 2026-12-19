@@ -178,6 +178,7 @@ class Workflow:
                     trace.finish()
                     audit = TurnAudit(None, "", trace)
                     trace.fields["session_id"] = str(run.id)
+                    audit.export_trace()
                     try:
                         audit.persist_trace(self.db)
                         self.db.commit()

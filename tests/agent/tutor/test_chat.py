@@ -4,9 +4,11 @@ import hashlib
 import hmac
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 from uuid import uuid4
@@ -16,6 +18,8 @@ import httpx
 import pytest
 from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from redis.exceptions import ConnectionError
 from sqlalchemy.exc import OperationalError
 from starlette.concurrency import run_in_threadpool
@@ -47,6 +51,7 @@ from lms.core.llm import usage as llm_usage
 from lms.core.llm.errors import FailureUsage
 from lms.core.llm.types import StreamEvent
 from lms.core.models import ChatMessage, GuardEvent, ToolCallLog
+from lms.core.tracing import otlp
 
 LESSON_ID = "toan7-t1.C1.L1"
 KC_CODE = "G7.C1.L1.K1"
@@ -2115,6 +2120,53 @@ def test_audit_write_error_does_not_break_sse_or_log_exception_details(
         in caplog.text
     )
     assert pii not in caplog.text
+
+
+@pytest.mark.parametrize("slow", [False, True], ids=["failure", "slow"])
+def test_otlp_exporter_does_not_interrupt_chat(
+    demo, demo_settings, audit_rows, monkeypatch, slow
+):
+    client, models, _ = demo
+    demo_settings.trace_enabled = True
+    demo_settings.otel_exporter_otlp_traces_endpoint = "http://phoenix:6006/v1/traces"
+    models.responses = [response("Mình cùng xem lại nhé.")]
+    attempted = Event()
+    release_export = Event()
+
+    def export_spans(spans):
+        attempted.set()
+        if not slow:
+            raise OSError("synthetic collector failure")
+        release_export.wait()
+        return SpanExportResult.SUCCESS
+
+    exporter = Mock(spec=SpanExporter)
+    exporter.export.side_effect = export_spans
+    provider = TracerProvider(
+        id_generator=otlp.TraceIdGenerator(), shutdown_on_exit=False
+    )
+    monkeypatch.setattr(otlp, "get_settings", lambda: demo_settings)
+    monkeypatch.setattr(otlp, "OTLPSpanExporter", Mock(return_value=exporter))
+    monkeypatch.setattr(otlp, "TracerProvider", Mock(return_value=provider))
+    otlp._tracer.cache_clear()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            try:
+                turn = executor.submit(chat, client)
+                assert attempted.wait(timeout=5)
+                reply = turn.result(timeout=5)
+                trace_id = reply.headers["X-Trace-Id"]
+                assert events(reply)[-1] == ("done", {"trace_id": trace_id})
+                assert any(
+                    str(row.get("trace_id")) == trace_id and row.get("agent") == "tutor"
+                    for row in audit_rows
+                    if isinstance(row, dict)
+                )
+            finally:
+                release_export.set()
+    finally:
+        provider.shutdown()
+        otlp._tracer.cache_clear()
 
 
 def test_traced_turn_links_spans_audit_and_usage(

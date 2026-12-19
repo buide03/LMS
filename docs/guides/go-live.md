@@ -69,6 +69,36 @@ Giữ cùng tên miền, mã khoá và secret đã cấp. Nếu bootstrap dừng
 xử lý lỗi rồi chạy lại từ đầu. Với lỗi token, xác nhận token trong `.env` thuộc
 đúng cơ sở dữ liệu và dịch vụ hạn chế quyền của Moodle.
 
+### Phoenix tự host
+
+Bootstrap tạo database `phoenix` và role riêng trên PostgreSQL hiện có. Các secret
+`PHOENIX_POSTGRES_PASSWORD`, `PHOENIX_SECRET` và `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`
+được sinh khi thiếu hoặc còn giá trị mẫu. Bootstrap khởi động Phoenix sau khi LMS
+sẵn sàng. Nếu Phoenix lỗi, LMS vẫn phục vụ và tiếp tục ghi trace vào Postgres.
+
+1. Mở `https://<LMS_DOMAIN>/phoenix/` và đăng nhập `admin@localhost` bằng mật khẩu
+   khởi tạo trong `.env`. Chỉ cấp tài khoản Phoenix cho quản trị viên được phép xem
+   trace. Mật khẩu khởi tạo chỉ dùng khi tạo tài khoản hoặc thay mật khẩu mặc định.
+2. Tạo **system API key** trong phần cài đặt Phoenix, rồi lưu vào `PHOENIX_API_KEY`
+   trong `.env`. Đặt `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://phoenix:6006/v1/traces`.
+3. Chạy `sudo bash infra/prod/compose.sh up -d --wait agent` để áp dụng. Gửi một
+   lượt Tutor và kiểm tra trace trong project `lms` ở Phoenix. Giữ
+   `TRACE_CAPTURE_CONTENT=false` để chỉ gửi metadata. Phoenix dọn trace sau 30 ngày
+   theo chính sách mặc định của project.
+
+OTLP/HTTP dùng cổng `6006` trong mạng Compose. Caddy chặn đường nhận OTLP từ ngoài,
+và Compose không publish cổng `4317` hay `6006`. Kiểm tra `/phoenix/` bằng cửa sổ
+ẩn danh để xác nhận yêu cầu đăng nhập, rồi kiểm tra đường nhận trace qua Caddy.
+
+```sh
+DOMAIN=lms.example.org
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "https://$DOMAIN/phoenix/v1/traces"
+sudo bash infra/prod/compose.sh logs --tail=100 phoenix phoenix-db-init
+```
+
+Đường nhận trace qua Caddy phải trả `404`. Khi cần tắt export, để trống
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` và tạo lại container agent bằng lệnh ở bước 3.
+
 ## 3. Kiểm tra từ mạng bên ngoài
 
 ```sh

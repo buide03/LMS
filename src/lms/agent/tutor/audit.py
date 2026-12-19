@@ -3,6 +3,7 @@
 import json
 import logging
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import UUID
@@ -29,7 +30,8 @@ from lms.core.models import (
     GuardEvent,
     ToolCallLog,
 )
-from lms.core.tracing import Trace
+from lms.core.tracing import Trace, current_span
+from lms.core.tracing.otlp import ExportPayload, export_trace
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,7 @@ class TurnAudit:
         self.protect_content = True
         self._payloads: list[dict] = []
         self._payload_counts: Counter[str] = Counter()
+        self._payload_spans: dict[int, UUID] = {}
         self._citations: set[str] = set()
         self.scope = (
             {}
@@ -149,6 +152,13 @@ class TurnAudit:
             payload = bounded_payload(kind, data)
             if payload.get("truncated"):
                 self.trace.truncated = True
+            if (
+                kind in ("tool_io", "retrieval")
+                and (step := current_span())
+                and step.trace is self.trace
+                and step.name.startswith("tool.")
+            ):
+                self._payload_spans[len(self._payloads)] = step.span_id
             self._payloads.append(
                 {"trace_id": self.trace_id, "kind": kind, "payload": payload}
             )
@@ -159,6 +169,23 @@ class TurnAudit:
                 type(exc).__name__,
                 self.trace_id,
             )
+
+    def _export_payloads(self) -> Iterator[ExportPayload]:
+        for row in self.rows:
+            if isinstance(row, ChatMessage) and row.role == "user":
+                yield "input", None, bounded_payload("prompt", {"text": row.content})
+                break
+        for index, row in enumerate(self._payloads):
+            yield row["kind"], self._payload_spans.get(index), row["payload"]
+
+    def export_trace(self) -> None:
+        if self.trace is not None:
+            content = (
+                self._export_payloads
+                if self.capture_content and not self.protect_content
+                else None
+            )
+            export_trace(self.trace, content)
 
     def _persist_payloads(self, session: Session) -> None:
         for row in self._payloads:
@@ -199,6 +226,7 @@ class TurnAudit:
     def persist(self) -> None:
         if self.trace:
             self.trace.finish()
+            self.export_trace()
             logger.info(
                 "tutor_turn_finished trace_id=%s status=%s duration_ms=%s",
                 self.trace_id,
