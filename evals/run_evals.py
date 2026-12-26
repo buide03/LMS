@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import sys
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from evals import phoenix as phoenix_export
 from evals.analytics.analytics_eval import format_analytics_report, run_analytics_eval
 from evals.content.ocr_eval import format_report, run_ocr_eval
 from evals.rag.rag_eval import format_rag_report, run_rag_eval
 from evals.tutor.tutor_eval import (
     CaseSelectionError,
     Split,
+    TutorExperimentData,
     format_tutor_report,
     missing_credentials,
     run_tutor_eval,
@@ -90,7 +93,19 @@ def run(
             help="Dùng LLM thật để chấm chất lượng báo cáo Analytics giả lập.",
         ),
     ] = False,
+    phoenix: Annotated[
+        bool,
+        typer.Option(
+            "--phoenix/--no-phoenix", help="Đẩy kết quả Tutor và RAG lên Phoenix."
+        ),
+    ] = False,
 ) -> None:
+    phoenix_settings = get_settings() if phoenix else None
+    if phoenix_settings is not None and not phoenix_settings.phoenix_base_url.strip():
+        raise typer.BadParameter(
+            "Cần đặt PHOENIX_BASE_URL để đẩy kết quả lên Phoenix.",
+            param_hint="--phoenix",
+        )
     if suite not in {SuiteName.TUTOR, SuiteName.ALL} and (
         case_ids is not None or repeat is not None or tutor_empty_profile
     ):
@@ -110,6 +125,8 @@ def run(
 
     any_failed = False
     for target in targets:
+        if phoenix and target not in {SuiteName.RAG, SuiteName.TUTOR}:
+            typer.echo(f"Suite '{target}' chưa hỗ trợ đẩy Phoenix.")
         if target == SuiteName.CONTENT:
             resolved_data = (
                 data_dir if data_dir is not None else get_settings().lms_data_dir
@@ -123,7 +140,10 @@ def run(
             if report.status == "failed":
                 any_failed = True
         elif target == SuiteName.RAG:
-            rag_report = run_rag_eval(results_dir=results_dir)
+            query_results = [] if phoenix_settings is not None else None
+            rag_report = run_rag_eval(
+                results_dir=results_dir, query_results=query_results
+            )
             if rag_report is None:
                 typer.echo(
                     "Cảnh báo: Không kết nối được PostgreSQL; bỏ qua suite 'rag'."
@@ -132,6 +152,14 @@ def run(
                 typer.echo(format_rag_report(rag_report))
                 if rag_report.answer_leaks:
                     any_failed = True
+                if phoenix_settings is not None and query_results:
+                    phoenix_export.publish(
+                        phoenix_settings,
+                        partial(
+                            phoenix_export.rag_experiment, query_results, live=live
+                        ),
+                        emit=typer.echo,
+                    )
         elif target == SuiteName.TUTOR:
             if not live:
                 typer.echo(
@@ -146,6 +174,9 @@ def run(
                 )
                 continue
             try:
+                experiment_data = (
+                    TutorExperimentData() if phoenix_settings is not None else None
+                )
                 tutor_report = run_tutor_eval(
                     settings=settings,
                     split=tutor_split,
@@ -154,12 +185,26 @@ def run(
                     empty_profile=tutor_empty_profile,
                     results_dir=results_dir,
                     emit=typer.echo,
+                    experiment_data=experiment_data,
                 )
             except CaseSelectionError as exc:
                 raise typer.BadParameter(str(exc), param_hint="--case-ids") from exc
             typer.echo(format_tutor_report(tutor_report))
             if tutor_report.status == "failed":
                 any_failed = True
+            if phoenix_settings is not None and experiment_data is not None:
+                phoenix_export.publish(
+                    phoenix_settings,
+                    partial(
+                        phoenix_export.tutor_experiment,
+                        settings,
+                        experiment_data,
+                        tutor_report,
+                        live=live,
+                        repeat=repeat or 1,
+                    ),
+                    emit=typer.echo,
+                )
         elif target == SuiteName.ANALYTICS:
             try:
                 analytics_report = run_analytics_eval(

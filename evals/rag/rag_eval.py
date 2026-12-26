@@ -47,6 +47,19 @@ class RagReport:
     limitation: str = LIMITATION
 
 
+@dataclass(frozen=True, slots=True)
+class RagQueryResult:
+    query: str
+    lesson_id: str
+    anchor: str
+    fts_anchors: list[tuple[str, str]]
+    hybrid_anchors: list[tuple[str, str]]
+    fts_rank: int
+    hybrid_rank: int
+    started_at: datetime
+    ended_at: datetime
+
+
 def _load_corpus() -> list[tuple[LessonPack, list[SolutionItem], dict[str, str]]]:
     corpus = []
     for lesson in json.loads(CORPUS.read_text(encoding="utf-8")):
@@ -81,10 +94,15 @@ def _load_corpus() -> list[tuple[LessonPack, list[SolutionItem], dict[str, str]]
     return corpus
 
 
+def _rank(gold: int, ranking: list[int]) -> int:
+    return next(
+        (rank for rank, chunk_id in enumerate(ranking, 1) if chunk_id == gold), 0
+    )
+
+
 def _metrics(expected: list[int], rankings: list[list[int]]) -> Metrics:
     ranks = [
-        next((rank for rank, chunk_id in enumerate(ranking, 1) if chunk_id == gold), 0)
-        for gold, ranking in zip(expected, rankings, strict=True)
+        _rank(gold, ranking) for gold, ranking in zip(expected, rankings, strict=True)
     ]
     return Metrics(
         recall_at_5=sum(1 <= rank <= 5 for rank in ranks) / len(ranks),
@@ -92,7 +110,9 @@ def _metrics(expected: list[int], rankings: list[list[int]]) -> Metrics:
     )
 
 
-def _evaluate(engine: Engine, courseid: int) -> RagReport:
+def _evaluate(
+    engine: Engine, courseid: int, query_results: list[RagQueryResult] | None = None
+) -> RagReport:
     corpus = _load_corpus()
     embedder = FakeEmbedder()
     reranker = FakeReranker()
@@ -119,6 +139,11 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
             if qid is None
         }
         solution_ids = {qid: row_id for row_id, _, _, qid in rows if qid is not None}
+        anchors = (
+            {row_id: (lesson, anchor) for row_id, lesson, anchor, _ in rows}
+            if query_results is not None
+            else {}
+        )
         expected = []
         fts = []
         hybrid = []
@@ -129,28 +154,44 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
         answer_leaks = 0
         for pack, solutions, queries in corpus:
             for anchor, query in queries.items():
-                expected.append(theory_ids[pack.lesson_id, anchor])
-                fts.append(
-                    [
-                        row.id
-                        for row in _read_candidates(engine, _fts_query(filters, query))
-                    ]
-                )
-                hybrid.append(
-                    [
-                        chunk.chunk_id
-                        for chunk in retrieve(
-                            query,
-                            courseid=courseid,
-                            scope="whole_course",
-                            top_k=HYBRID_RANKING_LIMIT,
-                            finished_question_ids=[],
-                            engine=engine,
-                            embedder=embedder,
-                            reranker=reranker,
+                started_at = datetime.now(UTC) if query_results is not None else None
+                gold_id = theory_ids[pack.lesson_id, anchor]
+                fts_ids = [
+                    row.id
+                    for row in _read_candidates(engine, _fts_query(filters, query))
+                ]
+                hybrid_ids = [
+                    chunk.chunk_id
+                    for chunk in retrieve(
+                        query,
+                        courseid=courseid,
+                        scope="whole_course",
+                        top_k=HYBRID_RANKING_LIMIT,
+                        finished_question_ids=[],
+                        engine=engine,
+                        embedder=embedder,
+                        reranker=reranker,
+                    )
+                ]
+                expected.append(gold_id)
+                fts.append(fts_ids)
+                hybrid.append(hybrid_ids)
+                if query_results is not None and started_at is not None:
+                    query_results.append(
+                        RagQueryResult(
+                            query=query,
+                            lesson_id=pack.lesson_id,
+                            anchor=anchor,
+                            fts_anchors=[anchors[chunk_id] for chunk_id in fts_ids],
+                            hybrid_anchors=[
+                                anchors[chunk_id] for chunk_id in hybrid_ids
+                            ],
+                            fts_rank=_rank(gold_id, fts_ids),
+                            hybrid_rank=_rank(gold_id, hybrid_ids),
+                            started_at=started_at,
+                            ended_at=datetime.now(UTC),
                         )
-                    ]
-                )
+                    )
             for solution in solutions:
                 attempt_count += 1
                 hits = retrieve(
@@ -180,7 +221,11 @@ def _evaluate(engine: Engine, courseid: int) -> RagReport:
             connection.execute(delete(RagChunk).where(RagChunk.courseid == courseid))
 
 
-def run_rag_eval(results_dir: Path | None = None) -> RagReport | None:
+def run_rag_eval(
+    results_dir: Path | None = None,
+    *,
+    query_results: list[RagQueryResult] | None = None,
+) -> RagReport | None:
     """Return no report if PostgreSQL cannot be reached."""
     engine = get_engine()
     try:
@@ -191,7 +236,7 @@ def run_rag_eval(results_dir: Path | None = None) -> RagReport | None:
 
     # Use a distinct synthetic course for each eval, including concurrent runs.
     courseid = (1 << 62) | (uuid4().int & ((1 << 62) - 1))
-    report = _evaluate(engine, courseid)
+    report = _evaluate(engine, courseid, query_results)
     destination = results_dir if results_dir is not None else CORPUS.parent / "results"
     destination.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")

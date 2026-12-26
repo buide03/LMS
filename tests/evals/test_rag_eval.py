@@ -1,4 +1,5 @@
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from sqlalchemy.exc import OperationalError
@@ -39,3 +40,54 @@ def test_rag_suite_fails_if_an_active_answer_leaks(
     result = CliRunner().invoke(app, ["--suite", "rag"])
     assert result.exit_code == 1
     assert "Lời giải lọt khi đang làm bài: 1" in result.output
+
+
+def test_rag_eval_collects_the_same_rankings_for_phoenix(monkeypatch) -> None:
+    corpus = rag_eval._load_corpus()
+    theory_rows = []
+    solution_rows = []
+    targets = {}
+    for pack, solutions, queries in corpus:
+        for anchor, query in queries.items():
+            row_id = len(theory_rows) + 1
+            theory_rows.append((row_id, pack.lesson_id, anchor, None))
+            targets[query] = row_id
+        for solution in solutions:
+            solution_rows.append(
+                (-(len(solution_rows) + 1), pack.lesson_id, None, solution.question_id)
+            )
+
+    session = MagicMock()
+    session.return_value.__enter__.return_value.execute.return_value = (
+        theory_rows + solution_rows
+    )
+    monkeypatch.setattr(rag_eval, "Session", session)
+    monkeypatch.setattr(rag_eval, "ingest_lesson_pack", Mock())
+    monkeypatch.setattr(rag_eval, "_fts_query", lambda _filters, query: query)
+    monkeypatch.setattr(
+        rag_eval,
+        "_read_candidates",
+        lambda _engine, query: [SimpleNamespace(id=targets[query])],
+    )
+    monkeypatch.setattr(
+        rag_eval,
+        "retrieve",
+        lambda query, **_: (
+            [SimpleNamespace(chunk_id=targets[query])] if query in targets else []
+        ),
+    )
+    query_results = []
+    report = rag_eval._evaluate(MagicMock(), 100, query_results)
+
+    assert len(query_results) == report.query_count == len(theory_rows)
+    assert report.fts == report.hybrid == rag_eval.Metrics(1.0, 1.0)
+    assert report.attempt_count == len(solution_rows)
+    assert report.answer_leaks == 0
+    for query in query_results:
+        assert (
+            query.fts_anchors
+            == query.hybrid_anchors
+            == [(query.lesson_id, query.anchor)]
+        )
+        assert query.fts_rank == query.hybrid_rank == 1
+        assert query.started_at <= query.ended_at

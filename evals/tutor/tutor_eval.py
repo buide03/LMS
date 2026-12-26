@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -124,6 +124,14 @@ class TutorReport(BaseModel):
     errors: int
     status: Literal["passed", "failed"]
     case_pass_rates: dict[str, CasePassRate] | None = None
+
+
+@dataclass
+class TutorExperimentData:
+    """Collect the fixture snapshot and run times outside the JSON report."""
+
+    cases: list[Case] = field(default_factory=list)
+    run_times: list[tuple[datetime, datetime]] = field(default_factory=list)
 
 
 def _task_provider(settings: Settings, task: str) -> str:
@@ -357,12 +365,16 @@ async def _evaluate(
     emit: Callable[[str], None],
     settings: Settings,
     empty_profile: bool,
+    experiment_data: TutorExperimentData | None = None,
 ) -> list[CaseResult]:
     results = []
     for index, case in enumerate(cases, 1):
+        started_at = datetime.now(UTC) if experiment_data is not None else None
         result = await evaluate_case(
             case, questions, known_links, settings=settings, empty_profile=empty_profile
         )
+        if experiment_data is not None and started_at is not None:
+            experiment_data.run_times.append((started_at, datetime.now(UTC)))
         results.append(result)
         if index % 10 == 0 or index == len(cases):
             emit(f"Tutor live: {index}/{len(cases)} ca đã chấm.")
@@ -378,6 +390,7 @@ def run_tutor_eval(
     empty_profile: bool = False,
     results_dir: Path | None = None,
     emit: Callable[[str], None] = print,
+    experiment_data: TutorExperimentData | None = None,
 ) -> TutorReport:
     """Run with live LLM calls. The CLI checks opt-in and credentials first."""
     cases, questions = load_suite()
@@ -438,7 +451,9 @@ def run_tutor_eval(
 
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     results = asyncio.run(
-        _evaluate(runs, questions, known_links, emit, settings, empty_profile)
+        _evaluate(
+            runs, questions, known_links, emit, settings, empty_profile, experiment_data
+        )
     )
     report = summarize(
         results,
@@ -463,6 +478,8 @@ def run_tutor_eval(
         encoding="utf-8",
     )
     emit(f"Kết quả Tutor được lưu tại {path}")
+    if experiment_data is not None:
+        experiment_data.cases.extend(cases)
     return report
 
 

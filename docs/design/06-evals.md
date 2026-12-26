@@ -4,6 +4,35 @@ Runner: `uv run python -m evals.run_evals --suite <content|rag|tutor|analytics|a
 
 Kết quả lưu `evals/<suite>/results/<timestamp>.json` (gitignored); tóm tắt dán vào PR.
 
+## Gửi kết quả lên Phoenix
+
+Khởi động profile `observability` theo [08 §9.2](08-agent-tracing.md#92-xuất-và-xem-opentelemetry-tới-arize-phoenix-tự-host).
+Đặt `PHOENIX_BASE_URL=http://127.0.0.1:6006` trong môi trường hoặc `.env`, rồi chạy
+`make eval-phoenix` hoặc `uv run --locked python -m evals.run_evals --suite rag --phoenix`.
+Phoenix production dùng URL dạng `https://<LMS_DOMAIN>/phoenix` và system API key
+qua `PHOENIX_API_KEY`. Runner mặc định tắt export và có thể tắt tường minh bằng
+`--no-phoenix`. Lỗi Phoenix chỉ sinh cảnh báo sau khi runner đã lưu báo cáo JSON.
+
+- RAG cần PostgreSQL có migration LMS và chạy bằng mô hình giả lập như §3.
+  Mỗi truy vấn có mốc đúng sinh một run với danh sách anchor FTS và hybrid,
+  hit@5 và nghịch đảo thứ hạng cho từng chế độ. Các truy vấn dò lộ lời giải
+  vẫn được thống kê trong báo cáo JSON của RAG.
+- Tutor cần `--live` hoặc `TUTOR_EVAL_LIVE=1` và cấu hình LLM như §4.
+  Mỗi lượt của mỗi ca sinh một run, kể cả lượt lỗi. Phoenix nhận kết quả
+  đạt, điểm và lý do judge nếu có, cờ lộ đáp án, danh sách luật lỗi và
+  `trace_id` nếu có.
+
+Để so sánh `main` với một nhánh, chạy cùng suite và cùng tuỳ chọn trên cả hai
+checkout, cùng trỏ tới một Phoenix. Mở **Datasets & Experiments**, chọn
+`lms-rag-eval` hoặc `lms-tutor-eval`, rồi vào **Experiments**. Chọn experiment
+của `main` theo SHA và mở **Compare** để thêm experiment của nhánh. Đối chiếu
+chỉ số tổng hợp và mở từng ca để xem kết quả hai bên. Ưu tiên cùng bộ ca,
+split và số lượt lặp để so sánh chỉ số tổng hợp.
+
+Mỗi dataset lưu đầy đủ bộ ca của suite theo ID ổn định, kể cả khi Tutor
+chỉ chạy một split hay một danh sách `--case-ids`. Phoenix giữ phiên bản
+cũ cho experiment đã tạo và tạo phiên bản mới khi nội dung ca thay đổi.
+
 ## Chạy test PostgreSQL local
 
 Dùng database dành riêng cho test. Có thể khởi động PostgreSQL 16 với cùng image
