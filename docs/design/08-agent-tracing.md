@@ -183,7 +183,13 @@ docker compose --env-file .env -f infra/docker-compose.yml --profile observabili
 Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor. Profile `observability` chạy Phoenix và bước tạo database. Phoenix nghe trên loopback của máy local.
 
 ### 9.3 Theo dõi đánh giá (evaluation)
-- **Offline (B2b, dự kiến):** `make eval` sẽ đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix để so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).
+- **Offline (B2b):** `make eval-phoenix` hoặc `--phoenix` gửi kết quả tổng hợp
+  từ các ca giả lập của Tutor và RAG thành *experiment* trên Phoenix. Dữ liệu ca và kết quả
+  được che PII trước khi gửi. Mỗi experiment gắn với phiên bản dataset và
+  ghi commit, nhánh, cờ live, số lượt lặp và cấu hình model theo task.
+  Runner gửi `trace_id` của ca Tutor khi có để đối chiếu trace eval đã được
+  xuất qua OTLP. Sự cố Phoenix chỉ sinh cảnh báo. Xem
+  [cách bật và so sánh main với nhánh](06-evals.md#gửi-kết-quả-lên-phoenix).
 - **Online (B2a):** `TUTOR_ONLINE_JUDGE_RATE` mặc định `0.05`, nhận giá trị từ 0 đến 1. Giá trị 0 tắt lấy mẫu. Agent băm `trace_id` để lấy mẫu tất định trên các lượt có câu trả lời và trace `status=ok`, cùng các lượt wellbeing đã trả phản hồi hỗ trợ với trace `status=blocked`.
   - Sau khi SSE kết thúc và audit được ghi, agent chạy tối đa hai judge đồng thời trong mỗi process. Khi đủ hai lượt, agent bỏ mẫu mới và ghi log kỹ thuật. Lỗi chấm hoặc refusal bỏ mẫu, câu trả lời đã gửi vẫn giữ nguyên.
   - Task `online_judge` dùng phần rubric chung với eval, effort mặc định `low` và structured output. Khối `<tutor_turn>` chứa mode, trạng thái bảo vệ, tin nhắn và câu trả lời đã che PII. Với lượt wellbeing, khối dùng dấu mốc `[wellbeing]` thay tin nhắn riêng tư. `<system_actions>` ghi “có” khi Moodle xác nhận đã gửi cảnh báo tới giáo viên, áp dụng cho cả guard và tool. Yêu cầu còn chờ trong outbox được ghi “không”. Agent dùng dữ liệu trong bộ nhớ kể cả khi `TRACE_CAPTURE_CONTENT=false`.

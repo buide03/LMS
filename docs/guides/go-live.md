@@ -101,6 +101,11 @@ sudo bash infra/prod/compose.sh logs --tail=100 phoenix phoenix-db-init
 Đường nhận trace qua Caddy phải trả `404`. Khi cần tắt export, để trống
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` và tạo lại container agent bằng lệnh ở bước 3.
 
+Khi chủ động gửi kết quả eval tổng hợp vào Phoenix production, đặt
+`PHOENIX_BASE_URL=https://<LMS_DOMAIN>/phoenix` và dùng lại `PHOENIX_API_KEY`
+của bước 2 trong môi trường chạy eval. Xem
+[cách chạy eval với Phoenix](../design/06-evals.md#gửi-kết-quả-lên-phoenix).
+
 ## 3. Kiểm tra từ mạng bên ngoài
 
 ```sh
