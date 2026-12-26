@@ -62,6 +62,11 @@ LLM_PRICING={"anthropic":{...},"openai":{...}}   # giá/MTok + batch multiplier 
 - **Fallback chéo provider**: mặc định **tắt**. Có thể bật cho task không trạng thái (`ocr`, `question_extraction`, `kc`, `eval_judge`) qua `LLM_CROSS_PROVIDER_FALLBACK=true`: khi refusal hoặc lỗi 5xx sau retry của SDK → gọi lại 1 lần bằng provider còn lại, ghi `llm_usage` cả hai lượt.
 - Fallback chéo áp dụng cho lời gọi có một lượt user gồm văn bản hoặc ảnh, không khai báo tool và không chỉ định `provider=`. Với stream, fallback chỉ diễn ra trước khi caller nhận event đầu tiên. Batch dùng một provider đã lưu lúc submit. Nếu lỗi HTTP không có usage, bản ghi cho lượt fallback tương ứng có số token bằng 0.
 
+| Task | Effort mặc định | Cách gọi |
+|---|---|---|
+| `eval_judge` | `medium` | Structured output cho eval |
+| `online_judge` | `low` | Structured output trong worker Tutor sau SSE. Mỗi refusal kết thúc lần chấm. Usage liên kết với `trace_id` của lượt. |
+
 ## 5. Ánh xạ hành vi theo provider
 
 | Khái niệm trung lập | Anthropic (giữ như PR #16) | OpenAI (xác minh với tài liệu chính thức trước khi code) |

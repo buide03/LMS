@@ -29,6 +29,7 @@ from lms.agent.memory.writer import (
     flush_sessions,
     write_session,
 )
+from lms.agent.tutor import quality
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import (
     QUOTA_MESSAGES,
@@ -43,6 +44,7 @@ from lms.agent.tutor.auth import (
 from lms.agent.tutor.context_builder import ChatRequest, build_context
 from lms.agent.tutor.harness import HintProgress, TurnResult, guard_turn_input, run_turn
 from lms.agent.tutor.moodle_client import (
+    AttemptDetail,
     LessonContext,
     MoodleClient,
     MoodleError,
@@ -79,6 +81,32 @@ class TurnLease:
     session: ChatSession | None = None
     persisted: asyncio.Event | None = None
     released: bool = False
+    judge_evidence: quality.JudgeEvidence | None = None
+
+    def sample_reply(
+        self,
+        audit: TurnAudit,
+        rate: float,
+        request: ChatRequest,
+        reply: str,
+        attempt: AttemptDetail | None,
+        *,
+        wellbeing: bool = False,
+    ) -> None:
+        trace = audit.trace
+        if trace is None or not rate or not quality.sampled(trace.trace_id, rate):
+            return
+        self.judge_evidence = quality.JudgeEvidence(
+            request.mode,
+            request.mode == "exercise" and audit.protect_content,
+            "[wellbeing]" if wellbeing else request.message,
+            reply,
+            audit.teacher_alert_sent,
+            question=attempt.question_text if attempt else None,
+            choices=tuple(attempt.choices) if attempt else (),
+            attempt_state=attempt.attempt_state if attempt else None,
+            wellbeing=wellbeing,
+        )
 
     async def persist(self, audit: TurnAudit) -> None:
         if self.released:
@@ -93,6 +121,9 @@ class TurnLease:
             if self.session is not None:
                 self.session.last_active = monotonic()
                 self.session.users -= 1
+        if audit.trace is not None and self.judge_evidence is not None:
+            quality.submit(audit.trace, self.judge_evidence)
+            self.judge_evidence = None
 
 
 _sessions: dict[tuple[int, int, int, str], ChatSession] = {}
@@ -354,18 +385,34 @@ def _router() -> APIRouter:
                     trace.fields["turn_no"] = session.turns + 1
                 session.turns += 1
 
-                request, reply = await guard_turn_input(
+                request, guarded = await guard_turn_input(
                     request, quota, audit, lesson=lesson, moodle=moodle, claims=claims
                 )
-                if reply is not None:
-                    yield _sse("delta", reply)
+                if guarded is not None:
+                    if guarded.wellbeing:
+                        lease.sample_reply(
+                            audit,
+                            settings.tutor_online_judge_rate,
+                            request,
+                            guarded.text,
+                            guarded.attempt,
+                            wellbeing=True,
+                        )
+                    yield _sse("delta", guarded.text)
                     yield _sse("done", done)
                     return
 
                 if settings.tutor_memory_enabled and (previous or not session.messages):
                     await _finish_previous(settings, claims, previous)
-                result = await handle_turn(
+                result, attempt = await handle_turn(
                     request, claims, settings, moodle, lesson, quota, audit, session
+                )
+                lease.sample_reply(
+                    audit,
+                    settings.tutor_online_judge_rate,
+                    request,
+                    "".join(result.fragments),
+                    attempt,
                 )
                 for fragment in result.fragments:
                     yield _sse("delta", fragment)
@@ -417,7 +464,7 @@ def _router() -> APIRouter:
         quota: TutorQuota,
         audit: TurnAudit,
         session: ChatSession,
-    ) -> TurnResult:
+    ) -> tuple[TurnResult, AttemptDetail | None]:
         context = await build_context(
             moodle,
             settings.tutor_lesson_pack_dir,
@@ -469,7 +516,7 @@ def _router() -> APIRouter:
         session.provider = result.provider
         session.system_prompt = context.system[0]
         audit.chat("assistant", "".join(result.fragments), audit.fallback_flags)
-        return result
+        return result, context.attempt
 
     @router.post("/tutor/chat")
     async def chat(
@@ -575,11 +622,11 @@ def _router() -> APIRouter:
                     trace,
                     capture_content=settings.trace_capture_content,
                 )
-                reply = None
+                guarded = None
                 if len(request.message) <= input_guard.MAX_MESSAGE_LENGTH:
                     try:
                         await run_in_threadpool(quota.admit)
-                        _, reply = await guard_turn_input(
+                        request, guarded = await guard_turn_input(
                             request,
                             quota,
                             audit,
@@ -591,7 +638,17 @@ def _router() -> APIRouter:
                     except (QuotaExceeded, LLMError, OSError, RedisError) as exc:
                         if trace:
                             trace.fail(exc, status="blocked")
-                if reply is not None:
+                if guarded is not None:
+                    reply = guarded.text
+                    lease = TurnLease()
+                    lease.sample_reply(
+                        audit,
+                        settings.tutor_online_judge_rate,
+                        request,
+                        reply,
+                        guarded.attempt,
+                        wellbeing=True,
+                    )
 
                     async def wellbeing_events() -> AsyncGenerator[str, None]:
                         yield _sse("delta", reply)
@@ -599,7 +656,7 @@ def _router() -> APIRouter:
                             "done", {"trace_id": str(trace.trace_id)} if trace else {}
                         )
 
-                    background.add_task(audit.persist)
+                    background.add_task(lease.persist, audit)
                     return ChatStream(wellbeing_events(), background, trace)
 
                 audit.guard("G1", "exam_active", "reject")

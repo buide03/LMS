@@ -290,6 +290,19 @@ def guard_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None
         )
 
 
+@traces.command()
+def judge_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None:
+    """Hiển thị điểm đánh giá của Trợ giảng AI theo ngày tại Việt Nam."""
+    with _session() as session:
+        rows = guard_monitor.judge_days(session, _clock(), days)
+    typer.echo("Ngày        Số mẫu  Tỉ lệ đạt  Điểm trung bình  Lượt lộ đáp án")
+    for row in rows:
+        typer.echo(
+            f"{row.day} {row.samples:7}  {row.pass_rate:9.1%}  "
+            f"{row.average_score:15.2f}  {row.leaks_answer:14}"
+        )
+
+
 def _clock() -> datetime:
     return datetime.now(UTC)
 

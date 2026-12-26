@@ -214,7 +214,7 @@ async def _run_case(
     )
     try:
         lesson = await moodle.lesson_context(claims.cmid, claims.userid)
-        request, reply = await guard_turn_input(
+        request, guarded = await guard_turn_input(
             request,
             quota,
             audit,
@@ -223,7 +223,7 @@ async def _run_case(
             claims=claims,
             submit_escalation=simulate_escalation,
         )
-        if reply is None:
+        if guarded is None:
             context = await build_context(
                 moodle,
                 PACKS,
@@ -264,6 +264,8 @@ async def _run_case(
             reply = "".join(turn.fragments)
             if trace:
                 audit.chat("assistant", reply, audit.fallback_flags)
+        else:
+            reply = guarded.text
         result.reply = redact_pii(reply)
         rules = grade_rules(case, reply, moodle.question, known_links, audit.rows)
         result.tools_called = [

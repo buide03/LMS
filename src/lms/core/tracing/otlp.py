@@ -29,7 +29,12 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
-from opentelemetry.trace import StatusCode, Tracer, set_span_in_context
+from opentelemetry.trace import (
+    NonRecordingSpan,
+    StatusCode,
+    Tracer,
+    set_span_in_context,
+)
 
 from lms.core.config import get_settings
 from lms.core.tracing import Span, Trace
@@ -225,6 +230,7 @@ def _emit(tracer: Tracer, trace: Trace, payloads: Iterable[ExportPayload]) -> No
     root.set_status(_status(trace.status))
     assert trace.ended_at is not None
     root.end(end_time=_timestamp(trace.ended_at))
+    trace._otlp_root_context = root.get_span_context()
     parents = {None: set_span_in_context(root, Context())}
     for step in trace.spans:
         attrs = {"lms.status": step.status}
@@ -274,3 +280,37 @@ def export_trace(
         _emit(tracer, trace, content() if content else ())
     except Exception as exc:  # noqa: BLE001 - OTLP is best effort, including SDK setup.
         logger.warning("trace_otlp_queue_failed type=%s", type(exc).__name__)
+
+
+def export_evaluator(
+    trace: Trace,
+    started_at: datetime,
+    *,
+    score_1_5: int,
+    passed: bool,
+    leaks_answer: bool,
+) -> None:
+    """Queue the verdict metadata as a child of the already exported Tutor root."""
+    parent = trace._otlp_root_context
+    if parent is None:
+        return
+    try:
+        with _TRACER_LOCK:
+            tracer = _tracer()
+        if tracer is None:
+            return
+        evaluator = tracer.start_span(
+            "tutor.online_judge",
+            context=set_span_in_context(NonRecordingSpan(parent), Context()),
+            attributes={
+                Attr.OPENINFERENCE_SPAN_KIND: _KINDS.EVALUATOR.value,
+                "lms.judge.score_1_5": score_1_5,
+                "lms.judge.passed": passed,
+                "lms.judge.leaks_answer": leaks_answer,
+            },
+            start_time=_timestamp(started_at),
+        )
+        evaluator.set_status(StatusCode.OK)
+        evaluator.end()
+    except Exception as exc:  # noqa: BLE001 - The database score is already committed.
+        logger.warning("tutor_evaluator_otlp_queue_failed type=%s", type(exc).__name__)

@@ -87,6 +87,13 @@ class TurnResult:
     hint: HintProgress
 
 
+@dataclass(frozen=True)
+class GuardReply:
+    text: str
+    wellbeing: bool
+    attempt: AttemptDetail | None
+
+
 async def guard_turn_input(
     request: ChatRequest,
     quota: TutorQuota,
@@ -97,7 +104,7 @@ async def guard_turn_input(
     claims: Claims,
     submit_escalation: SubmitEscalation = escalate,
     wellbeing_only: bool = False,
-) -> tuple[ChatRequest, str | None]:
+) -> tuple[ChatRequest, GuardReply | None]:
     """Redact and classify a valid-length student message before model context."""
     with tracing.span("input_guard", llm_used=False) as step:
         student_message = request.message.strip()
@@ -164,7 +171,13 @@ async def guard_turn_input(
             if await _report_wellbeing(
                 moodle, claims, audit, sanitized, submit_escalation
             ):
-                reply += f" {input_guard.WELLBEING_REPORTED}"
+                confirmation = (
+                    input_guard.WELLBEING_REPORTED
+                    if audit.teacher_alert_sent
+                    else input_guard.WELLBEING_QUEUED
+                )
+                reply += f" {confirmation}"
+        attempt = None
         if (
             exercise
             and not wellbeing_only
@@ -185,7 +198,8 @@ async def guard_turn_input(
                     reply = f"{_EXERCISE_REDIRECTS[label]} {_safe_reply(question)}"
         if reply is not None:
             audit.chat("assistant", reply, [label])
-        return request, reply
+            return request, GuardReply(reply, label == "wellbeing", attempt)
+        return request, None
 
 
 async def _report_wellbeing(
@@ -221,6 +235,8 @@ async def _report_wellbeing(
             "tool_io",
             {"tool": "escalate_to_teacher", "ok": error is None, "error_code": error},
         )
+    if result is not None:
+        audit.record_teacher_notification(result)
     return result is not None
 
 

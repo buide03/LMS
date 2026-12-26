@@ -87,6 +87,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 | Phân loại input guard, tóm tắt memory | `input_guard`, `memory_summary` | low | đồng bộ |
 | Báo cáo giáo viên | `teacher_report` | medium | Batches (digest) / đồng bộ (alert) |
 | LLM judge trong eval | `eval_judge` | medium | Batches |
+| LLM judge lấy mẫu lượt Tutor | `online_judge` | low | Structured output, chạy nền sau SSE |
 
 Lời gọi Messages trực tiếp dùng server-side fallback. Anthropic trả lỗi cho batch item có
 `fallbacks`, nên các batch chỉ dùng model đã cấu hình. Kết quả batch giữ nguyên trạng thái

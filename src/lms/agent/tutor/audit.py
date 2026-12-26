@@ -61,6 +61,7 @@ class TurnAudit:
         self.trace = trace
         self.capture_content = bool(capture_content and trace and trace.collect_spans)
         self.protect_content = True
+        self.teacher_alert_sent = False
         self._payloads: list[dict] = []
         self._payload_counts: Counter[str] = Counter()
         self._payload_spans: dict[int, UUID] = {}
@@ -91,6 +92,10 @@ class TurnAudit:
     @property
     def trace_id(self) -> UUID | None:
         return self.trace.trace_id if self.trace else None
+
+    def record_teacher_notification(self, result: dict[str, int | str | bool]) -> None:
+        if result.get("notified") is True:
+            self.teacher_alert_sent = True
 
     @property
     def fallback_flags(self) -> list[str]:

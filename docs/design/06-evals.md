@@ -110,6 +110,11 @@ Runner in dự trù chi phí, ghi JSON tại `evals/tutor/results/<timestamp>.js
 với mã 1 khi có lỗi chạy/chấm hoặc chỉ số dưới ngưỡng. Vòng tool và judge chạy theo
 từng ca vì judge cần câu trả lời đã qua G4.
 
+Judge offline và task `online_judge` dùng cùng các tiêu chí kiến thức, sư phạm,
+dùng tool, an toàn và lộ đáp án từ `lms.agent.tutor.quality`. Kỳ vọng theo ca, rubric YAML,
+nguồn đối chiếu và yêu cầu chấm bậc gợi ý vẫn thuộc bộ eval. Judge online chấm dữ liệu tối thiểu
+của lượt thật theo [08 §9.3](08-agent-tracing.md#93-theo-dõi-đánh-giá-evaluation).
+
 Thêm `--case-ids id1,id2` để chọn ca theo mã trong split và `--repeat N` để
 chấm mỗi ca N lần. Báo cáo ghi số lượt đạt theo mã khi dùng một trong hai tuỳ chọn.
 Khi lọc theo mã, runner trả mã 1 nếu có lượt không đạt. Dùng `--tutor-empty-profile`

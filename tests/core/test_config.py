@@ -111,4 +111,5 @@ def test_defaults_and_database_connection_fields(
         "teacher_report": "medium",
         "analytics_report": "medium",
         "eval_judge": "medium",
+        "online_judge": "low",
     }

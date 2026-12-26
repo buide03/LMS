@@ -12,7 +12,11 @@ from decimal import Decimal
 from random import random
 from threading import Lock
 from time import monotonic
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
+
+if TYPE_CHECKING:
+    from opentelemetry.trace import SpanContext
 
 MAX_SPANS = 200
 MAX_ATTR_BYTES = 8192
@@ -96,7 +100,7 @@ def elapsed_ms(start: float) -> int:
 class Trace:
     agent: str
     fields: dict = field(default_factory=dict)
-    trace_id: UUID = field(default_factory=uuid4, init=False)
+    trace_id: UUID = field(default_factory=uuid4, kw_only=True)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC), init=False)
     started: float = field(default_factory=monotonic, init=False)
     ended_at: datetime | None = field(default=None, init=False)
@@ -115,6 +119,9 @@ class Trace:
     spans: list["Span"] = field(default_factory=list, init=False)
     _lock: Lock = field(default_factory=Lock, init=False, repr=False)
     _otlp_enqueued: bool = field(default=False, init=False, repr=False)
+    _otlp_root_context: "SpanContext | None" = field(
+        default=None, init=False, repr=False
+    )
 
     def add_kcs(self, codes: Iterable[str]) -> None:
         self.kc_codes.update(
