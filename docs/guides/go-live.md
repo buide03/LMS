@@ -51,7 +51,9 @@ sudo bash infra/prod/compose.sh ps
 Bootstrap cài Docker và UFW, cho phép 22/80/443, tạo swap 4 GB nếu VPS chưa có
 swap, cài hoặc nâng cấp Moodle, nhập khoá bằng importer hiện có, chạy Alembic
 và ingest RAG. Caddy mở cổng sau khi Moodle, cron và agent khởi động. Lần đầu
-có thể cần vài phút để tải image, gói `vi` và mô hình RAG.
+cần thời gian để build image, tải gói `vi` và mô hình RAG. Image agent dùng
+PyTorch CPU-only. Khi chỉ sửa `src/`, Docker có thể dùng lại lớp đã cài nhóm
+`rag` nếu cache build còn sẵn.
 
 Bootstrap bật timer `lms-guard-alerts@` mỗi 15 phút. Xem lịch và kết quả từng lần chạy.
 

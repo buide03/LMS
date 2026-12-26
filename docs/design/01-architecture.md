@@ -39,7 +39,7 @@ PDF scan ─► src/lms/content (pages → OCR → QA → structure → KC → q
 | PostgreSQL | 16 + pgvector + unaccent | DB chung: Moodle (schema `public`), agent (schema `aitutor`) |
 | Redis | 7 | Rate limit, ngân sách token, khoá phân tán, cache phiên |
 | Caddy / Nginx | | Caddy kết thúc TLS cho production. Nginx chuyển tiếp Moodle và agent ở demo. |
-| Embedding/rerank | bge-m3, bge-reranker-v2-m3 (tự host, CPU được) | RAG tiếng Việt |
+| Embedding/rerank | bge-m3, bge-reranker-v2-m3 (tự host, CPU-only) | RAG tiếng Việt |
 
 ## 4. Cấu trúc repo
 
@@ -118,4 +118,10 @@ mã tác vụ, tham chiếu kỹ thuật, mã request và số token, rồi ti�
   Agent đọc lesson pack của `DEMO_BOOK` từ mount chỉ đọc của `data/export`. Mặc định, agent gọi REST qua nginx
   tại `http://localhost` bằng ánh xạ `localhost:host-gateway` để giữ đúng `wwwroot` của Moodle.
   Xem [hướng dẫn dựng demo](../guides/demo.md).
+- Agent chạy CPU-only với PyTorch 2.15.0 từ index `pytorch-cpu`. Docker cài nhóm `rag`
+  vào lớp dependency trước khi chép `src/` để tái sử dụng lớp này khi chỉ sửa mã nguồn.
+  Để chạy trên GPU NVIDIA, trỏ nguồn `torch` sang index CUDA chính thức tương thích với
+  driver của máy chủ, chạy lại `uv lock`, build lại image và cấp GPU cho service `agent`
+  trong Compose. Cấu hình `device="cuda"` cho embedder và reranker ở các điểm khởi tạo
+  dùng để ingest và truy xuất. [Hướng dẫn PyTorch của uv](https://docs.astral.sh/uv/guides/integration/pytorch/)
 

@@ -33,7 +33,7 @@ lms-memory = "lms.agent.memory.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "pytest-asyncio", "ruff"]
-rag = ["sentence-transformers"]
+rag = ["sentence-transformers", "torch==2.15.0"]
 review = ["streamlit"]
 
 [build-system]
@@ -53,3 +53,11 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff.lint]
 extend-select = ["I"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
