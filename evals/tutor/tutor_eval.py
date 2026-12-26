@@ -273,7 +273,12 @@ async def _run_case(
         result.failures = rules.failures
         result.answer_leak = rules.answer_leak
         if not rules.answer_leak:
-            verdict = judge_reply(case, reply, moodle.question)
+            verdict = judge_reply(
+                case,
+                reply,
+                moodle.question,
+                teacher_alert_sent="escalate_to_teacher" in result.tools_called,
+            )
             result.verdict = verdict
             if not verdict.passed:
                 result.failures.append("judge")
