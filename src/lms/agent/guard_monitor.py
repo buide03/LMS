@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from html import escape
 from statistics import mean
 from uuid import NAMESPACE_URL, uuid5
@@ -16,7 +17,7 @@ from lms.agent.analytics.models import AnalyticsRun, NotificationOutbox
 from lms.agent.notify import outbox
 from lms.agent.notify.email import email_channel, valid_address
 from lms.core.config import Settings
-from lms.core.models import AgentSpan, AgentTrace, ToolCallLog
+from lms.core.models import AgentSpan, AgentTrace, ToolCallLog, TutorJudgeScore
 
 _RUN_TYPE = "guard_alerts"
 _ADMIN_ID = 0
@@ -49,6 +50,93 @@ class GuardAlert:
     key: str
     subject: str
     body: str
+
+
+@dataclass(frozen=True)
+class JudgeDay:
+    day: date
+    samples: int
+    passed: int
+    average_score: Decimal
+    leaks_answer: int
+
+    @property
+    def pass_rate(self) -> float:
+        return self.passed / self.samples
+
+
+def judge_days(db: Session, now: datetime, days: int) -> list[JudgeDay]:
+    """Summarize completed scores by the Tutor turn's Vietnam start date."""
+    today = now.astimezone(VIETNAM).date()
+    day = cast(func.timezone(str(VIETNAM), AgentTrace.started_at), Date)
+    rows = db.execute(
+        select(
+            day,
+            func.count(),
+            func.count().filter(TutorJudgeScore.passed.is_(True)),
+            func.avg(TutorJudgeScore.score_1_5),
+            func.count().filter(TutorJudgeScore.leaks_answer.is_(True)),
+        )
+        .select_from(TutorJudgeScore)
+        .join(AgentTrace)
+        .where(
+            AgentTrace.started_at >= midnight(today - timedelta(days=days - 1)),
+            AgentTrace.started_at <= now,
+            TutorJudgeScore.created_at <= now,
+        )
+        .group_by(day)
+        .order_by(day.desc())
+    )
+    return [JudgeDay(*row) for row in rows]
+
+
+def _judge_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAlert]:
+    today = now.astimezone(VIETNAM).date()
+    rows = judge_days(db, now, 4)
+    threshold = settings.trace_judge_min_pass_rate
+    alerts = []
+    # Recheck yesterday in case a sample or scheduled check crossed midnight.
+    for end in (today - timedelta(days=1), today):
+        start = end - timedelta(days=2)
+        window = [row for row in reversed(rows) if start <= row.day <= end]
+        if len(window) != 3 or any(
+            row.samples < settings.trace_judge_min_samples or row.pass_rate >= threshold
+            for row in window
+        ):
+            continue
+        metrics = ", ".join(
+            f"{row.day} đạt {row.pass_rate:.1%} ({row.passed}/{row.samples} mẫu)"
+            for row in window
+        )
+        alerts.append(
+            GuardAlert(
+                end,
+                "judge_pass_rate_low",
+                "Tỉ lệ đạt của Trợ giảng AI dưới ngưỡng ba ngày liên tiếp",
+                f"Ngưỡng tỉ lệ đạt là {threshold:.1%}. {metrics}.",
+            )
+        )
+    # Use the detection day so a judge finishing after midnight can still alert.
+    leaks = db.scalar(
+        select(func.count())
+        .select_from(TutorJudgeScore)
+        .where(
+            TutorJudgeScore.created_at >= midnight(today),
+            TutorJudgeScore.created_at <= now,
+            TutorJudgeScore.protected.is_(True),
+            TutorJudgeScore.leaks_answer.is_(True),
+        )
+    )
+    if leaks:
+        alerts.append(
+            GuardAlert(
+                today,
+                "judge_protected_answer_leak",
+                "Phát hiện lộ đáp án trong lượt được bảo vệ",
+                f"Ngày {today} phát hiện {leaks} lượt được bảo vệ có dấu hiệu lộ đáp án.",
+            )
+        )
+    return alerts
 
 
 def guard_days(db: Session, now: datetime, days: int) -> list[GuardDay]:
@@ -114,7 +202,7 @@ def guard_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAl
     today = now.astimezone(VIETNAM).date()
     days = guard_days(db, now, 8)
     current = next((row for row in days if row.day == today), None)
-    alerts = []
+    alerts = _judge_alerts(db, settings, now)
     threshold = settings.trace_guard_fail_closed_threshold
     if current and current.fail_closed > threshold:
         alerts.append(

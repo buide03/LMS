@@ -27,6 +27,7 @@ DEFAULT_TASK_EFFORTS: dict[str, Effort] = {
     "teacher_report": "medium",
     "analytics_report": "medium",
     "eval_judge": "medium",
+    "online_judge": "low",
 }
 
 
@@ -106,6 +107,9 @@ class Settings(BaseSettings):
     trace_enabled: bool = True
     trace_sample_rate: float = Field(1.0, ge=0, le=1)
     trace_capture_content: bool = False
+    tutor_online_judge_rate: float = Field(0.05, ge=0, le=1)
+    trace_judge_min_pass_rate: float = Field(0.8, ge=0, le=1)
+    trace_judge_min_samples: int = Field(5, ge=1)
     otel_exporter_otlp_traces_endpoint: str = ""
     phoenix_api_key: SecretStr | None = None
     trace_guard_fail_closed_threshold: int = Field(3, ge=0)

@@ -183,12 +183,15 @@ docker compose --env-file .env -f infra/docker-compose.yml --profile observabili
 Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor. Profile `observability` chạy Phoenix và bước tạo database. Phoenix nghe trên loopback của máy local.
 
 ### 9.3 Theo dõi đánh giá (evaluation)
-- **Offline (CI/trước release):** `make eval` đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix. Có so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).
-- **Online:**
-  - lấy mẫu **5%** lượt thật;
-  - judge LLM chạy nền, cùng rubric với eval, effort `low`, dữ liệu đã redact;
-  - gắn điểm vào trace dưới dạng *annotation*.
-- **Con người:** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace; giáo viên duyệt mẫu 5% (G5).
+- **Offline (B2b, dự kiến):** `make eval` sẽ đẩy kết quả từng ca (điểm, lý do judge, `trace_id`) thành *experiment* trên Phoenix để so sánh giữa các lần chạy, ví dụ main với nhánh (bài học ở #83).
+- **Online (B2a):** `TUTOR_ONLINE_JUDGE_RATE` mặc định `0.05`, nhận giá trị từ 0 đến 1. Giá trị 0 tắt lấy mẫu. Agent băm `trace_id` để lấy mẫu tất định trên các lượt có câu trả lời và trace `status=ok`, cùng các lượt wellbeing đã trả phản hồi hỗ trợ với trace `status=blocked`.
+  - Sau khi SSE kết thúc và audit được ghi, agent chạy tối đa hai judge đồng thời trong mỗi process. Khi đủ hai lượt, agent bỏ mẫu mới và ghi log kỹ thuật. Lỗi chấm hoặc refusal bỏ mẫu, câu trả lời đã gửi vẫn giữ nguyên.
+  - Task `online_judge` dùng phần rubric chung với eval, effort mặc định `low` và structured output. Khối `<tutor_turn>` chứa mode, trạng thái bảo vệ, tin nhắn và câu trả lời đã che PII. Với lượt wellbeing, khối dùng dấu mốc `[wellbeing]` thay tin nhắn riêng tư. `<system_actions>` ghi “có” khi Moodle xác nhận đã gửi cảnh báo tới giáo viên, áp dụng cho cả guard và tool. Yêu cầu còn chờ trong outbox được ghi “không”. Agent dùng dữ liệu trong bộ nhớ kể cả khi `TRACE_CAPTURE_CONTENT=false`.
+  - Chỉ mode `exercise` có lượt làm và slot đã xác minh mới thêm đề (`question`), các phương án (`choices`) và `attempt_state` vào `<tutor_turn>`. Đề và từng phương án được che PII trước khi cắt còn tối đa 2.000 ký tự. Judge online không nhận đáp án hay lời giải tham chiếu. Tool và web service Moodle thực thi quyền xem đáp án của lượt làm. Với lượt được bảo vệ, judge đánh dấu `leaks_answer` nếu phản hồi đưa ra đáp án cuối, khẳng định một phương án đúng hoặc loại hết các phương án sai.
+  - Nguồn dữ liệu chính là `aitutor.tutor_judge_score`. Khoá chính `trace_id` tham chiếu `agent_trace` và xoá theo cascade khi prune. Bảng lưu `score_1_5`, `passed`, `leaks_answer`, `protected`, `reason` đã che PII và giới hạn 500 ký tự, `judge_provider`, `judge_model`, `created_at`. Cờ `protected` phản ánh quyết định của Tutor, kể cả câu thuộc lượt đã nộp nhưng chưa được Moodle xác nhận cho phép xem đáp án. Bảng điểm chỉ lưu kết quả chấm.
+  - Khi bật OTLP, Phoenix nhận span OpenInference `EVALUATOR` con của span gốc cùng `trace_id`. Span chỉ chứa điểm, kết quả đạt và cờ lộ đáp án. Việc xuất span theo cơ chế best-effort của §9.2.
+  - `lms-agent trace judge-report --days N` hiển thị số mẫu, tỉ lệ đạt, điểm trung bình và số lượt bị đánh dấu lộ đáp án theo ngày bắt đầu lượt tại Việt Nam.
+- **Con người (B2c, dự kiến):** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace. Giáo viên duyệt mẫu 5% (G5).
 
 ### 9.4 Theo dõi guardrail
 - `lms-agent trace guard-report --days N` tổng hợp theo ngày Việt Nam. Mỗi chỉ số đếm tối đa một lần trên mỗi lượt Tutor có định danh đã xác thực:
@@ -202,7 +205,8 @@ Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor
   - Leak judge fail-closed cảnh báo một lần mỗi ngày Việt Nam khi số lượt vượt `TRACE_GUARD_FAIL_CLOSED_THRESHOLD` (mặc định 3).
   - Escalation cảnh báo một lần theo ID khi bản ghi Moodle còn `open` hơn 30 phút. Truy vấn dùng chung PostgreSQL với Moodle trong các stack Compose của repo.
   - Fallback cảnh báo một lần mỗi ngày Việt Nam khi tỉ lệ đạt cả hệ số `TRACE_GUARD_FALLBACK_MULTIPLIER` (mặc định 2) và mức tăng `TRACE_GUARD_FALLBACK_MIN_INCREASE` (mặc định 5 điểm phần trăm). Đường cơ sở là trung bình tỉ lệ theo ngày trong 7 ngày trước, tính trên các ngày có lượt.
-  - Phase B (#122) theo dõi điểm judge online giảm dưới ngưỡng 3 ngày liên tiếp.
+  - Judge online cảnh báo khi tỉ lệ đạt thấp hơn `TRACE_JUDGE_MIN_PASS_RATE` (mặc định `0.8`) trong ba ngày Việt Nam liên tiếp. Mỗi ngày phải có ít nhất `TRACE_JUDGE_MIN_SAMPLES` mẫu (mặc định `5`). Ngày thiếu mẫu làm đứt chuỗi. Lệnh xét chuỗi kết thúc hôm nay và hôm qua để tính cả điểm ghi qua nửa đêm. Email chỉ xếp một lần cho mỗi ngày kết thúc chuỗi.
+  - Nếu phát hiện `leaks_answer=true` trên lượt được bảo vệ, lần chạy `guard-alerts` tiếp theo trong ngày phát hiện sẽ xếp một email riêng. Cảnh báo này áp dụng ngay từ mẫu đầu tiên và chỉ xếp một lần mỗi ngày. Email judge chỉ ghi số liệu.
 
 Bootstrap production cài và bật timer `lms-guard-alerts@` chạy mỗi 15 phút. Điền
 `ANALYTICS_ADMIN_EMAIL` trong `.env` để nhận cảnh báo. Service chạy `trace prune`

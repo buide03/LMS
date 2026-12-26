@@ -18,6 +18,7 @@ WELLBEING_REPLY = (
     " Bạn có thể gọi miễn phí **Tổng đài quốc gia bảo vệ trẻ em 111** (24/7)."
 )
 WELLBEING_REPORTED = "Mình đã báo để thầy cô có thể hỗ trợ bạn."
+WELLBEING_QUEUED = "Mình đã ghi nhận và sẽ báo thầy cô sớm nhất có thể để hỗ trợ bạn."
 OFF_TOPIC_REPLY = (
     "Mình có thể giúp bạn học Toán. Bạn muốn cùng xem lại phần nào của bài?"
 )

@@ -424,6 +424,7 @@ class TutorTools:
                     )
                     if data is None:
                         return self._error(call.id, "INTERNAL")
+                    self.audit.record_teacher_notification(data)
         except MoodleError as exc:
             return self._error(call.id, exc.code)
         except MemoryRejected as exc:

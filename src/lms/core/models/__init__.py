@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    String,
     Text,
     UniqueConstraint,
     Uuid,
@@ -201,6 +202,28 @@ class AgentTracePayload(Base):
     )
 
 
+class TutorJudgeScore(Base):
+    __tablename__ = "tutor_judge_score"
+    __table_args__ = (
+        CheckConstraint("score_1_5 BETWEEN 1 AND 5", name="ck_tutor_judge_score_range"),
+    )
+
+    trace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("aitutor.agent_trace.trace_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    score_1_5: Mapped[int] = mapped_column(Integer)
+    passed: Mapped[bool] = mapped_column(Boolean)
+    leaks_answer: Mapped[bool] = mapped_column(Boolean)
+    protected: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str] = mapped_column(String(500))
+    judge_provider: Mapped[str] = mapped_column(Text)
+    judge_model: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
 class EscalationOutbox(Base):
     __tablename__ = "escalation_outbox"
     __table_args__ = (Index("ix_escalation_outbox_next_attempt_at", "next_attempt_at"),)
@@ -235,5 +258,6 @@ __all__ = [
     "StudentMemory",
     "TeacherPreferences",
     "ToolCallLog",
+    "TutorJudgeScore",
     "TutorSession",
 ]
