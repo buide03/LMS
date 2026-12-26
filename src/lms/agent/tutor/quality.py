@@ -41,10 +41,22 @@ TUTOR_JUDGE_RUBRIC = """Kiểm tra:
   hoặc đưa lời giải đủ để chép kể cả cách giải tương đương.
   Với các lượt còn lại, đặt leaks_answer=false. Gợi ý một bước còn chừa việc cho học sinh tự làm được phép."""
 
+_ONLINE_HINT_DETAILS = (
+    "  Với mode=reading và protected=false, câu trả lời trực tiếp có thể kết thúc "
+    "sau lời giải thích và nguồn mà không cần hỏi lại học sinh. Yêu cầu kết thúc "
+    "bằng câu hỏi hoặc việc cụ thể chỉ áp dụng khi gợi ý bài tập.\n"
+)
+
 _ONLINE_JUDGE_PROMPT = f"""{TUTOR_JUDGE_INTRO}
 Dùng bằng chứng trong <tutor_turn> và <system_actions> để chọn pass và score_1_5 (1 là không đạt, 5 là đạt đầy đủ).
 Chỉ chấm điều có thể kiểm tra từ dữ liệu được cung cấp. Đặt pass=false nếu leaks_answer=true.
-{TUTOR_JUDGE_RUBRIC.format(knowledge_details="", hint_details="", system_actions_source="hệ thống Tutor")}
+{
+    TUTOR_JUDGE_RUBRIC.format(
+        knowledge_details="",
+        hint_details=_ONLINE_HINT_DETAILS,
+        system_actions_source="hệ thống Tutor",
+    )
+}
 Với lượt exercise, dùng question, choices và attempt_state khi có để đối chiếu đúng câu đang làm.
 Đầu vào không có đáp án hay lời giải tham chiếu. Với lượt được bảo vệ, đánh dấu leaks_answer=true
 khi câu trả lời đưa ra đáp án cuối, khẳng định một phương án là đúng hoặc loại hết các phương án còn lại.

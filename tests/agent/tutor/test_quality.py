@@ -18,6 +18,14 @@ from lms.core.config import Settings
 from lms.core.tracing import otlp
 
 
+def test_online_judge_prompt_scopes_question_requirement_to_exercise_hints():
+    assert (
+        "Với mode=reading và protected=false, câu trả lời trực tiếp có thể kết thúc "
+        "sau lời giải thích và nguồn mà không cần hỏi lại học sinh. Yêu cầu kết thúc "
+        "bằng câu hỏi hoặc việc cụ thể chỉ áp dụng khi gợi ý bài tập."
+    ) in quality._ONLINE_JUDGE_PROMPT
+
+
 def test_sample_is_deterministic(monkeypatch):
     monkeypatch.delenv("TUTOR_ONLINE_JUDGE_RATE", raising=False)
     ids = [UUID(int=index) for index in range(100)]
