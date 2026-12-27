@@ -117,10 +117,60 @@ def test_agents_report_uses_vietnam_day_usage_and_percentiles(monitor_db):
     orphaned = rows[today, "(không trace)", "ocr"]
     assert orphaned["runs"] == 0 and orphaned["llm_rounds"] == 2
     assert orphaned["error_rate"] is None and orphaned["p95_ms"] is None
+    assert (orphaned["blocked"], orphaned["fallbacks"], orphaned["is_eval"]) == (
+        0,
+        0,
+        False,
+    )
     assert Decimal(orphaned["cost_usd"]) == Decimal("0.30")
     assert (today, "(không trace)", "analytics_report") in rows
     assert ("2026-12-29", "(không trace)", "memory") in rows
     assert ("2026-12-29", "rag_ingest", None) in rows
+
+
+def test_agent_health_distinguishes_system_errors_guard_outcomes_and_eval(
+    monitor_db, monkeypatch
+):
+    settings = Settings(
+        _env_file=None, trace_agent_error_rate=0, trace_agent_min_runs=5
+    )
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    with Session(monitor_db) as db, db.begin():
+        for status in ("ok", "blocked", "fallback", "refused", "client_disconnected"):
+            add_run(db, "tutor", DAY_START, status=status)
+        for _ in range(5):
+            add_run(db, "tutor_eval", DAY_START, status="error")
+
+    runner = CliRunner()
+    dry_run = runner.invoke(cli.app, ["trace", "guard-alerts"])
+    assert dry_run.exit_code == 0, (dry_run.output, dry_run.exception)
+    assert "Cảnh báo=0" in dry_run.output
+
+    with Session(monitor_db) as db, db.begin():
+        add_run(db, "tutor", DAY_START, status="error")
+        add_run(db, "tutor", DAY_START, status="warming_up")
+
+    dry_run = runner.invoke(cli.app, ["trace", "guard-alerts"])
+    assert dry_run.exit_code == 0, (dry_run.output, dry_run.exception)
+    assert "agent_error_rate:tutor " in dry_run.output
+    assert "2/7 lượt lỗi (28.6%)" in dry_run.output
+    assert "Cảnh báo=1" in dry_run.output
+    assert "tutor_eval" not in dry_run.output
+
+    report = runner.invoke(cli.app, ["trace", "agents-report", "--days", "1"])
+    assert report.exit_code == 0, (report.output, report.exception)
+    assert "tutor_eval (eval)" in report.output
+    assert "Chặn  Dự phòng  Từ chối" in report.output
+    result = runner.invoke(cli.app, ["trace", "agents-report", "--days", "1", "--json"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    rows = {row["agent"]: row for row in json.loads(result.output)}
+    tutor = rows["tutor"]
+    assert tutor["is_eval"] is False
+    assert (tutor["runs"], tutor["errors"], tutor["error_rate"]) == (7, 2, 2 / 7)
+    assert (tutor["blocked"], tutor["fallbacks"], tutor["refusals"]) == (1, 1, 1)
+    eval_row = rows["tutor_eval"]
+    assert eval_row["is_eval"] is True
+    assert (eval_row["runs"], eval_row["errors"], eval_row["error_rate"]) == (5, 5, 1)
 
 
 def test_agent_alerts_use_thresholds_and_existing_outbox(monitor_db, monkeypatch):

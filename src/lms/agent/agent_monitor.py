@@ -4,11 +4,27 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Date, and_, case, cast, func, or_, select
+from sqlalchemy import Date, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from lms.agent.analytics.domain import VIETNAM, midnight
 from lms.core.models import AgentTrace, LLMUsage
+
+_AGENT_ENVIRONMENTS = {
+    "tutor": "production",
+    "tutor_eval": "eval",
+    "online_judge": "production",
+    "analytics": "production",
+    "memory_writer": "production",
+    "teacher_upload": "production",
+    "content": "production",
+    "rag_ingest": "production",
+}
+_PRODUCTION_AGENTS = tuple(
+    agent
+    for agent, environment in _AGENT_ENVIRONMENTS.items()
+    if environment == "production"
+)
 
 
 @dataclass(frozen=True)
@@ -26,16 +42,20 @@ class AgentDay:
     cost_usd: Decimal
     refusals: int
     truncations: int
+    blocked: int
+    fallbacks: int
 
     @property
     def error_rate(self) -> float | None:
         return self.errors / self.runs if self.runs else None
 
+    @property
+    def is_eval(self) -> bool:
+        return _AGENT_ENVIRONMENTS.get(self.agent) == "eval"
 
-_IS_ERROR = and_(
-    AgentTrace.status != "ok",
-    ~and_(AgentTrace.agent == "tutor", AgentTrace.status == "fallback"),
-)
+
+# Tutor rejects requests with HTTP 503 while warming up.
+_IS_ERROR = AgentTrace.status.in_(("error", "warming_up"))
 _REFUSAL = LLMUsage.stop_reason == "refusal"
 _TRUNCATION = LLMUsage.stop_reason == "max_tokens"
 _TOTAL_INPUT = (
@@ -46,10 +66,13 @@ _TOTAL_INPUT = (
 
 
 def agent_failure_counts(db: Session, start: datetime, now: datetime):
-    """Use the same failure predicate for the report and threshold alerts."""
+    """Count runs and system failures for production agents."""
     return db.execute(
         select(AgentTrace.agent, func.count(), func.count().filter(_IS_ERROR))
-        .where(AgentTrace.started_at.between(start, now))
+        .where(
+            AgentTrace.started_at.between(start, now),
+            AgentTrace.agent.in_(_PRODUCTION_AGENTS),
+        )
         .group_by(AgentTrace.agent)
         .order_by(AgentTrace.agent)
     ).all()
@@ -108,6 +131,8 @@ def agent_days(db: Session, now: datetime, days: int) -> list[AgentDay]:
             func.sum(
                 func.greatest(usage.truncations, case((trace_truncation, 1), else_=0))
             ),
+            func.count().filter(AgentTrace.status == "blocked"),
+            func.count().filter(AgentTrace.status == "fallback"),
         )
         .outerjoin(per_trace, AgentTrace.trace_id == usage.trace_id)
         .where(AgentTrace.started_at.between(start, now))
@@ -128,8 +153,25 @@ def agent_days(db: Session, now: datetime, days: int) -> list[AgentDay]:
             cost,
             int(refusals),
             int(truncations),
+            blocked,
+            fallbacks,
         )
-        for day, agent, runs, errors, p50, p95, rounds, tokens_in, tokens_out, cost, refusals, truncations in rows
+        for (
+            day,
+            agent,
+            runs,
+            errors,
+            p50,
+            p95,
+            rounds,
+            tokens_in,
+            tokens_out,
+            cost,
+            refusals,
+            truncations,
+            blocked,
+            fallbacks,
+        ) in rows
     ]
     untraced = db.execute(
         select(
@@ -161,6 +203,8 @@ def agent_days(db: Session, now: datetime, days: int) -> list[AgentDay]:
             cost,
             refusals,
             truncations,
+            blocked=0,
+            fallbacks=0,
         )
         for day, task, calls, tokens_in, tokens_out, cost, refusals, truncations in untraced
     )

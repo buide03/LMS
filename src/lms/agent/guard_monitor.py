@@ -28,16 +28,6 @@ from lms.core.models import (
 
 _RUN_TYPE = "guard_alerts"
 _ADMIN_ID = 0
-_AGENTS = {
-    "tutor",
-    "tutor_eval",
-    "online_judge",
-    "analytics",
-    "memory_writer",
-    "teacher_upload",
-    "content",
-    "rag_ingest",
-}
 
 
 @dataclass(frozen=True)
@@ -280,7 +270,7 @@ def _agent_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardA
     min_runs = settings.trace_agent_min_runs
     threshold = settings.trace_agent_error_rate
     for agent, runs, errors in agent_failure_counts(db, start, now):
-        if runs >= min_runs and errors / runs >= threshold and agent in _AGENTS:
+        if errors > 0 and runs >= min_runs and errors / runs >= threshold:
             alerts.append(
                 GuardAlert(
                     today,

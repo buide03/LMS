@@ -312,6 +312,7 @@ def agents_report(
                         day=row.day.isoformat(),
                         cost_usd=format(row.cost_usd, "f"),
                         error_rate=row.error_rate,
+                        is_eval=row.is_eval,
                     )
                     for row in rows
                 ],
@@ -319,11 +320,16 @@ def agents_report(
             )
         )
         return
-    labels = [f"{row.agent} {row.task}" if row.task else row.agent for row in rows]
+    labels = [
+        f"{row.agent} (eval)"
+        if row.is_eval
+        else f"{row.agent} {row.task or ''}".rstrip()
+        for row in rows
+    ]
     width = max(5, max(map(len, labels), default=0))
     typer.echo(
         f"{'Ngày':10}  {'Agent':{width}}  {'Lượt':>5}  {'% lỗi':>6}  "
-        " p50 ms   p95 ms   Vòng  Token vào  Token ra          USD  Từ chối  Cắt cụt"
+        " p50 ms   p95 ms   Vòng  Token vào  Token ra          USD  Chặn  Dự phòng  Từ chối  Cắt cụt"
     )
     for label, row in zip(labels, rows, strict=True):
         rate = f"{row.error_rate:.1%}" if row.error_rate is not None else "—"
@@ -332,7 +338,8 @@ def agents_report(
         typer.echo(
             f"{row.day}  {label:{width}}  {row.runs:5}  {rate:>6}  "
             f"{p50:>7}  {p95:>7}  {row.llm_rounds:5}  {row.input_tokens:9}  "
-            f"{row.output_tokens:8}  {row.cost_usd:11.9f}  {row.refusals:7}  {row.truncations:7}"
+            f"{row.output_tokens:8}  {row.cost_usd:11.9f}  {row.blocked:4}  "
+            f"{row.fallbacks:8}  {row.refusals:7}  {row.truncations:7}"
         )
 
 
