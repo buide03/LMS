@@ -26,7 +26,7 @@ from lms.core.models import (
     TutorJudgeScore,
 )
 
-_RUN_TYPE = "guard_alerts"
+OUTBOX_RUN_TYPE = "guard_alerts"
 _ADMIN_ID = 0
 
 
@@ -364,7 +364,7 @@ def enqueue_alerts(
                 id=run_id,
                 courseid=0,
                 run_date=alert.day,
-                run_type=_RUN_TYPE,
+                run_type=OUTBOX_RUN_TYPE,
                 mode="live",
                 days=1,
                 status="completed",
@@ -388,7 +388,7 @@ def enqueue_alerts(
             ],
             now,
             alert_key=alert.key,
-            dedupe_scope=_RUN_TYPE
+            dedupe_scope=OUTBOX_RUN_TYPE
             if alert.key.startswith(
                 (
                     "escalation:",
@@ -409,7 +409,7 @@ async def deliver_alerts(
         select(NotificationOutbox)
         .join(AnalyticsRun)
         .where(
-            AnalyticsRun.run_type == _RUN_TYPE,
+            AnalyticsRun.run_type == OUTBOX_RUN_TYPE,
             NotificationOutbox.status.in_(("queued", "sending")),
         )
         .order_by(

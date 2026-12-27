@@ -210,6 +210,18 @@ xuất hiện trong CSV. Với trường hợp trùng hoàn toàn, giữ nguyên
    Thử vài lượt Tutor đồng thời bằng tài khoản thử và quan sát thời gian phản
    hồi, RAM, CPU và mức dùng API.
 
+### Giám sát agent trong Moodle
+
+Quản trị viên site mở **Quản trị hệ thống → Plugin → Plugin cục bộ → Giám sát agent**.
+Trang hiển thị số liệu hôm nay, hoạt động agent, chất lượng Tutor và cảnh báo gần đây.
+Chọn 1, 7 hoặc 30 ngày để xem các bảng theo giờ Việt Nam.
+
+Trong **Quản trị hệ thống → Plugin → Plugin cục bộ → Trợ giảng AI**, đặt **URL Phoenix**
+(`local_aitutor/phoenix_url`) thành URL đầy đủ mà trình duyệt quản trị viên mở được,
+ví dụ `https://<LMS_DOMAIN>/phoenix/` trên VPS hoặc `http://127.0.0.1:6006` trên máy local.
+Để trống để ẩn nút **Mở Phoenix**. Sau khi triển khai, tải trang monitor để kiểm tra
+kết nối từ Moodle tới `AITUTOR_AGENT_INTERNAL_URL` với khoá JWT dùng chung.
+
 ## 5. Sao lưu và diễn tập khôi phục
 
 Timer chạy mỗi đêm lúc 02:30 giờ Việt Nam. Trong lúc chụp nhất quán PostgreSQL,

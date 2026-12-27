@@ -7,7 +7,6 @@ import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -306,16 +305,7 @@ def agents_report(
     if json_output:
         typer.echo(
             json.dumps(
-                [
-                    dict(
-                        asdict(row),
-                        day=row.day.isoformat(),
-                        cost_usd=format(row.cost_usd, "f"),
-                        error_rate=row.error_rate,
-                        is_eval=row.is_eval,
-                    )
-                    for row in rows
-                ],
+                [row.to_json() for row in rows],
                 ensure_ascii=False,
             )
         )

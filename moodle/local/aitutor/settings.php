@@ -49,5 +49,21 @@ if ($hassiteconfig) {
         ''
     ));
 
+    $settings->add(new admin_setting_configtext(
+        'local_aitutor/phoenix_url',
+        get_string('phoenix_url', 'local_aitutor'),
+        get_string('phoenix_url_desc', 'local_aitutor'),
+        '',
+        PARAM_URL
+    ));
+
     $ADMIN->add('localplugins', $settings);
+
+    if (is_siteadmin()) {
+        $ADMIN->add('localplugins', new admin_externalpage(
+            'local_aitutor_monitor',
+            get_string('monitor_title', 'local_aitutor'),
+            new moodle_url('/local/aitutor/monitor.php')
+        ));
+    }
 }
