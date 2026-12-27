@@ -17,7 +17,11 @@ from starlette.concurrency import run_in_threadpool
 from lms.agent.guards import input_guard, leak_judge, output_guard
 from lms.agent.tutor.audit import TurnAudit
 from lms.agent.tutor.auth import Claims, QuotaExceeded, TutorQuota
-from lms.agent.tutor.citations import NO_READING_SOURCE, reading_sources
+from lms.agent.tutor.citations import (
+    NO_READING_SOURCE,
+    has_no_reading_source_notice,
+    reading_sources,
+)
 from lms.agent.tutor.context_builder import (
     ChatRequest,
     LessonRef,
@@ -586,7 +590,7 @@ async def run_turn(
                 if (
                     source_links is not None
                     and not citations
-                    and NO_READING_SOURCE not in response.text
+                    and not has_no_reading_source_notice(response.text)
                 ):
                     fragments.append(f"\n\n{NO_READING_SOURCE}")
                 answer = "".join(fragments)

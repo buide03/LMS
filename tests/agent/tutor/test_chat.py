@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unicodedata import normalize
 from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 from xml.sax.saxutils import unescape
@@ -1026,6 +1027,41 @@ def test_reading_rejects_chunks_without_a_qualifying_score(
     assert options["messages"][-1].parts[-1].text == (
         "<reading_sources>[]</reading_sources>"
     )
+
+
+@pytest.mark.parametrize(
+    ("answer", "append_notice"),
+    [
+        pytest.param(NO_READING_SOURCE, False, id="capitalized-with-period"),
+        pytest.param(
+            f"Số nguyên tố có đúng hai ước dương; {NO_READING_SOURCE.lower()}",
+            False,
+            id="lowercase-inline",
+        ),
+        pytest.param(
+            f"{NO_READING_SOURCE.removesuffix('.')}\n\nVí dụ: 2 là số nguyên tố.",
+            False,
+            id="without-period",
+        ),
+        pytest.param(
+            normalize("NFD", f"  «{NO_READING_SOURCE.upper().replace(' ', '  ')}»  "),
+            False,
+            id="decomposed-with-punctuation-and-whitespace",
+        ),
+        pytest.param("Số nguyên tố có đúng hai ước dương.", True, id="missing"),
+    ],
+)
+def test_reading_appends_no_source_notice_only_when_missing(
+    demo, monkeypatch, answer, append_notice
+):
+    client, models, _ = demo
+    monkeypatch.setattr(tools, "retrieve", lambda *args, **kwargs: [])
+    models.responses = [response(answer)]
+
+    frames = events(chat(client, message="Số nguyên tố là gì?"))
+
+    expected = f"{answer}\n\n{NO_READING_SOURCE}" if append_notice else answer
+    assert "".join(payload for kind, payload in frames if kind == "delta") == expected
 
 
 @pytest.mark.asyncio
