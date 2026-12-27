@@ -54,7 +54,9 @@ def test_migration_correlation_daily_view_and_prune(
     with Operations.context(MigrationContext.configure(conn)):
         intent_revision.upgrade()
     payload_revision = revisions.get_revision("20261218_10").module
-    migrate_scratch(conn, payload_revision.upgrade)
+    fields_revision = revisions.get_revision("20261228_01").module
+    assert fields_revision.down_revision == "20261227_02"
+    migrate_scratch(conn, payload_revision.upgrade, fields_revision.upgrade)
     with monkeypatch.context() as db_patches:
         for table in (
             "chat_message",
@@ -199,6 +201,7 @@ def test_migration_correlation_daily_view_and_prune(
             intent_revision.downgrade()
         migrate_scratch(
             conn,
+            fields_revision.downgrade,
             payload_revision.downgrade,
             memory_revision.downgrade,
             migration.module.downgrade,

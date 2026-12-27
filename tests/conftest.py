@@ -14,6 +14,17 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from lms.core.config import get_settings
 from lms.core.db import SCHEMA
+from lms.core.tracing import persistence
+
+
+@pytest.fixture(autouse=True)
+def command_traces(request, monkeypatch):
+    """Collect completed command traces without connecting to external services."""
+    traces = []
+    if request.node.get_closest_marker("db") is None:
+        monkeypatch.setattr(persistence, "export_trace", traces.append)
+        monkeypatch.setattr(persistence, "persist_trace", lambda session, trace: True)
+    return traces
 
 
 @pytest.fixture(scope="session")

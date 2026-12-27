@@ -21,6 +21,7 @@ from lms.content.ocr import (
 )
 from lms.content.pages import PageRenderError, book_manifest_path, render_book
 from lms.content.qa import QAError, read_qa_report, run_qa, summarize
+from lms.content.telemetry import content_step, mark_step_failure
 from lms.core import llm
 from lms.core.config import get_settings
 
@@ -79,18 +80,25 @@ def ocr(
         ),
     ] = DEFAULT_POLL_INTERVAL,
 ) -> None:
-    data_dir = get_settings().lms_data_dir
+    settings = get_settings()
+    data_dir = settings.lms_data_dir
     try:
-        processed = run_ocr(
-            load_book(data_dir, book),
-            data_dir,
-            selection=pages,
-            sync=sync,
-            retry_failed=retry_failed,
-            force=force,
-            timeout=timeout,
-            interval=poll_interval,
-        )
+        with content_step(settings, "ocr", book) as stage:
+            processed = run_ocr(
+                load_book(data_dir, book),
+                data_dir,
+                selection=pages,
+                sync=sync,
+                retry_failed=retry_failed,
+                force=force,
+                timeout=timeout,
+                interval=poll_interval,
+            )
+            mark_step_failure(
+                stage,
+                sum(page.steps.get(TASK) == "failed" for page in processed),
+                "OCRError",
+            )
     except (
         BookConfigError,
         ManifestError,
@@ -233,9 +241,11 @@ def status(book: BookOption) -> None:
 def structure(book: BookOption) -> None:
     from lms.content.structure import StructureError, run_structure
 
-    data_dir = get_settings().lms_data_dir
+    settings = get_settings()
+    data_dir = settings.lms_data_dir
     try:
-        tree = run_structure(load_book(data_dir, book, require_pdf=False), data_dir)
+        with content_step(settings, "structure", book):
+            tree = run_structure(load_book(data_dir, book, require_pdf=False), data_dir)
     except (BookConfigError, PageRenderError, StructureError, llm.LLMError) as exc:
         _fail(exc)
     except OSError:
@@ -256,14 +266,21 @@ def kc(
 ) -> None:
     from lms.content.kc import KcError, run_kc
 
-    data_dir = get_settings().lms_data_dir
+    settings = get_settings()
+    data_dir = settings.lms_data_dir
     try:
-        processed = run_kc(
-            load_book(data_dir, book, require_pdf=False),
-            data_dir,
-            lesson_id=lesson,
-            sync=sync,
-        )
+        with content_step(settings, "kc", book) as stage:
+            processed = run_kc(
+                load_book(data_dir, book, require_pdf=False),
+                data_dir,
+                lesson_id=lesson,
+                sync=sync,
+            )
+            mark_step_failure(
+                stage,
+                sum(item.steps["kc"] == "failed" for item in processed.values()),
+                "KcError",
+            )
     except (
         BookConfigError,
         ManifestError,
@@ -301,15 +318,22 @@ def questions(
 ) -> None:
     from lms.content.questions import QuestionsError, run_questions
 
-    data_dir = get_settings().lms_data_dir
+    settings = get_settings()
+    data_dir = settings.lms_data_dir
     try:
-        processed = run_questions(
-            load_book(data_dir, book, require_pdf=False),
-            data_dir,
-            lesson_id=lesson,
-            sync=sync,
-            cross_check=cross_check,
-        )
+        with content_step(settings, "questions", book) as stage:
+            processed = run_questions(
+                load_book(data_dir, book, require_pdf=False),
+                data_dir,
+                lesson_id=lesson,
+                sync=sync,
+                cross_check=cross_check,
+            )
+            mark_step_failure(
+                stage,
+                sum(item.steps["questions"] == "failed" for item in processed.values()),
+                "QuestionsError",
+            )
     except (
         BookConfigError,
         ManifestError,

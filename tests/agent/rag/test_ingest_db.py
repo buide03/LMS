@@ -9,8 +9,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
+from typer.testing import CliRunner
 
 from evals.rag import rag_eval
+from lms.agent.rag import cli
 from lms.agent.rag.embed import EMBEDDING_DIM, FakeEmbedder
 from lms.agent.rag.ingest import ingest_lesson_pack, ingest_path
 from lms.agent.rag.models import RagChunk
@@ -33,11 +35,54 @@ from lms.content.schemas import (
     SolutionItem,
     WorkedExample,
 )
+from lms.core.models import AgentSpan, AgentTrace
+from lms.core.tracing import persistence
 
 pytestmark = pytest.mark.db
 
 TEST_COURSE_ID = 90023
 TEST_COURSE_DIR_ID = 90024
+
+
+def test_cli_trace_tracks_new_replaced_and_cached_chunks(
+    pg_connection,
+    revisions,
+    migrate_scratch,
+    monkeypatch,
+    tmp_path,
+):
+    migrate_scratch(
+        pg_connection,
+        *(step.module.upgrade for step in reversed(list(revisions.walk_revisions()))),
+    )
+    for module in (cli, persistence):
+        monkeypatch.setattr(module, "get_session", lambda: Session(pg_connection))
+    monkeypatch.setattr(persistence, "export_trace", lambda trace: None)
+    pack = tmp_path / "pack.json"
+    args = ["ingest", "--course", "7", "--pack", str(pack), "--fake-embedder"]
+    runner = CliRunner()
+    for lesson_pack in (_build_pack(), _build_pack(sec1_md="Nội dung mới.")):
+        pack.write_text(lesson_pack.model_dump_json(), encoding="utf-8")
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 0, (result.output, result.exception)
+    assert runner.invoke(cli.app, args).exit_code == 0
+    with Session(pg_connection) as db:
+        traces = db.scalars(select(AgentTrace).order_by(AgentTrace.started_at)).all()
+        assert len(traces) == 3 and all(
+            row.agent == "rag_ingest" and row.courseid == 7 and row.status == "ok"
+            for row in traces
+        )
+        spans = db.scalars(select(AgentSpan).order_by(AgentSpan.started_at)).all()
+        added, replaced, cached = (step.attrs for step in spans)
+        assert all(
+            step.name == "rag.ingest" and step.attrs["lessons"] == 1 for step in spans
+        )
+        assert added["inserted"] > 0 and added["updated"] == 0
+        assert (
+            replaced["inserted"] == replaced["deleted"] == 0
+            and replaced["updated"] == 1
+        )
+        assert cached["skipped"] == added["inserted"] and cached["embed_ms"] == 0
 
 
 @pytest.fixture

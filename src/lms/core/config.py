@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     trace_guard_fail_closed_threshold: int = Field(3, ge=0)
     trace_guard_fallback_multiplier: float = Field(2.0, gt=1, allow_inf_nan=False)
     trace_guard_fallback_min_increase: float = Field(0.05, gt=0, le=1)
+    trace_agent_error_rate: float = Field(0.2, ge=0, le=1)
+    trace_agent_min_runs: int = Field(5, ge=1)
+    trace_daily_cost_alert_usd: Decimal = Field(Decimal(0), ge=0, allow_inf_nan=False)
     lms_data_dir: Path = Path("data")
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = Field(

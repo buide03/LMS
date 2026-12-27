@@ -9,7 +9,6 @@ from hashlib import sha256
 from uuid import UUID
 
 from sqlalchemy import insert
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from lms.agent.guards.input_guard import redact_pii
@@ -23,8 +22,6 @@ from lms.agent.tutor.trace_payload import (
 )
 from lms.core.db import get_session
 from lms.core.models import (
-    AgentSpan,
-    AgentTrace,
     AgentTracePayload,
     ChatMessage,
     GuardEvent,
@@ -32,6 +29,7 @@ from lms.core.models import (
 )
 from lms.core.tracing import Trace, current_span
 from lms.core.tracing.otlp import ExportPayload, export_trace
+from lms.core.tracing.persistence import persist_trace
 
 logger = logging.getLogger(__name__)
 
@@ -273,54 +271,15 @@ class TurnAudit:
                         {"stage": step.name, "status": step.status, **step.attrs},
                     )
         tools = [row for row in self.rows if isinstance(row, ToolCallLog)]
-        statement = (
-            pg_insert(AgentTrace)
-            .values(
-                **trace.fields,
-                trace_id=trace.trace_id,
-                agent=trace.agent,
-                started_at=trace.started_at,
-                ended_at=trace.ended_at,
-                ttfb_ms=trace.ttfb_ms,
-                status=trace.status,
-                error_type=trace.error_type,
-                llm_rounds=trace.llm_rounds,
-                tool_calls=len(tools),
-                input_tokens=trace.input_tokens,
-                output_tokens=trace.output_tokens,
-                cache_read_tokens=trace.cache_read_tokens,
-                cost_usd_est=trace.cost_usd_est,
-                guard_flags=sorted(
-                    {row.rule for row in self.rows if isinstance(row, GuardEvent)}
-                ),
-                kc_codes=sorted(trace.kc_codes),
-                answer_seeking_blocked=trace.answer_seeking_blocked,
-                escalated=any(row.tool == "escalate_to_teacher" for row in tools),
-                truncated=trace.truncated,
-            )
-            .on_conflict_do_nothing(index_elements=[AgentTrace.trace_id])
-            .returning(AgentTrace.trace_id)
-        )
-        if session.scalar(statement) is None:
+        if not persist_trace(
+            session,
+            trace,
+            tool_calls=len(tools),
+            guard_flags=sorted(
+                {row.rule for row in self.rows if isinstance(row, GuardEvent)}
+            ),
+            escalated=any(row.tool == "escalate_to_teacher" for row in tools),
+        ):
             return False
-        if trace.spans:
-            session.execute(
-                insert(AgentSpan),
-                [
-                    {
-                        "span_id": step.span_id,
-                        "trace_id": trace.trace_id,
-                        "parent_span_id": step.parent_span_id,
-                        "name": step.name,
-                        "started_at": step.started_at,
-                        "duration_ms": step.duration_ms,
-                        "status": step.status,
-                        "error_type": step.error_type,
-                        "attrs": step.attrs,
-                        "attrs_dropped": step.attrs_dropped,
-                    }
-                    for step in trace.spans
-                ],
-            )
         self._persist_payloads(session)
         return True

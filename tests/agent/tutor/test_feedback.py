@@ -60,7 +60,6 @@ def client(monkeypatch):
 
 @pytest.fixture
 def feedback_db(pg_connection, revisions, migrate_scratch, monkeypatch):
-    assert revisions.get_current_head() == "20261227_02"
     assert revisions.get_revision("20261227_02").down_revision == "20261227_01"
     migrate_scratch(
         pg_connection,
@@ -68,7 +67,7 @@ def feedback_db(pg_connection, revisions, migrate_scratch, monkeypatch):
     )
     for module in (audit, feedback, cli):
         monkeypatch.setattr(module, "get_session", lambda: Session(pg_connection))
-    monkeypatch.setattr(otlp, "_tracer", lambda: None)
+    monkeypatch.setattr(otlp, "_tracer", lambda project: None)
     return pg_connection
 
 
@@ -187,7 +186,7 @@ def test_feedback_survives_phoenix_error_and_prunes_with_trace(
 ):
     trace_id = record_trace(started_at=datetime.now(UTC) - timedelta(days=6))
 
-    def offline():
+    def offline(project):
         raise OSError("OTLP unavailable")
 
     monkeypatch.setattr(otlp, "_tracer", offline)

@@ -203,6 +203,7 @@ def test_quiz_extract_endpoint_hmac_auth_and_error_mapping(
     app.include_router(quiz_import_router)
     app.dependency_overrides[get_settings] = lambda: Settings(
         aitutor_jwt_secret=SecretStr(secret),
+        trace_enabled=False,
     )
     client = TestClient(app)
 

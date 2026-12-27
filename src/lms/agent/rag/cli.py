@@ -11,7 +11,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from lms.agent.rag.embed import BgeM3Embedder, Embedder, EmbeddingError, FakeEmbedder
 from lms.agent.rag.ingest import IngestError, ingest_path
+from lms.core.config import get_settings
 from lms.core.db import get_session
+from lms.core.tracing import span
+from lms.core.tracing.persistence import traced_run
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -62,11 +65,26 @@ def ingest(
         typer.Option("--batch-size", min=1, help="Kích thước batch khi nhúng bge-m3."),
     ] = 32,
 ) -> None:
-    embedder: Embedder = (
-        FakeEmbedder() if fake_embedder else BgeM3Embedder(batch_size=batch_size)
-    )
     try:
-        with get_session() as session, session.begin():
+        with (
+            traced_run(get_settings(), "rag_ingest", courseid=course),
+            span(
+                "rag.ingest",
+                lessons=0,
+                inserted=0,
+                updated=0,
+                skipped=0,
+                deleted=0,
+                embed_ms=0,
+            ),
+            get_session() as session,
+            session.begin(),
+        ):
+            embedder: Embedder = (
+                FakeEmbedder()
+                if fake_embedder
+                else BgeM3Embedder(batch_size=batch_size)
+            )
             result = ingest_path(
                 session,
                 embedder,

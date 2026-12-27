@@ -49,6 +49,16 @@ _ATTRS = {
     "citation_check": "refs_proposed refs_valid refs_removed",
     "stream": "ttfb_ms deltas heartbeats client_disconnected",
     "memory.write": "type kc_code accepted reject_reason",
+    "teacher_upload.read_file": "",
+    "teacher_upload.decode_file": "",
+    "teacher_upload.extract_questions": "",
+    "teacher_upload.validate": "",
+    **dict.fromkeys(
+        ("content.ocr", "content.structure", "content.kc", "content.questions"),
+        "skipped_cached batch_errors",
+    ),
+    "content.batch": "requests succeeded errored skipped_cached custom_id_count",
+    "rag.ingest": "lessons inserted updated skipped deleted embed_ms",
     "analytics.acquire_lock": "step_no",
     "analytics.snapshot_data": "step_no",
     "analytics.validate_data_quality": "step_no",
@@ -145,6 +155,10 @@ class Trace:
         if self.ended_at is None:
             self.fields["duration_ms"] = elapsed_ms(self.started)
             self.ended_at = datetime.now(UTC)
+
+    def record_llm_round(self) -> None:
+        with self._lock:
+            self.llm_rounds += 1
 
     def fail(self, exc: BaseException, *, status: str = "error") -> None:
         self.status = status

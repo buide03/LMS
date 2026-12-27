@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select
@@ -14,6 +16,7 @@ from lms.agent.rag.chunking import ChunkSpec, chunk_lesson_pack, chunk_solution
 from lms.agent.rag.embed import Embedder
 from lms.agent.rag.models import RagChunk
 from lms.content.schemas import LessonPack, SolutionItem
+from lms.core.tracing import Span, current_span, elapsed_ms
 
 _SOLUTIONS_ADAPTER = TypeAdapter(list[SolutionItem])
 
@@ -58,6 +61,19 @@ def load_solutions(path: Path) -> list[SolutionItem]:
         raise IngestError(f"Tệp lời giải không hợp lệ ({path}): {exc}") from exc
 
 
+def _ingest_span() -> Span | None:
+    step = current_span()
+    return step if step and step.name == "rag.ingest" else None
+
+
+def _chunk_location(
+    lesson_id: str, source_type: str, question_id: str | None, meta: dict
+) -> tuple:
+    if question_id is not None:
+        return lesson_id, source_type, question_id
+    return lesson_id, source_type, meta.get("anchor"), meta.get("chunk_index")
+
+
 def ingest_chunks(
     session: Session,
     embedder: Embedder,
@@ -93,7 +109,8 @@ def ingest_chunks(
     ]
     unchanged = len(unique_chunks) - len(to_insert)
 
-    deleted = 0
+    step = _ingest_span()
+    deleted = updated = 0
     if to_delete:
         del_stmt = delete(RagChunk).where(
             RagChunk.courseid == course_id,
@@ -101,12 +118,40 @@ def ingest_chunks(
         )
         if scope_lesson_id is not None:
             del_stmt = del_stmt.where(RagChunk.lesson_id == scope_lesson_id)
-        del_result = session.execute(del_stmt)
-        deleted = int(del_result.rowcount or 0)
+        if step:
+            # Replacement is reported by location while storage remains hash-based.
+            removed = session.execute(
+                del_stmt.returning(
+                    RagChunk.lesson_id,
+                    RagChunk.source_type,
+                    RagChunk.question_id,
+                    RagChunk.meta,
+                )
+            ).all()
+            deleted = len(removed)
+            old_locations = Counter(_chunk_location(*row) for row in removed)
+            new_locations = Counter(
+                _chunk_location(
+                    chunk.lesson_id,
+                    chunk.source_type,
+                    chunk.question_id,
+                    chunk.metadata,
+                )
+                for chunk in to_insert
+            )
+            updated = sum((old_locations & new_locations).values())
+        else:
+            del_result = session.execute(del_stmt)
+            deleted = int(del_result.rowcount or 0)
 
     embed_calls = 0
     if to_insert:
-        vectors = embedder.embed([chunk.content_md for chunk in to_insert])
+        started = monotonic()
+        try:
+            vectors = embedder.embed([chunk.content_md for chunk in to_insert])
+        finally:
+            if step:
+                step.set(embed_ms=elapsed_ms(started))
         embed_calls = 1
         if len(vectors) != len(to_insert):
             raise IngestError(
@@ -129,6 +174,13 @@ def ingest_chunks(
             )
 
     session.flush()
+    if step:
+        step.set(
+            inserted=len(to_insert) - updated,
+            updated=updated,
+            deleted=deleted - updated,
+            skipped=unchanged,
+        )
     return IngestResult(
         course_id=course_id,
         total_chunks=len(unique_chunks),
@@ -251,6 +303,8 @@ def ingest_path(
 
     if pack_path.is_file():
         pack = load_lesson_pack(pack_path)
+        if step := _ingest_span():
+            step.set(lessons=1)
         solutions = _resolve_solutions_for_file(pack_path, pack, solutions_path)
         return ingest_lesson_pack(
             session,
@@ -264,6 +318,8 @@ def ingest_path(
     if pack_path.is_dir():
         pack_files = _discover_pack_files(pack_path)
         packs = [load_lesson_pack(file_path) for file_path in pack_files]
+        if step := _ingest_span():
+            step.set(lessons=len(packs))
         solutions = _resolve_solutions_for_dir(pack_path, solutions_path)
 
         question_to_lesson: dict[str, str] = {}

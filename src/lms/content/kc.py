@@ -28,6 +28,7 @@ from lms.content.manifest import (
 )
 from lms.content.pages import _lock_book, book_manifest_path
 from lms.content.schemas import BookTree, KcProposal, Lesson
+from lms.content.telemetry import BatchMetrics, cache_hit, content_batch
 from lms.core import llm
 from lms.core.config import Effort, get_settings
 
@@ -340,12 +341,14 @@ def _finish_batch(
     source: LessonInput | None,
     timeout: float,
     interval: float,
+    metrics: BatchMetrics,
 ) -> None:
     if not batch.results_saved:
         if source is not None and source.digest != batch.input_sha256:
             source = None
         cached = _cached(path.parent, source) if source is not None else None
         if source is not None and cached is not None:
+            metrics.skipped_cached = 1
             manifest.lessons[batch.lesson_id] = _publish(path.parent, source, cached)
         else:
             results = _poll_batch(batch.batch_id, timeout, interval)
@@ -360,8 +363,16 @@ def _finish_batch(
                         llm.parse_batch_result, results[batch.custom_id], KcProposal
                     ),
                 )
+                metrics.record(
+                    ok=manifest.lessons[batch.lesson_id].steps[STEP] == "done"
+                )
+            else:
+                result = results[batch.custom_id]
+                metrics.record(ok=result.status == "succeeded" and result.error is None)
         batch.results_saved = True
         write_manifest(path, manifest)
+    else:
+        metrics.skipped_cached = 1
     llm.batch_cleanup(batch.batch_id)
     manifest.kc_batch = None
     write_manifest(path, manifest)
@@ -413,15 +424,16 @@ def _run_lesson(
                 effort=effort,
                 ref=ref,
             )
-            batch = KcBatch(
-                batch_id=llm.batch_submit(TASK, [request]),
-                lesson_id=ref,
-                custom_id=custom_id,
-                input_sha256=source.digest,
-            )
-            manifest.kc_batch = batch
-            write_manifest(path, manifest)
-            _finish_batch(path, manifest, batch, source, timeout, interval)
+            with content_batch(1, 1) as metrics:
+                batch = KcBatch(
+                    batch_id=llm.batch_submit(TASK, [request]),
+                    lesson_id=ref,
+                    custom_id=custom_id,
+                    input_sha256=source.digest,
+                )
+                manifest.kc_batch = batch
+                write_manifest(path, manifest)
+                _finish_batch(path, manifest, batch, source, timeout, interval, metrics)
         if manifest.lessons[ref].steps[STEP] != "pending":
             return
 
@@ -452,7 +464,8 @@ def _resume_batch(
                 break
             if candidate and (proposal := _cached(path.parent, candidate)):
                 prior.update((kc.code, kc.name) for kc in proposal.kcs)
-    _finish_batch(path, manifest, batch, source, timeout, interval)
+    with content_batch(1, 1) as metrics:
+        _finish_batch(path, manifest, batch, source, timeout, interval, metrics)
     return source
 
 
@@ -523,6 +536,7 @@ def run_kc(
         ).hexdigest()
 
         resumed = manifest.kc_batch
+        resumed_source = None
         if resumed:
             resumed_source = _resume_batch(
                 path, manifest, resumed, lessons, book.grade, version, timeout, interval
@@ -558,6 +572,11 @@ def run_kc(
                 if selected:
                     previous = manifest.lessons.get(ref)
                     if proposal is not None:
+                        if (
+                            resumed_source is None
+                            or resumed_source.digest != source.digest
+                        ):
+                            cache_hit()
                         restored = _publish(work, source, proposal)
                         if previous != restored:
                             manifest.lessons[ref] = restored

@@ -318,7 +318,9 @@ def test_second_validation_failure_is_terminal_and_other_lessons_continue(
     assert records[ref(2)].steps == {"kc": "done"}
 
 
-def test_batch_order_prior_context_checkpoints_and_cache(workspace, api):
+def test_batch_order_prior_context_checkpoints_and_cache(
+    workspace, api, command_traces
+):
     _, work = workspace
     ocr_batch = {
         "batch_id": "synthetic-ocr",
@@ -357,6 +359,15 @@ def test_batch_order_prior_context_checkpoints_and_cache(workspace, api):
 
     result = run_cli()
     assert result.exit_code == 0, result.output
+    trace = command_traces[-1]
+    assert trace.agent == "content" and trace.fields["step"] == "kc"
+    assert trace.fields["book"] == BOOK and trace.status == "ok"
+    assert [item.name for item in trace.spans] == [
+        "content.kc",
+        "content.batch",
+        "content.batch",
+    ]
+    assert all(item.attrs["succeeded"] == 1 for item in trace.spans[1:])
     assert manifest(work).kc_batch is None
     assert manifest(work).batch.model_dump() == ocr_batch
     assert list(manifest(work).lessons) == [ref(1), ref(2)]
@@ -384,6 +395,7 @@ def test_batch_order_prior_context_checkpoints_and_cache(workspace, api):
     output(work, 2).unlink()
     result = run_cli("--lesson", ref(2), "--sync")
     assert result.exit_code == 0, result.output
+    assert command_traces[-1].spans[0].attrs["skipped_cached"] == 1
     assert output(work, 2).read_bytes() == initial
     assert api.batch_submit.call_count == 2
     api.parse.assert_not_called()
@@ -496,13 +508,15 @@ def test_changed_input_discards_old_batch_and_uses_new_result(workspace, api):
         run_one(root)
     source = work / "lessons" / ref(1) / "lesson.md"
     source.write_text(LESSON_MD + "\nĐã sửa.", encoding="utf-8")
+    stale = llm.BatchItemResult("expired")
+    fresh = llm.BatchItemResult("succeeded")
     api.batch_results.side_effect = lambda batch_id: {
-        manifest(work).kc_batch.custom_id: batch_id
+        manifest(work).kc_batch.custom_id: stale if batch_id == "stale" else fresh
     }
     api.parse_batch_result.return_value = proposal(1)
 
     assert run_one(root)[ref(1)].steps == {"kc": "done"}
-    api.parse_batch_result.assert_called_once_with("fresh", KcProposal)
+    api.parse_batch_result.assert_called_once_with(fresh, KcProposal)
     assert "Đã sửa." in user_data(
         api.batch_submit.call_args.args[1][0].messages, "lesson"
     )

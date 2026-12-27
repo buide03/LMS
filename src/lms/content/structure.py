@@ -16,6 +16,7 @@ from lms.content.manifest import write_atomic
 from lms.content.ocr import OCRArtifact
 from lms.content.pages import _lock_book
 from lms.content.schemas import Block, BookTree, Chapter, Lesson, Section, Strand
+from lms.content.telemetry import cache_hit
 from lms.core import llm
 
 BoundaryKind = Literal[
@@ -584,6 +585,8 @@ def _resolve(
         claimed.add(slot)
     if not cached:
         _json_write(path, result.model_dump())
+    else:
+        cache_hit()
     return decisions
 
 

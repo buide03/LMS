@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent.tutor.audit import TurnAudit
 from lms.content.teacher_upload import (
     CourseKcOption,
     TeacherUploadError,
@@ -18,6 +19,7 @@ from lms.content.teacher_upload import (
 )
 from lms.core.config import Settings, get_settings
 from lms.core.llm.errors import LLMError, LLMRefusal
+from lms.core.tracing import sample_trace, span, trace_context
 
 router = APIRouter()
 _SIGNATURE_CONTEXT = b"aitutor:quiz_extract:v1\n"
@@ -49,13 +51,17 @@ def verify_signature(body: bytes, signature: str, secret: str) -> bool:
     return hmac.compare_digest(sign_payload(body, secret), signature)
 
 
-def _run_extract(payload: QuizExtractRequest) -> dict:
+def _run_extract(payload: QuizExtractRequest, audit: TurnAudit) -> dict:
     raw_bytes: bytes | None = None
     if payload.file_b64:
-        try:
-            raw_bytes = b64decode(payload.file_b64, validate=True)
-        except binascii.Error as exc:
-            raise TeacherUploadError("Dữ liệu tệp tải lên bị lỗi mã hoá.") from exc
+        with span("teacher_upload.decode_file"):
+            try:
+                raw_bytes = b64decode(payload.file_b64, validate=True)
+            except binascii.Error as exc:
+                raise TeacherUploadError("Dữ liệu tệp tải lên bị lỗi mã hoá.") from exc
+
+    def capture(text: str) -> None:
+        audit.payload("prompt", {"text": text})
 
     draft = extract_quiz_draft(
         filename=payload.filename,
@@ -64,6 +70,7 @@ def _run_extract(payload: QuizExtractRequest) -> dict:
         teacher_note=payload.teacher_note,
         course_kcs=payload.course_kcs,
         ref=f"quiz_upload:course:{payload.courseid}",
+        capture_text=capture if audit.capture_content else None,
     )
     return {
         "courseid": payload.courseid,
@@ -77,6 +84,29 @@ async def quiz_extract(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
     signature: Annotated[str, Header(alias="X-AITutor-Signature")] = "",
+) -> dict:
+    with trace_context():
+        trace = sample_trace(
+            "teacher_upload",
+            enabled=settings.trace_enabled,
+            sample_rate=settings.trace_sample_rate,
+        )
+        audit = TurnAudit(
+            None, "", trace, capture_content=settings.trace_capture_content
+        )
+        try:
+            return await _authenticated_extract(request, settings, signature, audit)
+        except BaseException as exc:
+            if trace and trace.status == "ok":
+                trace.fail(exc)
+            raise
+        finally:
+            if trace:
+                await run_in_threadpool(audit.persist)
+
+
+async def _authenticated_extract(
+    request: Request, settings: Settings, signature: str, audit: TurnAudit
 ) -> dict:
     secret = settings.aitutor_jwt_secret
     if not secret or not signature:
@@ -102,16 +132,25 @@ async def quiz_extract(
     if abs(int(now.timestamp()) - payload.timestamp) > _MAX_CLOCK_SKEW_S:
         raise HTTPException(401, "Yêu cầu trích xuất đề đã hết hạn.")
 
+    trace = audit.trace
+    if trace:
+        trace.fields.update(courseid=payload.courseid, userid=payload.userid)
     try:
-        return await run_in_threadpool(_run_extract, payload)
+        return await run_in_threadpool(_run_extract, payload, audit)
     except TeacherUploadError as exc:
+        if trace:
+            trace.fail(exc)
         raise HTTPException(400, str(exc)) from None
-    except LLMRefusal:
+    except LLMRefusal as exc:
+        if trace:
+            trace.fail(exc, status="refused")
         raise HTTPException(
             422,
             "AI từ chối xử lý nội dung này vì lý do an toàn. Hãy kiểm tra lại tệp đề bài.",
         ) from None
-    except LLMError:
+    except LLMError as exc:
+        if trace:
+            trace.fail(exc)
         raise HTTPException(
             502,
             "Dịch vụ AI tạm thời bận hoặc quá thời gian xử lý. Vui lòng thử lại sau ít phút.",

@@ -137,6 +137,12 @@ def _call_span(resolved: ResolvedRequest, provider: ProviderName):
     trace = tracing.current_trace()
     if trace and task in ("tutor_chat", "tutor_explain"):
         trace.fields.update(provider=provider, model=resolved.model)
+    if trace and trace.agent in ("content", "teacher_upload"):
+        trace.record_llm_round()
+        if trace.agent == "content":
+            # Content steps aggregate calls rather than collecting per-item spans.
+            yield None
+            return
     with tracing.span(
         "llm.call",
         task=task,
@@ -392,12 +398,16 @@ def batch_results(batch_id: str) -> dict[str, BatchItemResult]:
         else:
             raise LLMBatchError(f"Incomplete results for LLM batch {batch_id}")
     rows = []
+    trace_id = tracing.current_trace_id()
     for custom_id, item in results.items():
         outcome = item.response
         if item.error is not None:
             outcome = item.error.usage_metadata
         if outcome is not None:
-            rows.append(usage.usage_values(task, outcome, refs[custom_id], batch_id))
+            values = usage.usage_values(task, outcome, refs[custom_id], batch_id)
+            if trace_id is not None:
+                values["trace_id"] = trace_id
+            rows.append(values)
     usage.record_batch_usage(rows)
     return results
 

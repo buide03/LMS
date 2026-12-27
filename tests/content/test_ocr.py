@@ -131,7 +131,9 @@ def test_paired_ocr_uses_image_and_document_instructions(
     assert isinstance(request["messages"][0].parts[1], llm.ImagePart)
 
 
-def test_batch_matches_shuffled_results_and_retries_only_failure(checkpoint, api):
+def test_batch_matches_shuffled_results_and_retries_only_failure(
+    checkpoint, api, command_traces
+):
     previous = manifest_at(checkpoint)
 
     def submit(task, requests):
@@ -190,10 +192,28 @@ def test_batch_matches_shuffled_results_and_retries_only_failure(checkpoint, api
 
     result = run(checkpoint, "--pages", "1-2,3,1")
     assert result.exit_code == 0, result.exception
+    trace = command_traces[-1]
+    assert trace.agent == "content"
+    assert trace.fields["book"] == previous.book_id and trace.fields["step"] == "ocr"
+    assert trace.status == "error" and trace.error_type == "OCRError"
+    step, batch = trace.spans
+    assert step.name == "content.ocr" and step.attrs["batch_errors"] == 1
+    assert batch.name == "content.batch" and batch.status == "error"
+    assert batch.parent_span_id == step.span_id
+    assert batch.attrs == {
+        "requests": 3,
+        "succeeded": 2,
+        "errored": 1,
+        "skipped_cached": 0,
+        "custom_id_count": 3,
+    }
     assert manifest_at(checkpoint).batch is None
     api.batch_cleanup.assert_called_once_with("batch_test")
 
     assert run(checkpoint).exit_code == 0
+    assert command_traces[-1].trace_id != trace.trace_id
+    assert [item.name for item in command_traces[-1].spans] == ["content.ocr"]
+    assert command_traces[-1].spans[0].attrs["skipped_cached"] == 2
     api.batch_submit.assert_called_once()
     api.parse.assert_not_called()
 

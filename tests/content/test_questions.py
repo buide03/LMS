@@ -394,7 +394,9 @@ def test_sync_matches_answer_key_and_keeps_book_solution(workspace, api):
     assert not api.mock_calls
 
 
-def test_default_batches_all_lessons_and_uses_chapter_kcs(workspace, api):
+def test_default_batches_all_lessons_and_uses_chapter_kcs(
+    workspace, api, command_traces
+):
     _, work = workspace
     result = invoke()
     assert result.exit_code == 0, (result.output, result.exception)
@@ -408,6 +410,17 @@ def test_default_batches_all_lessons_and_uses_chapter_kcs(workspace, api):
     )
     assert f"{ACTIVITY} | type [] | answer_source [] | cảnh báo 0" in result.output
     extract, solve = api.batch_submit.call_args_list
+    trace = command_traces[-1]
+    assert trace.agent == "content" and trace.fields["step"] == "questions"
+    assert trace.fields["book"] == work.name and trace.status == "ok"
+    step, extract_span, solve_span = trace.spans
+    assert step.name == "content.questions" and step.attrs["skipped_cached"] == 0
+    assert [
+        (item.name, item.attrs["succeeded"]) for item in (extract_span, solve_span)
+    ] == [
+        ("content.batch", 5),
+        ("content.batch", 6),
+    ]
     assert extract.args[0] == "question_extract" and solve.args[0] == "question_solve"
     extracts = {request.ref: request for request in extract.args[1]}
     assert set(extracts) == {LESSON, OTHER, PRACTICE, REVIEW, FOREIGN}

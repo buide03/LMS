@@ -3,9 +3,11 @@
 import asyncio
 import json
 import re
+import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -15,7 +17,7 @@ from sqlalchemy import delete, distinct, func, or_, select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from lms.agent import guard_monitor
+from lms.agent import agent_monitor, guard_monitor
 from lms.agent.analytics.domain import Deferred, GateError
 from lms.agent.analytics.pipeline import postgres_lock
 from lms.agent.tutor.feedback import feedback_days
@@ -170,6 +172,8 @@ def show(trace_id: UUID, with_chat: bool = False, with_payload: bool = False) ->
             f"cache_read_tokens={turn.cache_read_tokens} cost_usd_est={turn.cost_usd_est} "
             f"truncated={turn.truncated}"
         )
+        if turn.fields:
+            typer.echo(json.dumps(turn.fields, ensure_ascii=False, sort_keys=True))
         _waterfall(turn, steps)
         for model in (GuardEvent, ToolCallLog):
             typer.echo(model.__tablename__)
@@ -292,6 +296,47 @@ def guard_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None
 
 
 @traces.command()
+def agents_report(
+    days: Annotated[int, typer.Option(min=1, max=365)] = 7,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Hiển thị sức khoẻ và chi phí theo agent và ngày tại Việt Nam."""
+    with _session() as session:
+        rows = agent_monitor.agent_days(session, _clock(), days)
+    if json_output:
+        typer.echo(
+            json.dumps(
+                [
+                    dict(
+                        asdict(row),
+                        day=row.day.isoformat(),
+                        cost_usd=format(row.cost_usd, "f"),
+                        error_rate=row.error_rate,
+                    )
+                    for row in rows
+                ],
+                ensure_ascii=False,
+            )
+        )
+        return
+    labels = [f"{row.agent} {row.task}" if row.task else row.agent for row in rows]
+    width = max(5, max(map(len, labels), default=0))
+    typer.echo(
+        f"{'Ngày':10}  {'Agent':{width}}  {'Lượt':>5}  {'% lỗi':>6}  "
+        " p50 ms   p95 ms   Vòng  Token vào  Token ra          USD  Từ chối  Cắt cụt"
+    )
+    for label, row in zip(labels, rows, strict=True):
+        rate = f"{row.error_rate:.1%}" if row.error_rate is not None else "—"
+        p50 = f"{row.p50_ms:.1f}" if row.p50_ms is not None else "—"
+        p95 = f"{row.p95_ms:.1f}" if row.p95_ms is not None else "—"
+        typer.echo(
+            f"{row.day}  {label:{width}}  {row.runs:5}  {rate:>6}  "
+            f"{p50:>7}  {p95:>7}  {row.llm_rounds:5}  {row.input_tokens:9}  "
+            f"{row.output_tokens:8}  {row.cost_usd:11.9f}  {row.refusals:7}  {row.truncations:7}"
+        )
+
+
+@traces.command()
 def judge_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None:
     """Hiển thị điểm đánh giá của Trợ giảng AI theo ngày tại Việt Nam."""
     now = _clock()
@@ -352,4 +397,6 @@ def guard_alerts(send: bool = False, deliver: bool = False) -> None:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     app()

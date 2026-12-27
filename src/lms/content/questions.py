@@ -7,7 +7,7 @@ from base64 import b64encode
 from collections import Counter
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, partial
 from hashlib import sha1, sha256
 from html import escape
@@ -60,6 +60,7 @@ from lms.content.schemas import (
     check_choices,
     check_question_answer,
 )
+from lms.content.telemetry import BatchMetrics, cache_hit, content_batch
 from lms.core import llm
 from lms.core.config import Effort, get_settings
 
@@ -873,7 +874,7 @@ def _save_result(path: Path, result: SavedResult) -> None:
     write_atomic(path, (result.model_dump_json() + "\n").encode())
 
 
-def _record(path: Path, attempt: Literal[1, 2], parse: Callable[[], BaseModel]) -> None:
+def _record(path: Path, attempt: Literal[1, 2], parse: Callable[[], BaseModel]) -> bool:
     try:
         output = parse()
     except (llm.LLMParseError, ValidationError):
@@ -892,6 +893,7 @@ def _record(path: Path, attempt: Literal[1, 2], parse: Callable[[], BaseModel]) 
             attempt=attempt, output=repair_latex_escapes(output.model_dump(mode="json"))
         )
     _save_result(path, result)
+    return result.output is not None
 
 
 @dataclass
@@ -900,11 +902,18 @@ class Checkpoint:
     manifest: Manifest
     timeout: float
     interval: float
+    fresh_results: set[Path] = field(default_factory=set, init=False)
 
     def finish_batch(self) -> None:
         batch = self.manifest.questions_batch
         if batch is None:
             return
+        with content_batch(
+            len(batch.items), len({item.custom_id for item in batch.items})
+        ) as metrics:
+            self._finish_batch(batch, metrics)
+
+    def _finish_batch(self, batch: QuestionsBatch, metrics: BatchMetrics) -> None:
         if not batch.results_saved:
             deadline = monotonic() + self.timeout
             while True:
@@ -928,14 +937,24 @@ class Checkpoint:
             for item in batch.items:
                 path = _cache_path(self.path.parent, batch.task, item.input_sha256)
                 if (saved := _read_result(path)) and saved.attempt >= item.attempt:
+                    metrics.skipped_cached += 1
+                    self.fresh_results.add(path)
                     continue
-                _record(
+                ok = _record(
                     path,
                     item.attempt,
                     partial(llm.parse_batch_result, results[item.custom_id], model),
                 )
+                self.fresh_results.add(path)
+                metrics.record(ok=ok)
             batch.results_saved = True
             write_manifest(self.path, self.manifest)
+        else:
+            metrics.skipped_cached = len(batch.items)
+            self.fresh_results.update(
+                _cache_path(self.path.parent, batch.task, item.input_sha256)
+                for item in batch.items
+            )
         llm.batch_cleanup(batch.batch_id)
         self.manifest.questions_batch = None
         write_manifest(self.path, self.manifest)
@@ -962,6 +981,7 @@ class Checkpoint:
         while pending:
             requests = []
             entries = []
+            skipped_cached = 0
             for ref, job in list(pending.items()):
                 digest = digests[ref]
                 path = _cache_path(self.path.parent, task.name, digest)
@@ -984,6 +1004,9 @@ class Checkpoint:
                             )
                             retryable = True
                         else:
+                            if path not in self.fresh_results:
+                                cache_hit()
+                                skipped_cached += 1
                             outputs[ref] = output
                             pending.pop(ref)
                             continue
@@ -1017,6 +1040,7 @@ class Checkpoint:
                             ref=ref,
                         ),
                     )
+                    self.fresh_results.add(path)
                 else:
                     custom_id = f"{task.name}_{sha1(ref.encode(), usedforsecurity=False).hexdigest()[:16]}"
                     requests.append(
@@ -1035,12 +1059,18 @@ class Checkpoint:
                         )
                     )
             if requests:
-                batch_id = llm.batch_submit(task.name, requests)
-                self.manifest.questions_batch = QuestionsBatch(
-                    batch_id=batch_id, task=task.name, items=entries
-                )
-                write_manifest(self.path, self.manifest)
-                self.finish_batch()
+                with content_batch(
+                    len(requests),
+                    len({item.custom_id for item in requests}),
+                    skipped_cached=skipped_cached,
+                ) as metrics:
+                    batch_id = llm.batch_submit(task.name, requests)
+                    batch = QuestionsBatch(
+                        batch_id=batch_id, task=task.name, items=entries
+                    )
+                    self.manifest.questions_batch = batch
+                    write_manifest(self.path, self.manifest)
+                    self._finish_batch(batch, metrics)
         return outputs, errors
 
 
