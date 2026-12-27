@@ -2,7 +2,7 @@
 
 import json
 import re
-from unicodedata import normalize
+from unicodedata import category, normalize
 from xml.sax.saxutils import escape
 
 from lms.agent.guards.input_guard import MAX_MESSAGE_LENGTH
@@ -25,6 +25,21 @@ _SECTION_REFERENCE = re.compile(
     r"\b(?:(?:phần|mục|đoạn|ví\s+dụ|công\s+thức|bảng)\s+này|phần\s+trên|ở\s+đây)\b",
     re.IGNORECASE,
 )
+
+
+def _normalize_notice_text(text: str) -> str:
+    folded = normalize("NFC", text.casefold())
+    without_punctuation = "".join(
+        " " if category(char).startswith("P") else char for char in folded
+    )
+    return " ".join(without_punctuation.split())
+
+
+def has_no_reading_source_notice(text: str) -> bool:
+    """Match the notice as a complete phrase in a reading reply."""
+    notice = _normalize_notice_text(NO_READING_SOURCE)
+    answer = _normalize_notice_text(text)
+    return f" {notice} " in f" {answer} "
 
 
 def points_to_section(message: str) -> bool:
