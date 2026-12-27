@@ -1,6 +1,6 @@
 """Summarize persisted runs and LLM usage by Vietnam calendar day."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -52,6 +52,16 @@ class AgentDay:
     @property
     def is_eval(self) -> bool:
         return _AGENT_ENVIRONMENTS.get(self.agent) == "eval"
+
+    def to_json(self) -> dict:
+        """Serialize the daily row for both the CLI and the admin monitor."""
+        return dict(
+            asdict(self),
+            day=self.day.isoformat(),
+            cost_usd=format(self.cost_usd, "f"),
+            error_rate=self.error_rate,
+            is_eval=self.is_eval,
+        )
 
 
 # Tutor rejects requests with HTTP 503 while warming up.

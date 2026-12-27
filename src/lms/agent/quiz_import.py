@@ -1,8 +1,6 @@
 """Authenticated internal endpoint for teacher-uploaded worksheet/exam extraction."""
 
 import binascii
-import hmac
-import re
 from base64 import b64decode
 from datetime import UTC, datetime
 from typing import Annotated
@@ -11,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from lms.agent import signing
 from lms.agent.tutor.audit import TurnAudit
 from lms.content.teacher_upload import (
     CourseKcOption,
@@ -22,9 +21,7 @@ from lms.core.llm.errors import LLMError, LLMRefusal
 from lms.core.tracing import sample_trace, span, trace_context
 
 router = APIRouter()
-_SIGNATURE_CONTEXT = b"aitutor:quiz_extract:v1\n"
 _MAX_BODY = 24 * 1024 * 1024
-_MAX_CLOCK_SKEW_S = 300
 
 
 class QuizExtractRequest(BaseModel):
@@ -42,13 +39,12 @@ class QuizExtractRequest(BaseModel):
 
 def sign_payload(body: bytes, secret: str) -> str:
     """Return the hex HMAC-SHA256 signature for a quiz extraction request body."""
-    return hmac.digest(secret.encode(), _SIGNATURE_CONTEXT + body, "sha256").hex()
+    return signing.sign_payload(body, secret, signing.QUIZ_EXTRACT)
 
 
 def verify_signature(body: bytes, signature: str, secret: str) -> bool:
-    if not re.fullmatch(r"[0-9a-f]{64}", signature):
-        return False
-    return hmac.compare_digest(sign_payload(body, secret), signature)
+    """Verify the signature for quiz extraction."""
+    return signing.verify_signature(body, signature, secret, signing.QUIZ_EXTRACT)
 
 
 def _run_extract(payload: QuizExtractRequest, audit: TurnAudit) -> dict:
@@ -129,7 +125,7 @@ async def _authenticated_extract(
         ) from None
 
     now = datetime.now(UTC)
-    if abs(int(now.timestamp()) - payload.timestamp) > _MAX_CLOCK_SKEW_S:
+    if not signing.timestamp_is_current(payload.timestamp, now):
         raise HTTPException(401, "Yêu cầu trích xuất đề đã hết hạn.")
 
     trace = audit.trace

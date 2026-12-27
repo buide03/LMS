@@ -13,15 +13,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
-from lms.agent import cli, guard_monitor, quiz_import
+from lms.agent import cli, guard_monitor, monitor_api, quiz_import, signing
+from lms.agent.analytics.domain import VIETNAM, midnight
 from lms.agent.analytics.models import AnalyticsRun, NotificationOutbox
+from lms.agent.notify import outbox
 from lms.agent.tutor import audit
 from lms.content.telemetry import content_batch, content_step
 from lms.core import llm, tracing
 from lms.core.config import Settings, get_settings
 from lms.core.llm import router, usage
 from lms.core.llm.errors import FailureUsage
-from lms.core.models import AgentSpan, AgentTrace, AgentTracePayload, LLMUsage
+from lms.core.models import (
+    AgentSpan,
+    AgentTrace,
+    AgentTracePayload,
+    LLMUsage,
+    TutorFeedback,
+    TutorJudgeScore,
+)
 from lms.core.tracing import persistence
 
 pytestmark = pytest.mark.db
@@ -67,6 +76,162 @@ def add_usage(db, created_at, cost, *, trace_id=None, task="ocr", stop="end_turn
             stop_reason=stop,
         )
     )
+
+
+def test_monitor_summary_aggregates_and_only_exposes_approved_fields(
+    monitor_db, monkeypatch
+):
+    secret = "monitor-fixture-secret"
+    recipient = "student@example.invalid"
+    private = "Private Student Name and chat transcript"
+    userid = 87312159
+    settings = Settings(
+        _env_file=None, aitutor_jwt_secret=secret, analytics_admin_email=recipient
+    )
+    now = NOW
+    day = now.astimezone(VIETNAM).date()
+    start = midnight(day)
+    previous = start - timedelta(minutes=1)
+    monkeypatch.setattr(monitor_api, "datetime", SimpleNamespace(now=lambda _: now))
+    monkeypatch.setattr(monitor_api, "get_session", lambda: Session(monitor_db))
+    monkeypatch.setattr(cli, "_clock", lambda: now)
+    with Session(monitor_db) as db, db.begin():
+        tutor = add_run(
+            db, "tutor", start, duration=400, status="blocked", userid=userid
+        )
+        other = add_run(db, "tutor", previous, userid=userid)
+        add_run(db, "tutor_eval", start, status="error")
+        add_usage(db, start, "0.07", trace_id=tutor.trace_id)
+        db.add(
+            TutorJudgeScore(
+                trace_id=tutor.trace_id,
+                score_1_5=4,
+                passed=True,
+                leaks_answer=False,
+                protected=True,
+                reason=private,
+                judge_provider="fixture",
+                judge_model="fixture",
+                created_at=start,
+            )
+        )
+        db.add_all(
+            [
+                TutorFeedback(
+                    trace_id=tutor.trace_id,
+                    userid=userid,
+                    rating="up",
+                    comment=private,
+                    created_at=start,
+                    updated_at=start,
+                ),
+                TutorFeedback(
+                    trace_id=other.trace_id,
+                    userid=userid,
+                    rating="down",
+                    comment=private,
+                    created_at=start,
+                    updated_at=start,
+                ),
+            ]
+        )
+        for index in range(22):
+            queued = start + (now - start) * index / 22
+            alert = guard_monitor.GuardAlert(
+                day, f"escalation:{userid + index}", recipient, private
+            )
+            guard_monitor.enqueue_alerts(db, settings, [alert], queued)
+        older = guard_monitor.GuardAlert(
+            day - timedelta(days=1), "llm_daily_cost", recipient, private
+        )
+        guard_monitor.enqueue_alerts(db, settings, [older], previous)
+        old_row = db.scalar(
+            select(NotificationOutbox).where(NotificationOutbox.alert_key == older.key)
+        )
+        # Retried historical mail keeps its originating run time when created_at is absent.
+        old_row.created_at = None
+        old_row.next_attempt_at = now + timedelta(minutes=15)
+        other_run = AnalyticsRun(
+            id=uuid4(),
+            courseid=123,
+            run_date=day,
+            run_type="weekly",
+            mode="live",
+            days=7,
+            status="completed",
+            started_at=now,
+        )
+        db.add(other_run)
+        db.flush()
+        outbox.enqueue(
+            db,
+            other_run.id,
+            [{"teacher_id": userid, "to": recipient, "subject": private}],
+            now,
+        )
+
+    app = FastAPI()
+    app.include_router(monitor_api.router)
+    app.dependency_overrides[get_settings] = lambda: settings
+    raw = json.dumps({"timestamp": int(now.timestamp()), "days": 7}).encode()
+    response = TestClient(app).post(
+        "/agent-monitor/summary",
+        content=raw,
+        headers={
+            "X-AITutor-Signature": signing.sign_payload(
+                raw, secret, signing.MONITOR_SUMMARY
+            )
+        },
+    )
+    assert response.status_code == 200
+    summary = response.json()
+    assert set(summary) == {
+        "agents",
+        "alerts",
+        "alerts_today",
+        "tutor_quality",
+        "guard",
+        "generated_at",
+    }
+    report = CliRunner().invoke(
+        cli.app, ["trace", "agents-report", "--days", "7", "--json"]
+    )
+    assert report.exit_code == 0, (report.output, report.exception)
+    assert summary["agents"] == json.loads(report.output)
+    assert any(
+        row["agent"] == "tutor_eval" and row["is_eval"] for row in summary["agents"]
+    )
+    assert summary["tutor_quality"] == [
+        {"day": day.isoformat(), "pass_rate": 1.0, "samples": 1, "up": 1, "down": 0},
+        {
+            "day": previous.astimezone(VIETNAM).date().isoformat(),
+            "pass_rate": None,
+            "samples": 0,
+            "up": 0,
+            "down": 1,
+        },
+    ]
+    assert summary["guard"][0]["turns"] == 1
+    assert summary["alerts_today"] == 22
+    alerts = summary["alerts"]
+    assert len(alerts) == 20
+    for alert in alerts:
+        assert set(alert) == {"type", "title", "status", "created_at"}
+        assert alert["type"] == "escalation"
+        assert alert["status"] == "queued"
+    dates = [datetime.fromisoformat(alert["created_at"]) for alert in alerts]
+    assert dates == sorted(dates, reverse=True)
+    assert dates[-1] == start + (now - start) * 2 / 22
+    for sensitive in (
+        recipient,
+        private,
+        str(userid),
+        "userid",
+        "courseid",
+        "trace_id",
+        "teacher_id",
+    ):
+        assert sensitive not in response.text
 
 
 def test_agents_report_uses_vietnam_day_usage_and_percentiles(monitor_db):

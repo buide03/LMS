@@ -247,6 +247,34 @@ Mở `http://127.0.0.1:6006`, gửi một lượt Tutor và xem project `lms-tut
   - Judge online cảnh báo khi tỉ lệ đạt thấp hơn `TRACE_JUDGE_MIN_PASS_RATE` (mặc định `0.8`) trong ba ngày Việt Nam liên tiếp. Mỗi ngày phải có ít nhất `TRACE_JUDGE_MIN_SAMPLES` mẫu (mặc định `5`). Ngày thiếu mẫu làm đứt chuỗi. Lệnh xét chuỗi kết thúc hôm nay và hôm qua để tính cả điểm ghi qua nửa đêm. Email chỉ xếp một lần cho mỗi ngày kết thúc chuỗi.
   - Nếu phát hiện `leaks_answer=true` trên lượt được bảo vệ, lần chạy `guard-alerts` tiếp theo trong ngày phát hiện sẽ xếp một email riêng. Cảnh báo này áp dụng ngay từ mẫu đầu tiên và chỉ xếp một lần mỗi ngày. Email judge chỉ ghi số liệu.
 
+#### Monitor quản trị Moodle
+
+Quản trị viên site mở **Quản trị hệ thống → Plugin → Plugin cục bộ → Giám sát agent**
+(`/local/aitutor/monitor.php`). Moodle kiểm tra `require_admin()` và `is_siteadmin()`
+trước khi đọc cache hay gọi agent. Trang mặc định hiển thị 7 ngày, có lựa chọn
+1 và 30 ngày. Các ngày báo cáo tính theo giờ Việt Nam.
+
+Máy chủ Moodle gọi `POST /agent-monitor/summary` qua URL agent nội bộ. Body JSON
+có `timestamp` (Unix giây) và `days` (số nguyên 1–30). Header `X-AITutor-Signature`
+chứa HMAC-SHA256 dạng hex trên tiền tố `aitutor:agent_monitor_summary:v1\n` rồi đến
+các byte của body. Khoá dùng chung là `AITUTOR_JWT_SECRET`. Chữ ký sai, thiếu hoặc
+timestamp lệch quá 300 giây trả 401. Khoá chưa cấu hình trả 503.
+
+- `agents` dùng cùng dữ liệu JSON với `agents-report`, gồm `is_eval`. Bảng nhóm
+  theo ngày và đánh dấu hàng eval. Các thẻ hôm nay cộng tất cả các hàng của ngày,
+  gồm eval và chi phí từ các lời gọi chưa gắn trace.
+- `tutor_quality` gộp tỉ lệ đạt, số mẫu judge và 👍/👎 theo ngày. `guard` chứa
+  các chỉ số theo ngày của `guard-report`. `generated_at` là thời điểm lập báo cáo.
+- `alerts` liệt kê tối đa 20 cảnh báo `guard_alerts` gần nhất trên mọi ngày, chỉ
+  gồm loại, tiêu đề chuẩn, trạng thái và thời điểm. `alerts_today` đếm mọi cảnh
+  báo tạo hôm nay. Thời điểm tạo không đổi khi gửi lại. Với bản ghi có trước
+  migration, thời điểm bắt đầu lần chạy cảnh báo là mốc thay thế. Báo cáo chỉ
+  dùng số liệu tổng hợp và tiêu đề cảnh báo định sẵn.
+
+Moodle lưu phản hồi thành công trong MUC 60 giây theo URL agent và khoảng ngày.
+Khi agent gián đoạn, Moodle dùng thông báo ngắn. Nút **Mở Phoenix** xuất hiện
+khi cài đặt `phoenix_url` có URL HTTP(S).
+
 ### 9.5 Cảnh báo sức khoẻ agent
 
 Cùng lệnh `guard-alerts` kiểm tra các tín hiệu dưới đây theo ngày hiện tại tại Việt Nam. Email quản trị dùng chung outbox, chỉ ghi số liệu và mã kỹ thuật.

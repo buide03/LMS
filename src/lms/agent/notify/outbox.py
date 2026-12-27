@@ -50,6 +50,7 @@ def enqueue(
                 channel="email",
                 alert_key=alert_key,
                 payload=payload,
+                created_at=now,
                 next_attempt_at=now,
             )
             .on_conflict_do_nothing()

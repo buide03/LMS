@@ -1,0 +1,156 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_aitutor/monitor
+
+    Site administrator dashboard with a period filter and daily aggregate metrics.
+
+    Example context (json):
+    {
+        "options": [{"url": "/local/aitutor/monitor.php?days=7", "label": "7 ngày", "selected": true}],
+        "available": true,
+        "runs": 14,
+        "rate": "7.1%",
+        "cost": "0.1520",
+        "alertstoday": 1,
+        "hasagents": true,
+        "agentgroups": [{"day": "2026-12-27", "rows": [
+            {"agent": "tutor", "runs": 14, "rate": "7.1%", "p95": "450.0", "cost": "0.1520", "blocked": 2, "refusals": 0}
+        ]}],
+        "hasquality": true,
+        "quality": [{"day": "2026-12-27", "rate": "100.0%", "samples": 3, "up": 5, "down": 1}],
+        "hasalerts": true,
+        "alerts": [{"title": "Quy trình thống kê cần kiểm tra", "statuslabel": "Đã gửi", "time": "27/12 14:03"}]
+    }
+}}
+<div class="local-aitutor-monitor">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+        <nav aria-label="{{#str}}monitor_period, local_aitutor{{/str}}" class="d-flex flex-wrap">
+            {{#options}}
+                <a class="btn btn-sm mr-2 mb-2 {{#selected}}btn-primary{{/selected}}{{^selected}}btn-outline-secondary{{/selected}}"
+                   href="{{url}}" {{#selected}}aria-current="page"{{/selected}}>{{label}}</a>
+            {{/options}}
+        </nav>
+        {{#phoenixurl}}
+            <a class="btn btn-sm btn-outline-primary mb-2" href="{{phoenixurl}}">
+                {{#str}}monitor_open_phoenix, local_aitutor{{/str}}
+            </a>
+        {{/phoenixurl}}
+    </div>
+    {{^available}}
+        <div class="alert alert-warning" role="alert">{{#str}}monitor_unavailable, local_aitutor{{/str}}</div>
+    {{/available}}
+    {{#available}}
+        <h2 class="h5">{{#str}}monitor_today, local_aitutor{{/str}}</h2>
+        <div class="row mx-n1 mb-3">
+            <div class="col-6 col-lg-3 px-1 mb-2"><dl class="card h-100 p-2 mb-0">
+                <dt>{{#str}}monitor_total_runs, local_aitutor{{/str}}</dt><dd class="h4 mb-0">{{runs}}</dd>
+            </dl></div>
+            <div class="col-6 col-lg-3 px-1 mb-2"><dl class="card h-100 p-2 mb-0">
+                <dt>{{#str}}monitor_error_rate, local_aitutor{{/str}}</dt><dd class="h4 mb-0">{{rate}}</dd>
+            </dl></div>
+            <div class="col-6 col-lg-3 px-1 mb-2"><dl class="card h-100 p-2 mb-0">
+                <dt>{{#str}}monitor_cost, local_aitutor{{/str}}</dt><dd class="h4 mb-0">{{cost}}</dd>
+            </dl></div>
+            <div class="col-6 col-lg-3 px-1 mb-2"><dl class="card h-100 p-2 mb-0">
+                <dt>{{#str}}monitor_new_alerts, local_aitutor{{/str}}</dt><dd class="h4 mb-0">{{alertstoday}}</dd>
+            </dl></div>
+        </div>
+
+        <h2 class="h5" id="local-aitutor-monitor-agents">{{#str}}monitor_agents, local_aitutor{{/str}}</h2>
+        {{#hasagents}}
+            <div class="table-responsive mb-3" role="region" tabindex="0" aria-labelledby="local-aitutor-monitor-agents">
+                <table class="table table-sm mb-0">
+                    <thead class="text-nowrap">
+                        <tr>
+                            <th scope="col">{{#str}}monitor_agent, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_runs, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_error_rate, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_p95, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_cost, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_blocked, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_refusals, local_aitutor{{/str}}</th>
+                        </tr>
+                    </thead>
+                    {{#agentgroups}}
+                        <tbody>
+                            <tr class="table-active"><th colspan="7" scope="rowgroup">{{day}}</th></tr>
+                            {{#rows}}
+                                <tr class="{{#is_eval}}text-muted{{/is_eval}}">
+                                    <th scope="row" class="text-nowrap">
+                                        {{agent}}{{#task}} · {{task}}{{/task}}
+                                        {{#is_eval}}
+                                            <span class="badge badge-light">{{#str}}monitor_eval, local_aitutor{{/str}}</span>
+                                        {{/is_eval}}
+                                    </th>
+                                    <td>{{runs}}</td><td>{{rate}}</td><td>{{p95}}</td><td>{{cost}}</td>
+                                    <td>{{blocked}}</td><td>{{refusals}}</td>
+                                </tr>
+                            {{/rows}}
+                        </tbody>
+                    {{/agentgroups}}
+                </table>
+            </div>
+        {{/hasagents}}
+        {{^hasagents}}<p class="text-muted">{{#str}}monitor_no_data, local_aitutor{{/str}}</p>{{/hasagents}}
+
+        <h2 class="h5" id="local-aitutor-monitor-quality">{{#str}}monitor_quality, local_aitutor{{/str}}</h2>
+        {{#hasquality}}
+            <div class="table-responsive mb-3" role="region" tabindex="0" aria-labelledby="local-aitutor-monitor-quality">
+                <table class="table table-sm mb-0">
+                    <thead class="text-nowrap">
+                        <tr>
+                            <th scope="col">{{#str}}monitor_day, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_pass_rate, local_aitutor{{/str}}</th>
+                            <th scope="col">{{#str}}monitor_samples, local_aitutor{{/str}}</th>
+                            <th scope="col">
+                                <span aria-hidden="true">👍</span>
+                                <span class="sr-only">{{#str}}monitor_up, local_aitutor{{/str}}</span>
+                            </th>
+                            <th scope="col">
+                                <span aria-hidden="true">👎</span>
+                                <span class="sr-only">{{#str}}monitor_down, local_aitutor{{/str}}</span>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {{#quality}}
+                            <tr>
+                                <th scope="row" class="text-nowrap">{{day}}</th>
+                                <td>{{rate}}</td><td>{{samples}}</td><td>{{up}}</td><td>{{down}}</td>
+                            </tr>
+                        {{/quality}}
+                    </tbody>
+                </table>
+            </div>
+        {{/hasquality}}
+        {{^hasquality}}<p class="text-muted">{{#str}}monitor_no_data, local_aitutor{{/str}}</p>{{/hasquality}}
+
+        <h2 class="h5">{{#str}}monitor_alerts, local_aitutor{{/str}}</h2>
+        {{#hasalerts}}
+            <ul class="list-group">
+                {{#alerts}}
+                    <li class="list-group-item py-2">
+                        <div>{{title}}</div>
+                        <small class="text-muted">{{time}} · {{statuslabel}}</small>
+                    </li>
+                {{/alerts}}
+            </ul>
+        {{/hasalerts}}
+        {{^hasalerts}}<p class="text-muted">{{#str}}monitor_no_alerts, local_aitutor{{/str}}</p>{{/hasalerts}}
+    {{/available}}
+</div>
