@@ -21,7 +21,7 @@ def collector(monkeypatch):
         id_generator=otlp.TraceIdGenerator(), shutdown_on_exit=False
     )
     provider.add_span_processor(BatchSpanProcessor(exporter))
-    monkeypatch.setattr(otlp, "_tracer", lambda: provider.get_tracer(__name__))
+    monkeypatch.setattr(otlp, "_tracer", lambda project: provider.get_tracer(__name__))
     monkeypatch.setattr(
         otlp,
         "get_settings",
@@ -224,12 +224,14 @@ def test_exporter_is_disabled_without_endpoint(monkeypatch):
         lambda: Settings(_env_file=None, otel_exporter_otlp_traces_endpoint=""),
     )
     otlp._tracer.cache_clear()
+    otlp._processor.cache_clear()
     try:
         trace = export_turn()
         assert not trace._otlp_enqueued
         exporter.assert_not_called()
     finally:
         otlp._tracer.cache_clear()
+        otlp._processor.cache_clear()
 
 
 def test_exporter_receives_phoenix_credentials_and_short_timeout(monkeypatch):
@@ -245,9 +247,13 @@ def test_exporter_receives_phoenix_credentials_and_short_timeout(monkeypatch):
     monkeypatch.setattr(otlp, "OTLPSpanExporter", exporter)
     monkeypatch.setattr(otlp, "BatchSpanProcessor", batch)
     monkeypatch.setattr(otlp, "TracerProvider", provider)
+    monkeypatch.setattr(otlp, "register", Mock())
     otlp._tracer.cache_clear()
+    otlp._processor.cache_clear()
     try:
-        assert otlp._tracer() is provider.return_value.get_tracer.return_value
+        assert (
+            otlp._tracer("lms-tutor") is provider.return_value.get_tracer.return_value
+        )
         exporter.assert_called_once_with(
             endpoint=settings.otel_exporter_otlp_traces_endpoint,
             headers={"authorization": "Bearer synthetic"},
@@ -258,3 +264,52 @@ def test_exporter_receives_phoenix_credentials_and_short_timeout(monkeypatch):
         )
     finally:
         otlp._tracer.cache_clear()
+        otlp._processor.cache_clear()
+
+
+def test_phoenix_projects_share_one_exporter(monkeypatch):
+    exporter = InMemorySpanExporter()
+    processor = BatchSpanProcessor(exporter, schedule_delay_millis=500)
+    make_exporter = Mock(return_value=exporter)
+    make_processor = Mock(return_value=processor)
+    monkeypatch.setattr(otlp, "OTLPSpanExporter", make_exporter)
+    monkeypatch.setattr(otlp, "BatchSpanProcessor", make_processor)
+    monkeypatch.setattr(otlp, "register", Mock())
+    monkeypatch.setattr(
+        otlp,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            otel_exporter_otlp_traces_endpoint="http://phoenix:6006/v1/traces",
+        ),
+    )
+    expected = {
+        "tutor": "lms-tutor",
+        "tutor_eval": "lms-tutor",
+        "online_judge": "lms-tutor",
+        "analytics": "lms-analytics",
+        "memory_writer": "lms-memory",
+        "content": "lms-content",
+        "rag_ingest": "lms-content",
+        "teacher_upload": "lms-teacher-upload",
+    }
+    otlp._tracer.cache_clear()
+    otlp._processor.cache_clear()
+    try:
+        for agent in expected:
+            with trace_context():
+                trace = start_trace(agent)
+                trace.finish()
+                otlp.export_trace(trace)
+        assert processor.force_flush()
+        assert {
+            item.name: item.resource.attributes["openinference.project.name"]
+            for item in exporter.get_finished_spans()
+        } == expected
+        make_exporter.assert_called_once()
+        make_processor.assert_called_once()
+        assert otlp._tracer.cache_info().currsize == 5
+    finally:
+        processor.shutdown()
+        otlp._tracer.cache_clear()
+        otlp._processor.cache_clear()

@@ -129,6 +129,7 @@ class AgentTrace(Base):
 
     trace_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     agent: Mapped[str] = mapped_column(Text)
+    fields: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     session_id: Mapped[str | None] = mapped_column(Text, index=True)
     turn_no: Mapped[int | None] = mapped_column(Integer)
     userid: Mapped[int | None] = mapped_column(BigInteger)

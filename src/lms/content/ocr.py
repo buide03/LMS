@@ -29,6 +29,7 @@ from lms.content.manifest import (
 )
 from lms.content.pages import _lock_book, book_manifest_path
 from lms.content.schemas import PageBlocks
+from lms.content.telemetry import BatchMetrics, cache_hit, content_batch
 from lms.core import llm
 from lms.core.db import get_session
 from lms.core.models import LLMUsage
@@ -180,7 +181,12 @@ def _poll_batch(
 
 
 def _finish_batch(
-    path: Path, manifest: Manifest, batch: OCRBatch, timeout: float, interval: float
+    path: Path,
+    manifest: Manifest,
+    batch: OCRBatch,
+    timeout: float,
+    interval: float,
+    metrics: BatchMetrics,
 ) -> list[ManifestPage]:
     recorded = []
     ready = {page.page_no: page for page in manifest.current_pages()}
@@ -194,6 +200,8 @@ def _finish_batch(
         for item in batch.pages:
             page = ready.get(item.page_no)
             if page is None or page.llm_sha256 != item.source_sha256:
+                result = results[item.custom_id]
+                metrics.record(ok=result.status == "succeeded" and result.error is None)
                 continue
             _record(
                 path.parent,
@@ -202,9 +210,11 @@ def _finish_batch(
                 partial(llm.parse_batch_result, results[item.custom_id], PageBlocks),
             )
             recorded.append(page)
+            metrics.record(ok=page.steps[TASK] == "done")
         batch.results_saved = True
         write_manifest(path, manifest)
     else:
+        metrics.skipped_cached = len(batch.pages)
         recorded = [
             page
             for item in batch.pages
@@ -237,7 +247,11 @@ def run_ocr(
         if manifest is None:
             raise OCRError(f"Chạy lms-content pages --book {book.book_id} trước.")
         if manifest.batch is not None:
-            return _finish_batch(path, manifest, manifest.batch, timeout, interval)
+            batch = manifest.batch
+            with content_batch(
+                len(batch.pages), len({item.custom_id for item in batch.pages})
+            ) as metrics:
+                return _finish_batch(path, manifest, batch, timeout, interval, metrics)
 
         selected = _selected_pages(manifest, book, selection, retry_failed)
         prompt = files("lms.content").joinpath("prompts", "ocr_vi.md").read_bytes()
@@ -251,6 +265,7 @@ def run_ocr(
         )
         requests = []
         batch_pages = []
+        skipped_cached = 0
         for page in selected:
             failed = page.steps.get(TASK) == "failed"
             if (retry_failed and not failed) or (
@@ -267,6 +282,8 @@ def run_ocr(
             if not (force or retry_failed) and _restore_cache(
                 path.parent, page.page_no, metadata
             ):
+                cache_hit()
+                skipped_cached += 1
                 if page.steps.get(TASK) != "done" or page.error is not None:
                     _set_status(page, None)
                     write_manifest(path, manifest)
@@ -316,13 +333,18 @@ def run_ocr(
             )
 
         if requests:
-            batch = OCRBatch(
-                batch_id=llm.batch_submit(TASK, requests),
-                pages=batch_pages,
-                prompt_sha=version.prompt_sha,
-                schema_sha=version.schema_sha,
-            )
-            manifest.batch = batch
-            write_manifest(path, manifest)
-            _finish_batch(path, manifest, batch, timeout, interval)
+            with content_batch(
+                len(requests),
+                len({item.custom_id for item in requests}),
+                skipped_cached=skipped_cached,
+            ) as metrics:
+                batch = OCRBatch(
+                    batch_id=llm.batch_submit(TASK, requests),
+                    pages=batch_pages,
+                    prompt_sha=version.prompt_sha,
+                    schema_sha=version.schema_sha,
+                )
+                manifest.batch = batch
+                write_manifest(path, manifest)
+                _finish_batch(path, manifest, batch, timeout, interval, metrics)
         return selected

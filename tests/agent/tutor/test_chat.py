@@ -2388,7 +2388,9 @@ def test_otlp_exporter_does_not_interrupt_chat(
     monkeypatch.setattr(otlp, "get_settings", lambda: demo_settings)
     monkeypatch.setattr(otlp, "OTLPSpanExporter", Mock(return_value=exporter))
     monkeypatch.setattr(otlp, "TracerProvider", Mock(return_value=provider))
+    monkeypatch.setattr(otlp, "register", Mock())
     otlp._tracer.cache_clear()
+    otlp._processor.cache_clear()
     try:
         with ThreadPoolExecutor(max_workers=1) as executor:
             try:
@@ -2407,6 +2409,7 @@ def test_otlp_exporter_does_not_interrupt_chat(
     finally:
         provider.shutdown()
         otlp._tracer.cache_clear()
+        otlp._processor.cache_clear()
 
 
 def test_traced_turn_links_spans_audit_and_usage(

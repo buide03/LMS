@@ -3,6 +3,7 @@
 import logging
 from decimal import Decimal
 from typing import cast
+from uuid import UUID
 
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,7 +18,7 @@ from lms.core.models import LLMBatch, LLMUsage
 logger = logging.getLogger(__name__)
 _unpriced_providers: set[ProviderName] = set()
 
-type UsageRow = dict[str, str | int | Decimal | None]
+type UsageRow = dict[str, str | int | Decimal | UUID | None]
 
 
 def usage_values(
@@ -167,8 +168,25 @@ def load_batch(batch_id: str) -> tuple[ProviderName, str, dict[str, str | None]]
 
 def record_batch_usage(rows: list[UsageRow]) -> None:
     if rows:
-        statement = insert(LLMUsage).on_conflict_do_nothing(
-            index_elements=[LLMUsage.batch_id, LLMUsage.request_id]
+        statement = (
+            insert(LLMUsage)
+            .on_conflict_do_nothing(
+                index_elements=[LLMUsage.batch_id, LLMUsage.request_id]
+            )
+            .returning(
+                LLMUsage.input_tokens,
+                LLMUsage.output_tokens,
+                LLMUsage.cache_read_input_tokens,
+                LLMUsage.cost_usd_est,
+            )
         )
-        with get_session() as session, session.begin():
-            session.execute(statement, rows)
+        try:
+            with get_session() as session, session.begin():
+                inserted = session.execute(statement, rows).all()
+        except (SQLAlchemyError, OSError, ValueError) as exc:
+            logger.warning("llm_batch_usage_write_failed type=%s", type(exc).__name__)
+            return
+        if trace := tracing.current_trace():
+            for row in inserted:
+                trace.record_llm_round()
+                trace.record_usage(*row)

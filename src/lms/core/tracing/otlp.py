@@ -3,6 +3,7 @@
 import hmac
 import json
 import logging
+from atexit import register
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from contextvars import ContextVar
@@ -42,7 +43,17 @@ from lms.core.config import get_settings
 from lms.core.tracing import Span, Trace
 
 logger = logging.getLogger(__name__)
-_RESOURCE = Resource({"service.name": "lms-agent", "openinference.project.name": "lms"})
+_TUTOR_PROJECT = "lms-tutor"
+_PROJECTS = {
+    "tutor": _TUTOR_PROJECT,
+    "tutor_eval": _TUTOR_PROJECT,
+    "online_judge": _TUTOR_PROJECT,
+    "analytics": "lms-analytics",
+    "memory_writer": "lms-memory",
+    "content": "lms-content",
+    "rag_ingest": "lms-content",
+    "teacher_upload": "lms-teacher-upload",
+}
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LOCAL_HASH_KEY = token_bytes(32)
 _TRACER_LOCK = Lock()
@@ -87,7 +98,7 @@ def _tutor_root_span_id(trace_id: UUID) -> int:
 
 
 @lru_cache(maxsize=1)
-def _tracer() -> Tracer | None:
+def _processor() -> BatchSpanProcessor | None:
     settings = get_settings()
     endpoint = settings.otel_exporter_otlp_traces_endpoint.strip()
     if not endpoint:
@@ -104,7 +115,21 @@ def _tracer() -> Tracer | None:
         max_export_batch_size=128,
         schedule_delay_millis=500,
     )
-    provider = TracerProvider(resource=_RESOURCE, id_generator=TraceIdGenerator())
+    register(processor.shutdown)
+    return processor
+
+
+@lru_cache(maxsize=len(set(_PROJECTS.values())))
+def _tracer(project: str) -> Tracer | None:
+    processor = _processor()
+    if processor is None:
+        return None
+    resource = Resource(
+        {"service.name": "lms-agent", "openinference.project.name": project}
+    )
+    provider = TracerProvider(
+        resource=resource, id_generator=TraceIdGenerator(), shutdown_on_exit=False
+    )
     provider.add_span_processor(processor)
     return provider.get_tracer(__name__)
 
@@ -264,6 +289,12 @@ def _emit(tracer: Tracer, trace: Trace, payloads: Iterable[ExportPayload]) -> No
             attrs.update(_llm_attrs(step, rounds))
         elif kind == _KINDS.RETRIEVER:
             attrs.update(_document_attrs(step, documents.get(step.parent_span_id, [])))
+        if step.name.startswith("content.") or step.name == "rag.ingest":
+            attrs.update(
+                (f"lms.{key}", value)
+                for key, value in step.attrs.items()
+                if type(value) is int
+            )
         attrs[Attr.OPENINFERENCE_SPAN_KIND] = kind.value
         start = _timestamp(step.started_at)
         child = tracer.start_span(
@@ -285,7 +316,7 @@ def export_trace(
         return
     try:
         with _TRACER_LOCK:
-            tracer = _tracer()
+            tracer = _tracer(_PROJECTS.get(trace.agent, _TUTOR_PROJECT))
         if tracer is None:
             return
         with trace._lock:
@@ -338,7 +369,7 @@ def _export_evaluator(
 ) -> None:
     try:
         with _TRACER_LOCK:
-            tracer = _tracer()
+            tracer = _tracer(_TUTOR_PROJECT)
         if tracer is None:
             return
         evaluator = tracer.start_span(

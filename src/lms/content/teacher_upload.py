@@ -6,6 +6,7 @@ import math
 import re
 import zipfile
 from base64 import b64encode
+from collections.abc import Callable
 from functools import cache
 from html import escape
 from importlib.resources import files
@@ -20,6 +21,7 @@ from lms.content.latex import repair_latex_escapes
 from lms.core import llm
 from lms.core.llm.errors import LLMTruncated
 from lms.core.llm.types import ImagePart, Message, TextPart
+from lms.core.tracing import span
 
 TASK = "question_extract"
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -493,13 +495,17 @@ def extract_quiz_draft(
     teacher_note: str | None = None,
     course_kcs: list[CourseKcOption] | None = None,
     ref: str | None = None,
+    capture_text: Callable[[str], None] | None = None,
 ) -> ExtractedQuizPayload:
     """Parse an uploaded teacher worksheet/exam and invoke the configured LLM to extract questions."""
-    doc = parse_uploaded_document(
-        filename=filename,
-        file_bytes=file_bytes,
-        pasted_text=pasted_text,
-    )
+    with span("teacher_upload.read_file"):
+        doc = parse_uploaded_document(
+            filename=filename,
+            file_bytes=file_bytes,
+            pasted_text=pasted_text,
+        )
+        if capture_text and doc.text:
+            capture_text(doc.text)
     kc_list = course_kcs or []
     valid_kcs = {item.code for item in kc_list if item.code}
     kc_payload = [{"code": item.code, "name": item.name} for item in kc_list[:250]]
@@ -534,30 +540,32 @@ def extract_quiz_draft(
     system = [TextPart(text=_system_prompt(), cache=True)]
     messages = [Message(role="user", parts=user_parts)]
 
-    try:
-        parsed = llm.parse(
-            TASK,
-            system=system,
-            messages=messages,
-            output_model=ExtractedQuizPayload,
-            max_tokens=8192,
-            ref=ref,
-        )
-    except LLMTruncated:
-        parsed = llm.parse(
-            TASK,
-            system=system,
-            messages=messages,
-            output_model=ExtractedQuizPayload,
-            max_tokens=16384,
-            ref=ref,
-        )
+    with span("teacher_upload.extract_questions"):
+        try:
+            parsed = llm.parse(
+                TASK,
+                system=system,
+                messages=messages,
+                output_model=ExtractedQuizPayload,
+                max_tokens=8192,
+                ref=ref,
+            )
+        except LLMTruncated:
+            parsed = llm.parse(
+                TASK,
+                system=system,
+                messages=messages,
+                output_model=ExtractedQuizPayload,
+                max_tokens=16384,
+                ref=ref,
+            )
 
     fallback_title = (
         Path(filename).stem.replace("_", " ").strip() if filename else "Đề kiểm tra mới"
     )
-    return normalize_draft(
-        parsed,
-        valid_kc_codes=valid_kcs,
-        fallback_title=fallback_title or "Đề kiểm tra mới",
-    )
+    with span("teacher_upload.validate"):
+        return normalize_draft(
+            parsed,
+            valid_kc_codes=valid_kcs,
+            fallback_title=fallback_title or "Đề kiểm tra mới",
+        )

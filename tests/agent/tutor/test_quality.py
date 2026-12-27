@@ -113,14 +113,16 @@ def test_evaluator_export_uses_tutor_root_and_omits_text(monkeypatch, caplog):
         id_generator=otlp.TraceIdGenerator(), shutdown_on_exit=False
     )
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    monkeypatch.setattr(otlp, "_tracer", lambda: None)
+    monkeypatch.setattr(otlp, "_tracer", lambda project: None)
     verdict = {"score_1_5": 2, "passed": False, "leaks_answer": True}
     try:
         otlp.export_trace(trace)
         otlp.export_evaluator(trace, datetime.now(UTC), **verdict)
         assert not exporter.get_finished_spans()
 
-        monkeypatch.setattr(otlp, "_tracer", lambda: provider.get_tracer("test"))
+        monkeypatch.setattr(
+            otlp, "_tracer", lambda project: provider.get_tracer("test")
+        )
         otlp.export_trace(trace)
         otlp.export_evaluator(trace, datetime.now(UTC), **verdict)
         root, evaluator = exporter.get_finished_spans()
@@ -131,7 +133,7 @@ def test_evaluator_export_uses_tutor_root_and_omits_text(monkeypatch, caplog):
             **{f"lms.judge.{key}": value for key, value in verdict.items()},
         }
 
-        def unavailable():
+        def unavailable(project):
             raise OSError("Synthetic outage")
 
         monkeypatch.setattr(otlp, "_tracer", unavailable)

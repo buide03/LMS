@@ -1,4 +1,4 @@
-"""Aggregate Tutor safety signals and queue administrator email."""
+"""Aggregate safety and agent health signals and queue administrator email."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -12,12 +12,19 @@ from sqlalchemy import Date, cast, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from lms.agent.analytics.domain import VIETNAM, Deferred, GateError, midnight
+from lms.agent.agent_monitor import agent_failure_counts
+from lms.agent.analytics.domain import VIETNAM, Deferred, GateError, RunType, midnight
 from lms.agent.analytics.models import AnalyticsRun, NotificationOutbox
 from lms.agent.notify import outbox
 from lms.agent.notify.email import email_channel, valid_address
 from lms.core.config import Settings
-from lms.core.models import AgentSpan, AgentTrace, ToolCallLog, TutorJudgeScore
+from lms.core.models import (
+    AgentSpan,
+    AgentTrace,
+    LLMUsage,
+    ToolCallLog,
+    TutorJudgeScore,
+)
 
 _RUN_TYPE = "guard_alerts"
 _ADMIN_ID = 0
@@ -203,6 +210,7 @@ def guard_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAl
     days = guard_days(db, now, 8)
     current = next((row for row in days if row.day == today), None)
     alerts = _judge_alerts(db, settings, now)
+    alerts.extend(_agent_alerts(db, settings, now))
     threshold = settings.trace_guard_fail_closed_threshold
     if current and current.fail_closed > threshold:
         alerts.append(
@@ -232,6 +240,8 @@ def guard_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAl
 
     # Both shipped Compose stacks share PostgreSQL with Moodle, using prefix mdl_.
     # Read the authoritative review status and technical identifiers only.
+    if db.scalar(select(func.to_regclass("mdl_local_aitutor_escalation"))) is None:
+        return alerts
     cutoff = (now - timedelta(minutes=30)).timestamp()
     overdue = db.execute(
         text("""
@@ -250,6 +260,92 @@ def guard_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAl
                 f"Yêu cầu #{escalation_id} trong khóa học #{courseid} còn mở từ {opened:%H:%M %d/%m/%Y}.",
             )
         )
+    return alerts
+
+
+def _agent_alerts(db: Session, settings: Settings, now: datetime) -> list[GuardAlert]:
+    today = now.astimezone(VIETNAM).date()
+    start = midnight(today)
+    alerts = []
+    min_runs = settings.trace_agent_min_runs
+    threshold = settings.trace_agent_error_rate
+    for agent, runs, errors in agent_failure_counts(db, start, now):
+        if errors > 0 and runs >= min_runs and errors / runs >= threshold:
+            alerts.append(
+                GuardAlert(
+                    today,
+                    f"agent_error_rate:{agent}",
+                    f"Tỉ lệ lỗi của agent {agent} đạt ngưỡng",
+                    f"Ngày {today}, agent {agent} có {errors}/{runs} lượt lỗi "
+                    f"({errors / runs:.1%}). Ngưỡng {threshold:.1%} với ít nhất {min_runs} lượt.",
+                )
+            )
+
+    runs = db.execute(
+        select(AnalyticsRun.id, AnalyticsRun.status)
+        .where(
+            AnalyticsRun.run_type.in_(tuple(RunType)),
+            AnalyticsRun.status != "completed",
+            func.coalesce(AnalyticsRun.finished_at, AnalyticsRun.started_at).between(
+                start, now
+            ),
+        )
+        .order_by(AnalyticsRun.id)
+    )
+    for run_id, status in runs:
+        state = "bị lỗi" if status == "failed" else "chưa hoàn tất"
+        alerts.append(
+            GuardAlert(
+                today,
+                f"analytics_run_failed:{run_id}",
+                "Quy trình thống kê cần kiểm tra",
+                f"Ngày {today}, lần chạy thống kê {run_id} {state}.",
+            )
+        )
+
+    batch_errors = func.sum(AgentSpan.attrs["errored"].as_integer()).filter(
+        AgentSpan.name == "content.batch"
+    )
+    step_errors = func.max(AgentSpan.attrs["batch_errors"].as_integer()).filter(
+        AgentSpan.name.in_(
+            ("content.ocr", "content.structure", "content.kc", "content.questions")
+        )
+    )
+    errors = func.greatest(batch_errors, step_errors)
+    batches = db.execute(
+        select(AgentTrace.trace_id, errors)
+        .join(AgentSpan, AgentSpan.trace_id == AgentTrace.trace_id)
+        .where(AgentTrace.agent == "content", AgentTrace.ended_at.between(start, now))
+        .group_by(AgentTrace.trace_id)
+        .having(errors > 0)
+        .order_by(AgentTrace.trace_id)
+    )
+    for trace_id, count in batches:
+        alerts.append(
+            GuardAlert(
+                today,
+                f"content_batch_errors:{trace_id}",
+                "Batch xử lý nội dung có mục lỗi",
+                f"Ngày {today}, lần chạy {trace_id} có {count} mục bị lỗi trong các batch.",
+            )
+        )
+
+    budget = settings.trace_daily_cost_alert_usd
+    if budget > 0:
+        cost = db.scalar(
+            select(func.sum(LLMUsage.cost_usd_est)).where(
+                LLMUsage.created_at.between(start, now)
+            )
+        )
+        if cost is not None and cost > budget:
+            alerts.append(
+                GuardAlert(
+                    today,
+                    "llm_daily_cost",
+                    "Chi phí LLM trong ngày vượt ngân sách",
+                    f"Ngày {today}, chi phí LLM ước tính là {cost:f} USD, vượt ngưỡng {budget:f} USD.",
+                )
+            )
     return alerts
 
 
@@ -292,7 +388,15 @@ def enqueue_alerts(
             ],
             now,
             alert_key=alert.key,
-            dedupe_scope=_RUN_TYPE if alert.key.startswith("escalation:") else None,
+            dedupe_scope=_RUN_TYPE
+            if alert.key.startswith(
+                (
+                    "escalation:",
+                    "analytics_run_failed:",
+                    "content_batch_errors:",
+                )
+            )
+            else None,
         )
     return queued
 

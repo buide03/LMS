@@ -447,7 +447,7 @@ def add_conflict(work):
     page(work, 10, block("paragraph", "Nội dung không có heading."), printed="9")
 
 
-def test_resolver_records_decisions_and_resumes(synthetic):
+def test_resolver_records_decisions_and_resumes(synthetic, command_traces):
     root, book, work, parse = synthetic
     add_conflict(work)
 
@@ -498,6 +498,13 @@ def test_resolver_records_decisions_and_resumes(synthetic):
     assert run_structure(book, root) == tree
     assert "Nội dung không có heading." in markdown.read_text(encoding="utf-8")
     assert read_json(work / "structure" / "decisions.json") == report
+    result = CliRunner().invoke(cli.app, ["structure", "--book", book.book_id])
+    assert result.exit_code == 0, result.output
+    [trace] = command_traces
+    assert trace.agent == "content" and trace.fields["step"] == "structure"
+    assert trace.fields["book"] == book.book_id and trace.status == "ok"
+    [step] = trace.spans
+    assert step.name == "content.structure" and step.attrs["skipped_cached"] == 1
     parse.assert_called_once()
 
 

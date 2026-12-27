@@ -33,7 +33,7 @@ class _FakeSession:
 
 
 def test_cli_ingest_invokes_ingest_path_and_prints_summary(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command_traces
 ) -> None:
     pack_file = tmp_path / "pack.json"
     pack_file.write_text("{}", encoding="utf-8")
@@ -77,12 +77,17 @@ def test_cli_ingest_invokes_ingest_path_and_prints_summary(
     assert isinstance(captured["embedder"], FakeEmbedder)
     assert captured["course_id"] == 12
     assert captured["pack_path"] == pack_file
+    [trace] = command_traces
+    assert trace.agent == "rag_ingest" and trace.fields["courseid"] == 12
+    assert trace.status == "ok" and [item.name for item in trace.spans] == [
+        "rag.ingest"
+    ]
     assert "tổng 5 chunk" in result.stdout
     assert "thêm 3, giữ nguyên 2, xoá 1" in result.stdout
 
 
 def test_cli_ingest_reports_ingest_and_db_errors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, command_traces
 ) -> None:
     runner = CliRunner()
 
@@ -106,6 +111,9 @@ def test_cli_ingest_reports_ingest_and_db_errors(
         ],
     )
     assert bad_pack.exit_code == 1
+    [bad_trace] = command_traces
+    assert bad_trace.status == bad_trace.spans[0].status == "error"
+    assert bad_trace.error_type == bad_trace.spans[0].error_type == "IngestError"
     assert "Không tìm thấy tệp" in bad_pack.output
 
     monkeypatch.setattr(
@@ -120,4 +128,5 @@ def test_cli_ingest_reports_ingest_and_db_errors(
         ["ingest", "--pack", str(tmp_path), "--course", "12", "--fake-embedder"],
     )
     assert db_fail.exit_code == 1
+    assert command_traces[-1].error_type == "OperationalError"
     assert "Lỗi cơ sở dữ liệu" in db_fail.output

@@ -1,4 +1,4 @@
-# 08 — Trace cho Tutor và Analytics
+# 08 — Trace và theo dõi sức khoẻ agent
 
 ## 1. Vì sao cần
 Tutor là một **agent**. Mỗi lượt chat đi qua nhiều bước, và mỗi bước có thể chậm, lỗi hoặc ra quyết định sai:
@@ -20,7 +20,8 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | Cột | Kiểu | Ghi chú |
 |---|---|---|
 | `trace_id` | uuid PK | sinh ở đầu lượt |
-| `agent` | text | `tutor`, `analytics`, `memory_writer` hoặc `tutor_eval` |
+| `agent` | text | Xem danh mục agent bên dưới |
+| `fields` | jsonb null | Metadata riêng của agent. Content lưu `book` và `step`. Dữ liệu cũ để null. |
 | `session_id` | text, index | cùng hash với `TurnAudit.session_id` |
 | `turn_no` | int | số thứ tự lượt trong phiên |
 | `userid`, `courseid`, `cmid` | bigint | id nội bộ Moodle (không phải PII thô) |
@@ -45,6 +46,17 @@ Hiện tại có 4 bảng log riêng lẻ: `chat_message`, `tool_call_log`, `gua
 | `truncated` | bool | vượt giới hạn số span, kích thước attrs hoặc số chunk được ghi |
 
 `turn_no` theo số lượt trong phiên harness và để null nếu request dừng trước khi vào vòng Tutor. Lượt khởi động và lỗi xác thực để null các định danh chưa được xác minh. `provider` và `model` có giá trị khi Tutor đã định tuyến lời gọi. `ttfb_ms` để null nếu chưa gửi được sự kiện SSE.
+
+| Agent | Đơn vị theo dõi | Project Phoenix |
+|---|---|---|
+| `tutor` | Một lượt chat | `lms-tutor` |
+| `online_judge` | Span đánh giá con và `llm_usage` gắn với trace Tutor | `lms-tutor` |
+| `tutor_eval` | Một lượt Tutor từ bộ eval | `lms-tutor` |
+| `analytics` | Một lần chạy hoặc tiếp tục workflow | `lms-analytics` |
+| `memory_writer` | Một lần cập nhật bộ nhớ phiên | `lms-memory` |
+| `content` | Một lần gọi `ocr`, `structure`, `kc` hoặc `questions` | `lms-content` |
+| `rag_ingest` | Một lần gọi `lms-rag ingest` | `lms-content` |
+| `teacher_upload` | Một request tới `/quiz/extract`, gồm cả lỗi xác thực | `lms-teacher-upload` |
 
 ### `agent_span`: mỗi bước một dòng
 | Cột | Kiểu | Ghi chú |
@@ -79,6 +91,10 @@ Thêm cột `trace_id uuid null` (có index) vào `chat_message`, `tool_call_log
 | `citation_check` | `refs_proposed`, `refs_valid`, `refs_removed` |
 | `stream` | `ttfb_ms`, `deltas`, `heartbeats`, `client_disconnected` (bool) |
 | `memory.write` (M3 #44) | `type`, `kc_code`, `accepted` (bool), `reject_reason` |
+| `teacher_upload.decode_file`, `teacher_upload.read_file`, `teacher_upload.extract_questions`, `teacher_upload.validate` | Thời gian và trạng thái, với `llm.call` dưới bước trích xuất. `decode_file` có khi request gửi tệp base64. |
+| `content.ocr`, `content.structure`, `content.kc`, `content.questions` | `skipped_cached`, `batch_errors` là tổng số mục lỗi quan sát được. |
+| `content.batch` | `requests`, `succeeded`, `errored`, `skipped_cached`, `custom_id_count`. Số đếm là từ lần chạy hiện tại. |
+| `rag.ingest` | `lessons`, `inserted`, `updated`, `skipped`, `deleted`, `embed_ms`. Đếm thay thế theo vị trí chunk trong bài. |
 
 **Cấm lưu trong span:** nội dung tin nhắn học sinh, nội dung trả lời, nội dung chunk, đáp án, tên, email, số điện thoại. Nội dung hội thoại đã có trong `chat_message` (đã redact) và nối qua `trace_id`. Khoá `attrs` ngoài whitelist bị **bỏ** (không lỗi) và đếm vào `attrs_dropped`.
 
@@ -93,11 +109,11 @@ Thời gian span bao gồm phần chờ ở bước rerank. So sánh thời gian
 dựa trên các span có `status=ok` và `model_loaded=true`.
 
 ## 4. Cách ghi (code)
-- Module mới `lms.core.tracing`. **Không thêm dependency** (không dùng OpenTelemetry ở giai đoạn này; có thể thêm exporter OTel về sau mà không đổi call site).
+- `lms.core.tracing` thu thập trace độc lập với exporter OTLP (§9.2).
   - `start_trace(agent, **fields) -> Trace` đặt trace hiện tại vào `contextvars`.
   - `span(name, **attrs)` là context manager, dùng được cả sync lẫn async; tự đo thời gian, gắn `parent` theo span đang mở, và đặt `status=error` kèm `error_type` khi có exception (exception vẫn ném tiếp).
   - Context phải đi theo được qua `run_in_threadpool` / `anyio.to_thread` và qua task heartbeat của SSE (#71). Nếu không có trace hiện tại thì `span()` không làm gì (no-op).
-- `lms.core.llm` tự mở span `llm.call` và ghi `trace_id` vào `llm_usage`. Code nghiệp vụ không phải tự làm việc này.
+- `lms.core.llm` tự ghi `trace_id` vào `llm_usage` khi có trace. Các lượt đồng bộ dùng `llm.call`. Content gộp số liệu lên bước hoặc batch để giữ số span theo batch, kể cả khi dùng `--sync`. Kết quả batch đã ghi usage giữ nguyên liên kết khi tải lại.
 - Giới hạn: tối đa 200 span cho một trace, `attrs` tối đa 8 KB mỗi span. Vượt giới hạn thì cắt bớt và đặt cờ `truncated`.
 - **Ghi DB:** gom trong bộ nhớ, ghi **một transaction** ở background task cuối lượt, cùng chỗ với `TurnAudit.persist`. Ghi trace lỗi chỉ log cảnh báo và **không bao giờ** làm hỏng câu trả lời (giống quy tắc của `llm_usage`).
 - **Tương quan:** response chat có header `X-Trace-Id`; event SSE `done` có `{"trace_id": ...}`; log của agent kèm `trace_id=`. Widget không hiển thị `trace_id` cho học sinh, nhưng giữ trong DOM (`data-trace-id`) để hỗ trợ kỹ thuật.
@@ -109,6 +125,11 @@ dựa trên các span có `status=ok` và `model_loaded=true`.
 - `list [--since 1h] [--status error|fallback|…] [--slow-ms 30000] [--cmid N] [--limit 50]`: bảng gồm thời gian, trạng thái, `duration_ms`, `ttfb_ms`, `llm_rounds`, chi phí.
 - `show <trace_id>`: cây span dạng waterfall (thụt lề theo parent, cột ms và thanh tỉ lệ), kèm `attrs` đã whitelist, các dòng `guard_event` và `tool_call_log` liên quan. Tuỳ chọn `--with-chat` in thêm `chat_message` đã redact. `--with-payload` in theo kind khi tài khoản DB có quyền đọc `agent_trace_payload`.
 - `stats [--since 24h]`: p50 / p95 / max theo từng `name` span; tỉ lệ `status`; tổng token và chi phí; số lượt có `model_loaded=false` (khởi động lạnh).
+- `agents-report --days N [--json]` nhóm theo ngày bắt đầu trace tại Việt Nam, gồm ngày hiện tại. Tỉ lệ lỗi bằng số lượt có trạng thái `error` hoặc `warming_up` chia cho tổng số lượt có trace. Tutor trả HTTP 503 khi `warming_up`, nên lượt đó được tính là sự cố phục vụ. Các trạng thái `ok`, `blocked`, `fallback`, `refused` và `client_disconnected` chỉ góp vào mẫu số.
+- Bảng có cột **Chặn** đếm lượt có `status=blocked`, cột **Dự phòng** đếm lượt có `status=fallback` và cột **Từ chối** giữ số lần refusal. Báo cáo cũng có p50/p95 nội suy của thời gian chạy, vòng LLM, token vào/ra, chi phí USD và số lần chạm giới hạn output. Vòng Tutor lấy theo harness. Với agent khác, số vòng tính từ bộ đếm trace và số lời gọi đã ghi usage, lấy số lớn hơn.
+- Agent eval vẫn xuất hiện với hậu tố `(eval)` trong bảng. Tên agent trong JSON giữ nguyên và có cờ `is_eval`. Danh mục dùng chung cho báo cáo và cảnh báo được định nghĩa trong `lms.agent.agent_monitor`.
+- Chi phí lấy từ `llm_usage` và gắn vào ngày bắt đầu của trace. Usage của judge online gộp vào Tutor. Usage không còn trace tương ứng (gồm lượt không lấy mẫu và trace đã prune) nhóm theo ngày ghi usage tại Việt Nam, trên dòng `(không trace)` riêng cho từng task. Token vào gồm cả token đọc và tạo cache khi có usage. Refusal và truncation lấy từ kết quả LLM đã ghi hoặc trạng thái kết thúc trace. Cờ giới hạn span/payload `truncated` có ý nghĩa riêng.
+- JSON trả về mảng theo ngày giảm dần, mỗi dòng có `day`, `agent`, `task`, `is_eval` (boolean), `runs`, `errors`, `error_rate` (0–1), `p50_ms`, `p95_ms`, `llm_rounds`, `input_tokens`, `output_tokens`, `cost_usd` (chuỗi thập phân), `blocked`, `fallbacks`, `refusals`, `truncations`. Dòng không trace có `runs=0`, `blocked=0`, `fallbacks=0`, `is_eval=false`, tỉ lệ lỗi và độ trễ là null.
 - `prune --older-than 90d [--dry-run]`.
 
 Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùng chung bảng này.
@@ -125,6 +146,12 @@ Dashboard web cho giáo viên hoặc admin (G5) để giai đoạn sau. Nó dùn
 
 - Mỗi lần thực thi hoặc tiếp tục workflow có thể tạo một trace `agent=analytics` theo cấu hình lấy mẫu. `session_id` là UUID của `analytics_run`, `courseid` là khoá học và `mode` là `shadow` hoặc `live`.
 - Mỗi bước thực thi có span `analytics.<tên bước>` theo danh sách 14 bước trong [04 §3](04-analytics-workflow.md). Thuộc tính được phép là `step_no`. `analytics_run_step` lưu trạng thái chính thức của bước kể cả khi tắt trace hoặc bỏ qua lấy mẫu.
+
+### 5d. Trace của import quiz, pipeline nội dung và RAG ingest
+
+- Import quiz gắn `courseid` và `userid` sau khi xác minh chữ ký và thời hạn request. Endpoint trả bản nháp. Thao tác lưu câu hỏi do plugin Moodle thực hiện bên ngoài request agent.
+- Content lưu một trace mỗi lần gọi lệnh. Mỗi batch có một span cho lần gửi và xử lý hoặc lần tiếp tục theo checkpoint. `requests` và `custom_id_count` lấy từ batch hoặc checkpoint. `succeeded` và `errored` đếm kết quả đã xử lý. `skipped_cached` của bước đếm số lần bỏ qua nhờ cache và kết quả đã lưu, kể cả lần chạy dùng hoàn toàn cache. Bước có kết quả thất bại ghi `status=error` cùng mã loại lỗi. Bộ đếm `batch_errors` trên bước giữ số lỗi kể cả khi đã đạt `MAX_SPANS`.
+- RAG ghi số lesson pack đã đọc và thời gian gọi embedder. Khi nội dung thay đổi, chunk thay thế cùng vị trí được đếm vào `updated`. `inserted` và `deleted` đếm phần thay đổi còn lại. `skipped` đếm các hash đã có.
 
 ## 6. Eval dùng trace
 `evals` lưu `trace_id` của từng ca. Báo cáo eval có cột `trace_id` cho ca fail, để mở bằng `trace show` (ví dụ: ca gọi đúng tool nhưng judge chấm sai nội dung).
@@ -154,7 +181,7 @@ Phase A (#84) gắn payload với `trace_id`. Bảng `agent_trace_payload(id, tr
 | `answer` | câu trả lời cuối gửi học sinh | stream |
 
 Quy tắc:
-- Bật bằng `TRACE_CAPTURE_CONTENT=true` cho các lượt Tutor được lấy mẫu. Mặc định cờ tắt.
+- Bật bằng `TRACE_CAPTURE_CONTENT=true` cho các lượt Tutor và import quiz được lấy mẫu. Mặc định cờ tắt. Import quiz chỉ lưu văn bản đã trích xuất dưới kind `prompt` trong Postgres, qua cùng bước redact và giới hạn. Tên tệp, ảnh, base64, ghi chú và bản nháp không vào payload.
 - Nội dung qua `redact_pii` trước khi ghi. Giới hạn mỗi payload là 32 KiB, riêng `tool_io` là 4 KiB. Payload vượt giới hạn lưu bản rút gọn với `truncated=true`.
 - **Không bao giờ** hiển thị `reasoning` cho học sinh hay giáo viên.
 - Các chunk `answer_bearing` chỉ lưu `chunk_id` trong `tool_io` và `retrieval`. Với attempt đang bảo vệ hoặc đề đang mở (#81), chỉ ghi metadata và quyết định guard vì văn bản prompt, suy luận và câu trả lời có thể nhắc đến đáp án.
@@ -168,6 +195,7 @@ Quy tắc:
   - `rag.rerank` → `RERANKER`;
   - `input_guard`, `output_guard`, `citation_check`, `leak_judge` → `GUARDRAIL`;
   - lượt → `AGENT`, có `session.id` khi đã xác thực và `user.id` băm HMAC-SHA256. Trace ID trên Phoenix là UUID của lượt ở Postgres dưới dạng 32 ký tự hex.
+- Resource `openinference.project.name` dùng project theo bảng agent ở §2. Tối đa năm provider khởi tạo khi có trace đầu tiên cho project. Tất cả dùng chung một exporter và hàng đợi. Project `lms` giữ dữ liệu lịch sử. Trace mới đi vào các project theo agent.
 - `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` để trống mặc định. Đặt URL OTLP/HTTP đầy đủ `http://phoenix:6006/v1/traces` cho agent trong Compose. CLI hoặc worker ghi trace agent có thể dùng cùng biến. `PHOENIX_API_KEY` cung cấp bearer token khi Phoenix bật xác thực.
 - `TRACE_CAPTURE_CONTENT=true` cho phép xuất nội dung đã redact và giới hạn theo §9.1. Document chỉ lấy từ payload retrieval đã kiểm soát của lượt. Chunk `answer_bearing` chỉ có ID. Khi capture tắt hoặc khi `protect_content` bật, Phoenix chỉ nhận metadata đã cho phép.
 - **Arize Phoenix** chạy container riêng, dùng database `phoenix` trên Postgres sẵn có. Production truy cập UI qua `/phoenix/` trên Caddy và đăng nhập Phoenix. Cả OTLP/HTTP và gRPC dùng mạng nội bộ của Compose.
@@ -180,7 +208,7 @@ Quy tắc:
 docker compose --env-file .env -f infra/docker-compose.yml --profile observability up -d --build --wait
 ```
 
-Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor. Profile `observability` chạy Phoenix và bước tạo database. Phoenix nghe trên loopback của máy local.
+Mở `http://127.0.0.1:6006`, gửi một lượt Tutor và xem project `lms-tutor`. Profile `observability` chạy Phoenix và bước tạo database. Phoenix nghe trên loopback của máy local.
 
 ### 9.3 Theo dõi đánh giá (evaluation)
 - **Offline (B2b):** `make eval-phoenix` hoặc `--phoenix` gửi kết quả tổng hợp
@@ -214,10 +242,21 @@ Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor
   - lượt bị khoá do đang thi.
 - `lms-agent trace guard-alerts --send` xếp email vào `notification_outbox` cho `ANALYTICS_ADMIN_EMAIL`. `--send --deliver` xử lý email đã xếp hàng bằng kênh email của Analytics.
   - Leak judge fail-closed cảnh báo một lần mỗi ngày Việt Nam khi số lượt vượt `TRACE_GUARD_FAIL_CLOSED_THRESHOLD` (mặc định 3).
-  - Escalation cảnh báo một lần theo ID khi bản ghi Moodle còn `open` hơn 30 phút. Truy vấn dùng chung PostgreSQL với Moodle trong các stack Compose của repo.
+  - Escalation cảnh báo một lần theo ID khi bản ghi Moodle còn `open` hơn 30 phút. Truy vấn dùng chung PostgreSQL với Moodle trong các stack Compose của repo. Các cảnh báo agent vẫn chạy khi chưa có bảng Moodle trên PostgreSQL.
   - Fallback cảnh báo một lần mỗi ngày Việt Nam khi tỉ lệ đạt cả hệ số `TRACE_GUARD_FALLBACK_MULTIPLIER` (mặc định 2) và mức tăng `TRACE_GUARD_FALLBACK_MIN_INCREASE` (mặc định 5 điểm phần trăm). Đường cơ sở là trung bình tỉ lệ theo ngày trong 7 ngày trước, tính trên các ngày có lượt.
   - Judge online cảnh báo khi tỉ lệ đạt thấp hơn `TRACE_JUDGE_MIN_PASS_RATE` (mặc định `0.8`) trong ba ngày Việt Nam liên tiếp. Mỗi ngày phải có ít nhất `TRACE_JUDGE_MIN_SAMPLES` mẫu (mặc định `5`). Ngày thiếu mẫu làm đứt chuỗi. Lệnh xét chuỗi kết thúc hôm nay và hôm qua để tính cả điểm ghi qua nửa đêm. Email chỉ xếp một lần cho mỗi ngày kết thúc chuỗi.
   - Nếu phát hiện `leaks_answer=true` trên lượt được bảo vệ, lần chạy `guard-alerts` tiếp theo trong ngày phát hiện sẽ xếp một email riêng. Cảnh báo này áp dụng ngay từ mẫu đầu tiên và chỉ xếp một lần mỗi ngày. Email judge chỉ ghi số liệu.
+
+### 9.5 Cảnh báo sức khoẻ agent
+
+Cùng lệnh `guard-alerts` kiểm tra các tín hiệu dưới đây theo ngày hiện tại tại Việt Nam. Email quản trị dùng chung outbox, chỉ ghi số liệu và mã kỹ thuật.
+
+| Cảnh báo | Điều kiện và khoá chống trùng |
+|---|---|
+| `agent_error_rate` | Chỉ xét agent production trong danh mục. Danh sách agent eval bị loại hiện có `tutor_eval`. Agent phải có ít nhất một sự cố hệ thống, số lượt đã ghi trace trong ngày đạt `TRACE_AGENT_MIN_RUNS` (mặc định 5) và tỉ lệ lỗi đạt `TRACE_AGENT_ERROR_RATE` (mặc định 0,2), theo quy ước của `agents-report`. Một email mỗi agent mỗi ngày. |
+| `analytics_run_failed` | Workflow lỗi hoặc còn dang dở. Ngày lấy theo thời điểm kết thúc nếu có, nếu chưa thì lấy lúc bắt đầu. Một email giám sát mỗi UUID của `analytics_run`. |
+| `content_batch_errors` | Lần chạy content kết thúc trong ngày có batch với `errored > 0` hoặc tổng `batch_errors` trên bước lớn hơn 0. Một email mỗi UUID trace. |
+| `llm_daily_cost` | Tổng USD từ mọi dòng `llm_usage` ghi trong ngày vượt `TRACE_DAILY_COST_ALERT_USD`. Mặc định 0 là tắt. Một email mỗi ngày. |
 
 Bootstrap production cài và bật timer `lms-guard-alerts@` chạy mỗi 15 phút. Điền
 `ANALYTICS_ADMIN_EMAIL` trong `.env` để nhận cảnh báo. Service chạy `trace prune`

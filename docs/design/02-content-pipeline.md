@@ -9,6 +9,17 @@ Biến tài liệu Toán THCS dạng PDF, gồm SGK và cặp lý thuyết – b
 
 Nguyên tắc: mọi bước **idempotent, resume được**, cache theo hash; chi phí LLM được ghi vào `llm_usage`; **chỉ nội dung đã `approved` mới được export**.
 
+### Trace khi chạy pipeline
+
+`lms-content ocr|structure|kc|questions` tạo một trace `content` cho mỗi lần gọi
+được lấy mẫu, với `fields.book`, `fields.step` và một span của bước. Mỗi batch
+có một span chứa số request, số kết quả thành công/lỗi, số mục lấy từ cache
+và số `custom_id` phân biệt. Khi dùng hoàn toàn cache, span bước vẫn có
+`skipped_cached` và lệnh tiếp tục dùng đầu ra đã lưu. Usage chỉ phát sinh khi
+xử lý lời gọi LLM và giữ liên kết đến trace đã ghi usage khi tiếp tục batch.
+Các span, bộ đếm và việc giới hạn số span không tham gia quyết định cache
+hoặc checkpoint. Xem [danh mục span và cảnh báo](08-agent-tracing.md#5d-trace-của-import-quiz-pipeline-nội-dung-và-rag-ingest).
+
 ## 2. CLI & thư mục dữ liệu
 
 ```

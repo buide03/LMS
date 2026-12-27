@@ -66,6 +66,16 @@ Timer chạy `trace prune` trước khi gửi cảnh báo. Khi bước gửi l�
 kết quả dọn trace và lỗi gửi. Nếu bổ sung địa chỉ email sau khi triển khai,
 chạy `sudo bash infra/prod/compose.sh up -d --wait agent` để áp dụng cấu hình.
 
+Các ngưỡng trong `.env` áp dụng theo ngày Việt Nam.
+
+| Biến | Mặc định | Tác dụng |
+|---|---:|---|
+| `TRACE_AGENT_ERROR_RATE` | `0.2` | Cảnh báo khi tỉ lệ lỗi agent đạt 20%. |
+| `TRACE_AGENT_MIN_RUNS` | `5` | Số lượt có trace tối thiểu để xét tỉ lệ lỗi. |
+| `TRACE_DAILY_COST_ALERT_USD` | `0` | Cảnh báo khi tổng USD trong `llm_usage` vượt ngưỡng. Đặt 0 để tắt. Cấu hình `LLM_PRICING` để tính chi phí theo provider. |
+
+Xem số lượt và chi phí bằng `sudo bash infra/prod/compose.sh exec -T agent lms-agent trace agents-report --days 7`.
+
 Lên lịch bảo trì trước khi chạy lại bootstrap để cập nhật image hoặc export.
 Giữ cùng tên miền, mã khoá và secret đã cấp. Nếu bootstrap dừng giữa chừng,
 xử lý lỗi rồi chạy lại từ đầu. Với lỗi token, xác nhận token trong `.env` thuộc
@@ -84,7 +94,8 @@ sẵn sàng. Nếu Phoenix lỗi, LMS vẫn phục vụ và tiếp tục ghi tra
 2. Tạo **system API key** trong phần cài đặt Phoenix, rồi lưu vào `PHOENIX_API_KEY`
    trong `.env`. Đặt `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://phoenix:6006/v1/traces`.
 3. Chạy `sudo bash infra/prod/compose.sh up -d --wait agent` để áp dụng. Gửi một
-   lượt Tutor và kiểm tra trace trong project `lms` ở Phoenix. Giữ
+   lượt Tutor và kiểm tra trace trong project `lms-tutor` ở Phoenix. Các project
+   còn lại là `lms-analytics`, `lms-memory`, `lms-content` và `lms-teacher-upload`. Giữ
    `TRACE_CAPTURE_CONTENT=false` để chỉ gửi metadata. Phoenix dọn trace sau 30 ngày
    theo chính sách mặc định của project.
 
