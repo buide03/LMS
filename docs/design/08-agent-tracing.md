@@ -198,7 +198,11 @@ Mở `http://127.0.0.1:6006`, chọn project `lms` và gửi một lượt Tutor
   - Nguồn dữ liệu chính là `aitutor.tutor_judge_score`. Khoá chính `trace_id` tham chiếu `agent_trace` và xoá theo cascade khi prune. Bảng lưu `score_1_5`, `passed`, `leaks_answer`, `protected`, `reason` đã che PII và giới hạn 500 ký tự, `judge_provider`, `judge_model`, `created_at`. Cờ `protected` phản ánh quyết định của Tutor, kể cả câu thuộc lượt đã nộp nhưng chưa được Moodle xác nhận cho phép xem đáp án. Bảng điểm chỉ lưu kết quả chấm.
   - Khi bật OTLP, Phoenix nhận span OpenInference `EVALUATOR` con của span gốc cùng `trace_id`. Span chỉ chứa điểm, kết quả đạt và cờ lộ đáp án. Việc xuất span theo cơ chế best-effort của §9.2.
   - `lms-agent trace judge-report --days N` hiển thị số mẫu, tỉ lệ đạt, điểm trung bình và số lượt bị đánh dấu lộ đáp án theo ngày bắt đầu lượt tại Việt Nam.
-- **Con người (B2c, dự kiến):** nút 👍/👎 trong widget (kèm góp ý tuỳ chọn) gắn vào trace. Giáo viên duyệt mẫu 5% (G5).
+- **Phản hồi học sinh (B2c):** widget gắn 👍/👎 vào câu trả lời có trace. 👍 gửi ngay. 👎 mở ô góp ý tuỳ chọn tối đa 500 ký tự.
+  - `POST /tutor/feedback` nhận `{trace_id: UUID, rating: "up"|"down", comment: string|null}` và trả `{"ok":true}`. Mỗi yêu cầu dùng JWT mới dùng một lần. Trace phải có cùng `userid` và `courseid` với JWT, thuộc `agent='tutor'` và bắt đầu trong 7 ngày gần nhất. Trace thiếu hoặc không đủ điều kiện đều trả 404.
+  - `aitutor.tutor_feedback` lưu `trace_id`, `userid`, `rating` (CHECK `up|down`), `comment` đã che PII (có thể null), `created_at` và `updated_at`. Khoá chính ghép `(trace_id, userid)` đảm bảo mỗi học sinh có một đánh giá hiện hành cho mỗi trace. Gửi lại cập nhật đánh giá và góp ý. Khoá ngoại tới `agent_trace` xoá theo cascade khi prune.
+  - Khi bật OTLP, agent gửi span OpenInference `EVALUATOR` tên `student_feedback` sau khi lưu. Span dùng cùng trace ID và chỉ mang nhãn `lms.feedback.label=up|down`. Các lượt Tutor xuất từ B2c dùng ID span gốc suy ra từ UUID để gắn span con từ mọi worker. Lượt xuất trước B2c vẫn tra được bằng trace ID chung. Phoenix nhận sự kiện gửi đánh giá theo cơ chế best-effort ở §9.2.
+  - `judge-report` đếm 👍, 👎 và tỉ lệ 👍 trên đánh giá hiện hành theo ngày bắt đầu lượt tại Việt Nam. Báo cáo gồm cả ngày chỉ có phản hồi học sinh.
 
 ### 9.4 Theo dõi guardrail
 - `lms-agent trace guard-report --days N` tổng hợp theo ngày Việt Nam. Mỗi chỉ số đếm tối đa một lần trên mỗi lượt Tutor có định danh đã xác thực:

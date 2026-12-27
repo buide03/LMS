@@ -680,6 +680,52 @@ body:has(#local-aitutor-chat:not([hidden])) .btn-footer-popover {
     text-underline-offset: 2px;
 }
 
+.local-aitutor-feedback {
+    align-items: center;
+    color: var(--vcs-accent-ink);
+    display: flex;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+}
+
+.local-aitutor-feedback button {
+    background: #fff;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    color: inherit;
+    min-height: 1.75rem;
+    min-width: 1.75rem;
+    padding: 0.1rem 0.35rem;
+}
+
+.local-aitutor-feedback button:hover:not(:disabled),
+.local-aitutor-feedback button[aria-pressed="true"] {
+    background: #e0e7ff;
+    border-color: #6366f1;
+}
+
+.local-aitutor-feedback button:disabled {
+    opacity: 0.6;
+}
+
+.local-aitutor-feedback form:not([hidden]) {
+    align-items: flex-end;
+    display: flex;
+    flex-basis: 100%;
+    gap: 0.35rem;
+}
+
+.local-aitutor-feedback textarea {
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    flex: 1;
+    min-width: 0;
+    padding: 0.25rem 0.4rem;
+    resize: vertical;
+}
+
 #local-aitutor-panel .card-footer.aitutor-compose-dock {
     background: #fff;
     border-top: 1px solid var(--vcs-line);

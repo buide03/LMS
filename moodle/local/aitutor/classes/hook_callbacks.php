@@ -277,6 +277,12 @@ class hook_callbacks {
             'chat_state_listening',
             'chat_state_thinking',
             'chat_state_speaking',
+            'chat_feedback_up',
+            'chat_feedback_down',
+            'chat_feedback_comment',
+            'chat_send',
+            'chat_feedback_thanks',
+            'chat_feedback_error',
         ], 'local_aitutor');
         $page->requires->js_call_amd('local_aitutor/chat', 'init', [[
             'cmid' => (int) $page->cm->id,

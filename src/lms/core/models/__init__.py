@@ -224,6 +224,27 @@ class TutorJudgeScore(Base):
     )
 
 
+class TutorFeedback(Base):
+    __tablename__ = "tutor_feedback"
+    __table_args__ = (
+        CheckConstraint("rating IN ('up', 'down')", name="ck_tutor_feedback_rating"),
+    )
+
+    trace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("aitutor.agent_trace.trace_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    userid: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    rating: Mapped[str] = mapped_column(Text)
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
 class EscalationOutbox(Base):
     __tablename__ = "escalation_outbox"
     __table_args__ = (Index("ix_escalation_outbox_next_attempt_at", "next_attempt_at"),)
@@ -258,6 +279,7 @@ __all__ = [
     "StudentMemory",
     "TeacherPreferences",
     "ToolCallLog",
+    "TutorFeedback",
     "TutorJudgeScore",
     "TutorSession",
 ]

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from lms.agent import guard_monitor
 from lms.agent.analytics.domain import Deferred, GateError
 from lms.agent.analytics.pipeline import postgres_lock
+from lms.agent.tutor.feedback import feedback_days
 from lms.core.config import get_settings
 from lms.core.db import get_engine, get_session
 from lms.core.models import (
@@ -293,13 +294,23 @@ def guard_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None
 @traces.command()
 def judge_report(days: Annotated[int, typer.Option(min=1, max=365)] = 7) -> None:
     """Hiển thị điểm đánh giá của Trợ giảng AI theo ngày tại Việt Nam."""
+    now = _clock()
     with _session() as session:
-        rows = guard_monitor.judge_days(session, _clock(), days)
-    typer.echo("Ngày        Số mẫu  Tỉ lệ đạt  Điểm trung bình  Lượt lộ đáp án")
-    for row in rows:
+        judge = {row.day: row for row in guard_monitor.judge_days(session, now, days)}
+        feedback = {row.day: row for row in feedback_days(session, now, days)}
+    typer.echo(
+        "Ngày        Số mẫu  Tỉ lệ đạt  Điểm trung bình  Lượt lộ đáp án    👍    👎  Tỉ lệ 👍"
+    )
+    for day in sorted(judge.keys() | feedback.keys(), reverse=True):
+        score = judge.get(day)
+        votes = feedback.get(day)
+        pass_rate = f"{score.pass_rate:.1%}" if score else "—"
+        average = f"{score.average_score:.2f}" if score else "—"
+        up_rate = f"{votes.up_rate:.1%}" if votes else "—"
         typer.echo(
-            f"{row.day} {row.samples:7}  {row.pass_rate:9.1%}  "
-            f"{row.average_score:15.2f}  {row.leaks_answer:14}"
+            f"{day} {score.samples if score else 0:7}  {pass_rate:>9}  "
+            f"{average:>15}  {score.leaks_answer if score else 0:14}  "
+            f"{votes.up if votes else 0:4}  {votes.down if votes else 0:4}  {up_rate:>8}"
         )
 
 

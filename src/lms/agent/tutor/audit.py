@@ -228,7 +228,8 @@ class TurnAudit:
             )
         )
 
-    def persist(self) -> None:
+    def persist(self) -> bool:
+        """Persist the audit and report whether the trace was committed."""
         if self.trace:
             self.trace.finish()
             self.export_trace()
@@ -238,25 +239,23 @@ class TurnAudit:
                 self.trace.status,
                 self.trace.fields["duration_ms"],
             )
+        write_trace = self.trace is not None and (
+            self.trace.collect_spans or bool(self.trace.fields.get("memory_session"))
+        )
         if self.rows or self.trace:
             try:
                 with get_session() as session, session.begin():
-                    if (
-                        self.trace
-                        and (
-                            self.trace.collect_spans
-                            or self.trace.fields.get("memory_session")
-                        )
-                        and not self.persist_trace(session)
-                    ):
-                        return
+                    if write_trace and not self.persist_trace(session):
+                        return False
                     session.add_all(self.rows)
-            except Exception as exc:  # noqa: BLE001 - Persistence is best effort after delivery.
+            except Exception as exc:  # noqa: BLE001 - Audit failure must not break chat.
                 logger.warning(
                     "tutor_audit_write_failed type=%s trace_id=%s",
                     type(exc).__name__,
                     self.trace_id,
                 )
+                return False
+        return write_trace
 
     def persist_trace(self, session: Session) -> bool:
         trace = self.trace

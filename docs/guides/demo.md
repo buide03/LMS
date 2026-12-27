@@ -64,6 +64,9 @@ bước build kiểm tra thêm SHA-256 của chính gói đã tải.
 4. Nộp lượt làm, mở trang xem lại và hỏi vì sao câu đã làm đúng hoặc sai.
    Kiểm tra Tutor nhận diện trạng thái đã nộp và có thể giải thích dựa trên dữ
    liệu Moodle cung cấp.
+5. Trên Book, bấm 👍 dưới một câu trả lời đã hoàn tất. Ở câu trả lời khác, bấm 👎,
+   nhập góp ý nếu muốn rồi bấm **Gửi**. Widget hiện “Cảm ơn bạn đã góp ý” và
+   giữ trạng thái đã chọn. Câu trả lời dự phòng hoặc lượt thiếu trace không có nút.
 
 ## Kiểm tra khi review
 

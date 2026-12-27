@@ -126,7 +126,7 @@ const renderMarkdown = (message, text, context) => {
  *
  * @param {ReadableStream} stream Agent response body
  * @param {function(string): void} onText Callback for response fragments
- * @returns {Promise<string|null>} Trace ID from the completion event
+ * @returns {Promise<{traceId: string, canRate: boolean}|null>} Trace information from the completion event
  */
 const readEventStream = async(stream, onText) => {
     const reader = stream.getReader();
@@ -152,8 +152,10 @@ const readEventStream = async(stream, onText) => {
                     }
                     if (eventType === 'done') {
                         try {
-                            const traceId = JSON.parse(data.join('\n'))?.trace_id;
-                            return typeof traceId === 'string' ? traceId : null;
+                            const completion = JSON.parse(data.join('\n'));
+                            const traceId = completion?.trace_id;
+                            return typeof traceId === 'string'
+                                ? {traceId, canRate: completion.feedback_available !== false} : null;
                         } catch {
                             return null;
                         }
@@ -179,33 +181,125 @@ const readEventStream = async(stream, onText) => {
 };
 
 /**
- * Request a streamed response using the current token.
+ * Post to the agent with a fresh token, retrying once if the token is rejected.
  *
- * @param {object} credentials Token and agent URL from Moodle
- * @param {object} payload Chat request body
+ * @param {Function} getToken Issues a single-use JWT and returns the agent URL
+ * @param {string} route Tutor endpoint name
+ * @param {object} payload JSON request body
+ * @param {string} accept Expected media type
  * @param {AbortSignal} signal Signal used to bound the request duration
  * @returns {Promise<Response>}
  */
-const requestChat = (credentials, payload, signal) => {
-    const url = new URL(credentials.agent_url);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-        throw new Error('Invalid Tutor URL');
+const postTutor = async(getToken, route, payload, accept, signal) => {
+    const send = async() => {
+        const credentials = await getToken();
+        const url = new URL(credentials.agent_url);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+            throw new Error('Invalid Tutor URL');
+        }
+        url.pathname = url.pathname.replace(/\/+$/, '') + '/tutor/' + route;
+        url.search = '';
+        url.hash = '';
+        return fetch(url, {
+            method: 'POST',
+            headers: {
+                'Accept': accept,
+                'Authorization': 'Bearer ' + credentials.token,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+            credentials: 'omit',
+            redirect: 'error',
+            cache: 'no-store',
+            signal,
+        });
+    };
+    const response = await send();
+    if (response.status === 401) {
+        await response.body?.cancel();
+        return send();
     }
-    url.pathname = url.pathname.replace(/\/+$/, '') + '/tutor/chat';
-    url.search = '';
-    url.hash = '';
-    return fetch(url, {
-        method: 'POST',
-        headers: {
-            'Accept': 'text/event-stream',
-            'Authorization': 'Bearer ' + credentials.token,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        credentials: 'omit',
-        redirect: 'error',
-        cache: 'no-store',
-        signal,
+    return response;
+};
+
+/**
+ * Add rating controls beneath a completed reply.
+ *
+ * @param {HTMLElement} reply The bot reply
+ * @param {string} traceId ID of the completed turn
+ * @param {Function} getToken Issues a single-use JWT and returns the agent URL
+ * @param {object} labels Localized feedback strings
+ */
+const addFeedback = (reply, traceId, getToken, labels) => {
+    const feedback = document.createElement('div');
+    feedback.className = 'local-aitutor-feedback';
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.textContent = '👍';
+    up.setAttribute('aria-label', labels.up);
+    up.setAttribute('aria-pressed', 'false');
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.textContent = '👎';
+    down.setAttribute('aria-label', labels.down);
+    down.setAttribute('aria-pressed', 'false');
+    down.setAttribute('aria-expanded', 'false');
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+
+    const form = document.createElement('form');
+    form.hidden = true;
+    const comment = document.createElement('textarea');
+    comment.name = 'feedback_comment';
+    comment.rows = 2;
+    comment.maxLength = 500;
+    comment.placeholder = labels.comment;
+    comment.setAttribute('aria-label', labels.comment);
+    const send = document.createElement('button');
+    send.type = 'submit';
+    send.textContent = labels.send;
+    form.append(comment, send);
+    feedback.append(up, down, status, form);
+    reply.append(feedback);
+
+    const submit = async(rating, text) => {
+        if (send.disabled) {
+            return;
+        }
+        up.disabled = down.disabled = send.disabled = comment.disabled = true;
+        status.textContent = '';
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 15000);
+        try {
+            const payload = {trace_id: traceId, rating, comment: text};
+            const response = await postTutor(getToken, 'feedback', payload, 'application/json', controller.signal);
+            if (!response.ok || (await response.json())?.ok !== true) {
+                throw new Error('Invalid Tutor feedback response');
+            }
+            up.setAttribute('aria-pressed', String(rating === 'up'));
+            down.setAttribute('aria-pressed', String(rating === 'down'));
+            down.setAttribute('aria-expanded', 'false');
+            form.hidden = true;
+            comment.value = '';
+            status.textContent = labels.thanks;
+        } catch {
+            status.textContent = labels.error;
+        } finally {
+            window.clearTimeout(timer);
+            up.disabled = down.disabled = send.disabled = comment.disabled = false;
+        }
+    };
+    up.addEventListener('click', () => submit('up', null));
+    down.addEventListener('click', () => {
+        status.textContent = '';
+        form.hidden = false;
+        down.setAttribute('aria-expanded', 'true');
+        comment.focus();
+        comment.scrollIntoView({block: 'nearest'});
+    });
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        void submit('down', comment.value.trim() || null);
     });
 };
 
@@ -313,6 +407,12 @@ export const init = async(context) => {
         listeningText,
         thinkingText,
         speakingText,
+        feedbackUp,
+        feedbackDown,
+        feedbackComment,
+        feedbackSend,
+        feedbackThanks,
+        feedbackError,
     ] = await getStrings([
         {key: 'chat_waiting', component: 'local_aitutor'},
         {key: 'chat_error', component: 'local_aitutor'},
@@ -320,7 +420,17 @@ export const init = async(context) => {
         {key: 'chat_state_listening', component: 'local_aitutor'},
         {key: 'chat_state_thinking', component: 'local_aitutor'},
         {key: 'chat_state_speaking', component: 'local_aitutor'},
+        {key: 'chat_feedback_up', component: 'local_aitutor'},
+        {key: 'chat_feedback_down', component: 'local_aitutor'},
+        {key: 'chat_feedback_comment', component: 'local_aitutor'},
+        {key: 'chat_send', component: 'local_aitutor'},
+        {key: 'chat_feedback_thanks', component: 'local_aitutor'},
+        {key: 'chat_feedback_error', component: 'local_aitutor'},
     ]);
+    const feedbackLabels = {
+        up: feedbackUp, down: feedbackDown, comment: feedbackComment,
+        send: feedbackSend, thanks: feedbackThanks, error: feedbackError,
+    };
     const stateLabels = {
         idle: idleText,
         listening: listeningText,
@@ -463,11 +573,7 @@ export const init = async(context) => {
         const timer = window.setTimeout(() => controller.abort(), 90000);
         let answer = '';
         try {
-            let response = await requestChat(await getToken(), payload, controller.signal);
-            if (response.status === 401) {
-                await response.body?.cancel();
-                response = await requestChat(await getToken(), payload, controller.signal);
-            }
+            const response = await postTutor(getToken, 'chat', payload, 'text/event-stream', controller.signal);
             if (response.status === 403) {
                 const failure = await response.json();
                 if (failure.code === 'exam_active') {
@@ -486,7 +592,7 @@ export const init = async(context) => {
             if (headerTraceId) {
                 reply.dataset.traceId = headerTraceId;
             }
-            const traceId = await readEventStream(response.body, fragment => {
+            const completion = await readEventStream(response.body, fragment => {
                 if (!answer) {
                     setMascotState('speaking');
                 }
@@ -494,10 +600,13 @@ export const init = async(context) => {
                 renderMarkdown(reply, answer, context);
                 scrollBox.scrollTop = scrollBox.scrollHeight;
             });
-            if (traceId) {
-                reply.dataset.traceId = traceId;
+            if (completion?.traceId) {
+                reply.dataset.traceId = completion.traceId;
             }
             notifyFilterContentUpdated([reply]);
+            if (answer && completion?.canRate) {
+                addFeedback(reply, completion.traceId, getToken, feedbackLabels);
+            }
             scrollBox.scrollTop = scrollBox.scrollHeight;
             status.textContent = '';
         } catch (error) {
