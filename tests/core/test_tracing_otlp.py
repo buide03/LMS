@@ -1,5 +1,6 @@
 import hmac
 import json
+from datetime import UTC, datetime
 from unittest.mock import Mock
 
 import pytest
@@ -184,6 +185,20 @@ def test_captured_content_is_redacted_and_bounded(collector):
     attrs = str([dict(item.attributes) for item in spans.values()])
     assert "example.invalid" not in attrs
     assert "&#64;" not in attrs
+
+
+def test_student_feedback_uses_exported_parent_and_only_rating_metadata(collector):
+    trace = export_turn()
+    otlp.export_student_feedback(trace.trace_id, "down", datetime.now(UTC))
+    spans = collector()
+    root = spans["tutor"]
+    feedback = spans["student_feedback"]
+    assert feedback.context.trace_id == root.context.trace_id == trace.trace_id.int
+    assert feedback.parent.span_id == root.context.span_id
+    assert feedback.attributes == {
+        "openinference.span.kind": "EVALUATOR",
+        "lms.feedback.label": "down",
+    }
 
 
 @pytest.mark.parametrize(("capture", "protected"), [(False, False), (True, True)])

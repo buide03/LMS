@@ -60,6 +60,12 @@ Khi lượt chat chưa có sự kiện để gửi trong 15 giây, agent gửi c
 - Phiên kết thúc sau 20 phút không hoạt động hoặc khi lượt 41 mở phiên mới, mang theo tóm tắt.
 - Model `claude-opus-5-5`; effort `low` cho mode reading, `medium` khi giảng lại (hint ≥ 3) hoặc đọc ảnh bài làm. Dùng mid-conversation effort message nếu đổi effort giữa phiên để không mất cache.
 
+### Phản hồi câu trả lời (#122)
+
+- Với lượt có trace đánh giá được, agent lưu audit trước sự kiện `done` để nút phản hồi dùng được ngay khi hiện. Lượt fallback hoặc không lưu được trace gửi `feedback_available: false` trong `done`. Widget chỉ hiện nút khi `done` có `trace_id` và cho phép đánh giá.
+- `POST /tutor/feedback` nhận JSON `{trace_id, rating, comment}`. `rating` là `up` hoặc `down`, `comment` là chuỗi tuỳ chọn tối đa 500 ký tự hoặc `null`. Widget lấy JWT mới trước mỗi yêu cầu và thử lại đúng một lần với JWT mới nếu nhận 401.
+- Agent xác thực JWT dùng một lần như chat. Trace phải là lượt Tutor của đúng học sinh và khoá trong 7 ngày gần nhất. Agent trả 404 chung nếu trace không đủ điều kiện. Khi lưu thành công, agent che PII trong góp ý, cập nhật đánh giá hiện hành và trả `{"ok":true}`. Xem [08 §9.3](08-agent-tracing.md#93-theo-dõi-đánh-giá-evaluation) về bảng và Phoenix.
+
 ### Bản demo #37
 
 - Agent dùng một JWT cho mỗi lượt. Widget #22 đã làm mới token và thử lại một lần khi nhận 401.

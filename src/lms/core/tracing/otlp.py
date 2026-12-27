@@ -31,7 +31,9 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.id_generator import RandomIdGenerator
 from opentelemetry.trace import (
     NonRecordingSpan,
+    SpanContext,
     StatusCode,
+    TraceFlags,
     Tracer,
     set_span_in_context,
 )
@@ -45,6 +47,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LOCAL_HASH_KEY = token_bytes(32)
 _TRACER_LOCK = Lock()
 _TRACE_ID: ContextVar[int | None] = ContextVar("otlp_trace_id", default=None)
+_ROOT_SPAN_ID: ContextVar[int | None] = ContextVar("otlp_root_span_id", default=None)
 _KINDS = OpenInferenceSpanKindValues
 _SPAN_KINDS = {
     "llm.call": _KINDS.LLM,
@@ -73,6 +76,14 @@ class TraceIdGenerator(RandomIdGenerator):
 
     def generate_trace_id(self) -> int:
         return _TRACE_ID.get() or super().generate_trace_id()
+
+    def generate_span_id(self) -> int:
+        return _ROOT_SPAN_ID.get() or super().generate_span_id()
+
+
+def _tutor_root_span_id(trace_id: UUID) -> int:
+    # A later feedback request can recover the parent ID in any agent worker.
+    return trace_id.int >> 64
 
 
 @lru_cache(maxsize=1)
@@ -218,6 +229,9 @@ def _emit(tracer: Tracer, trace: Trace, payloads: Iterable[ExportPayload]) -> No
             )
 
     token = _TRACE_ID.set(trace.trace_id.int)
+    root_token = _ROOT_SPAN_ID.set(
+        _tutor_root_span_id(trace.trace_id) if trace.agent == "tutor" else None
+    )
     try:
         root = tracer.start_span(
             trace.agent,
@@ -226,6 +240,7 @@ def _emit(tracer: Tracer, trace: Trace, payloads: Iterable[ExportPayload]) -> No
             start_time=_timestamp(trace.started_at),
         )
     finally:
+        _ROOT_SPAN_ID.reset(root_token)
         _TRACE_ID.reset(token)
     root.set_status(_status(trace.status))
     assert trace.ended_at is not None
@@ -292,25 +307,50 @@ def export_evaluator(
 ) -> None:
     """Queue the verdict metadata as a child of the already exported Tutor root."""
     parent = trace._otlp_root_context
-    if parent is None:
-        return
+    if parent is not None:
+        _export_evaluator(
+            parent,
+            started_at,
+            "tutor.online_judge",
+            {
+                "lms.judge.score_1_5": score_1_5,
+                "lms.judge.passed": passed,
+                "lms.judge.leaks_answer": leaks_answer,
+            },
+        )
+
+
+def export_student_feedback(trace_id: UUID, rating: str, started_at: datetime) -> None:
+    """Queue the rating as a child of the Tutor root, without student content."""
+    parent = SpanContext(
+        trace_id=trace_id.int,
+        span_id=_tutor_root_span_id(trace_id),
+        is_remote=True,
+        trace_flags=TraceFlags(TraceFlags.SAMPLED),
+    )
+    _export_evaluator(
+        parent, started_at, "student_feedback", {"lms.feedback.label": rating}
+    )
+
+
+def _export_evaluator(
+    parent: SpanContext, started_at: datetime, name: str, attributes: dict
+) -> None:
     try:
         with _TRACER_LOCK:
             tracer = _tracer()
         if tracer is None:
             return
         evaluator = tracer.start_span(
-            "tutor.online_judge",
+            name,
             context=set_span_in_context(NonRecordingSpan(parent), Context()),
             attributes={
                 Attr.OPENINFERENCE_SPAN_KIND: _KINDS.EVALUATOR.value,
-                "lms.judge.score_1_5": score_1_5,
-                "lms.judge.passed": passed,
-                "lms.judge.leaks_answer": leaks_answer,
+                **attributes,
             },
             start_time=_timestamp(started_at),
         )
         evaluator.set_status(StatusCode.OK)
         evaluator.end()
-    except Exception as exc:  # noqa: BLE001 - The database score is already committed.
+    except Exception as exc:  # noqa: BLE001 - The database write is already committed.
         logger.warning("tutor_evaluator_otlp_queue_failed type=%s", type(exc).__name__)

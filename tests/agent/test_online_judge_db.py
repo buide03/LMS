@@ -231,8 +231,8 @@ def test_judge_report_and_three_consecutive_days(judge_db, monkeypatch):
     report = runner.invoke(cli.app, ["trace", "judge-report", "--days", "2"])
     assert report.exit_code == 0, report.exception
     assert [line.split() for line in report.output.splitlines()[1:]] == [
-        ["2026-12-28", "5", "60.0%", "3.20", "0"],
-        ["2026-12-27", "5", "40.0%", "2.80", "0"],
+        ["2026-12-28", "5", "60.0%", "3.20", "0", "0", "0", "—"],
+        ["2026-12-27", "5", "40.0%", "2.80", "0", "0", "0", "—"],
     ]
 
 

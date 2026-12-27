@@ -521,7 +521,7 @@ def test_online_judge_includes_only_verified_exercise_details(demo, judge_input,
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ["ok", "error", "refusal"])
 async def test_online_judge_runs_after_sse_and_does_not_block_chat(
-    demo, demo_settings, monkeypatch, caplog, outcome
+    demo, demo_settings, audit_rows, monkeypatch, caplog, outcome
 ):
     _, models, _ = demo
     demo_settings.trace_enabled = True
@@ -532,6 +532,11 @@ async def test_online_judge_runs_after_sse_and_does_not_block_chat(
 
     async def app(scope, receive, send):
         async def track_send(message):
+            if message.get("body", b"").startswith(b"event: done\n"):
+                assert any(
+                    isinstance(row, dict) and row.get("agent") == "tutor"
+                    for row in audit_rows
+                )
             await send(message)
             if message["type"] == "http.response.body":
                 frames.append(message["body"])
@@ -1698,7 +1703,10 @@ def test_protected_judge_stays_fail_closed_when_its_usage_exceeds_budget(
     models.responses = [response(hint, usage=llm.Usage(input_tokens=5))]
     reply = chat(client, mode="exercise", cmid=41, attempt_id=99)
     result = events(reply)
-    assert result[-1] == ("done", {"trace_id": reply.headers["X-Trace-Id"]})
+    assert result[-1] == (
+        "done",
+        {"trace_id": reply.headers["X-Trace-Id"], "feedback_available": False},
+    )
     assert hint not in result[0][1] and "lesson:" not in result[0][1]
     assert len(models.judge_calls) == 1
     (guard,) = [
@@ -2307,7 +2315,7 @@ def test_audit_write_error_does_not_break_sse_or_log_exception_details(
     reply = chat(client, message=pii)
     trace_id = reply.headers["X-Trace-Id"]
     frames = events(reply)
-    assert frames[-1] == ("done", {"trace_id": trace_id})
+    assert frames[-1] == ("done", {"trace_id": trace_id, "feedback_available": False})
     assert "".join(payload for event, payload in frames if event == "delta") == (
         f"Mình cùng xem lại nhé.\n\n{NO_READING_SOURCE}"
     )

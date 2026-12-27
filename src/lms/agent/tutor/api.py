@@ -3,9 +3,10 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from functools import partial
 from time import monotonic
 from typing import Annotated
 from uuid import uuid4
@@ -42,6 +43,7 @@ from lms.agent.tutor.auth import (
     authenticate,
 )
 from lms.agent.tutor.context_builder import ChatRequest, build_context
+from lms.agent.tutor.feedback import FeedbackRequest, save_feedback
 from lms.agent.tutor.harness import HintProgress, TurnResult, guard_turn_input, run_turn
 from lms.agent.tutor.moodle_client import (
     AttemptDetail,
@@ -108,12 +110,12 @@ class TurnLease:
             wellbeing=wellbeing,
         )
 
-    async def persist(self, audit: TurnAudit) -> None:
+    async def persist(self, audit: TurnAudit) -> bool:
         if self.released:
-            return
+            return False
         try:
             with CancelScope(shield=True):
-                await run_in_threadpool(audit.persist)
+                return await run_in_threadpool(audit.persist)
         finally:
             self.released = True
             if self.persisted is not None:
@@ -121,6 +123,8 @@ class TurnLease:
             if self.session is not None:
                 self.session.last_active = monotonic()
                 self.session.users -= 1
+
+    async def submit_judge(self, audit: TurnAudit) -> None:
         if audit.trace is not None and self.judge_evidence is not None:
             quality.submit(audit.trace, self.judge_evidence)
             self.judge_evidence = None
@@ -221,9 +225,11 @@ class ChatStream(StreamingResponse):
         events: AsyncGenerator[str, None],
         background: BackgroundTasks,
         trace: tracing.Trace | None = None,
+        persist: Callable[[], Awaitable[bool]] | None = None,
     ):
         self._stream = _with_heartbeat(events)
         self.trace = trace
+        self._persist = persist
         headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
         if trace and trace.collect_spans:
             headers["X-Trace-Id"] = str(trace.trace_id)
@@ -259,11 +265,20 @@ class ChatStream(StreamingResponse):
 
         deltas = heartbeats = 0
         disconnected = False
+        completion: list[ASGIMessage] = []
 
         async def tracked_send(message: ASGIMessage) -> None:
             nonlocal deltas, heartbeats
-            await send(message)
             body = message.get("body", b"")
+            if completion or (
+                self._persist
+                and trace.collect_spans
+                and trace.status != "fallback"
+                and body.startswith(b"event: done\n")
+            ):
+                completion.append(message)
+                return
+            await send(message)
             if not body:
                 return
             if body.startswith(b":"):
@@ -293,6 +308,16 @@ class ChatStream(StreamingResponse):
                         client_disconnected=disconnected,
                     )
                 trace.finish()
+
+        # Feedback can arrive as soon as done does. Commit the trace before sending it.
+        if completion and self._persist:
+            if not await self._persist():
+                completion[0]["body"] = _sse(
+                    "done",
+                    {"trace_id": str(trace.trace_id), "feedback_available": False},
+                ).encode()
+            for message in completion:
+                await send(message)
 
 
 def rejected(
@@ -416,6 +441,8 @@ def _router() -> APIRouter:
                 )
                 for fragment in result.fragments:
                     yield _sse("delta", fragment)
+                if done and trace and trace.status == "fallback":
+                    done["feedback_available"] = False
                 yield _sse("done", done)
         except QuotaExceeded as exc:
             if trace:
@@ -517,6 +544,39 @@ def _router() -> APIRouter:
         session.system_prompt = context.system[0]
         audit.chat("assistant", "".join(result.fragments), audit.fallback_flags)
         return result, context.attempt
+
+    @router.post("/tutor/feedback")
+    def feedback(
+        request: FeedbackRequest,
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        replay: Annotated[ReplayStore, Depends(get_replay_store)],
+    ) -> dict[str, bool]:
+        secret = settings.aitutor_jwt_secret
+        try:
+            if credentials is None or secret is None:
+                raise InvalidToken
+            claims = authenticate(
+                credentials.credentials, secret.get_secret_value(), replay
+            )
+        except InvalidToken:
+            raise HTTPException(
+                401,
+                "Mã truy cập Trợ giảng AI không hợp lệ hoặc đã hết hạn.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from None
+        except RedisError:
+            raise HTTPException(
+                503, "Tạm thời không thể xác thực mã truy cập."
+            ) from None
+        try:
+            saved = save_feedback(request, claims)
+        except SQLAlchemyError as exc:
+            logger.warning("tutor_feedback_write_failed type=%s", type(exc).__name__)
+            raise HTTPException(503, "Tạm thời chưa lưu được góp ý.") from None
+        if not saved:
+            raise HTTPException(404, "Không tìm thấy câu trả lời.")
+        return {"ok": True}
 
     @router.post("/tutor/chat")
     async def chat(
@@ -657,7 +717,13 @@ def _router() -> APIRouter:
                         )
 
                     background.add_task(lease.persist, audit)
-                    return ChatStream(wellbeing_events(), background, trace)
+                    background.add_task(lease.submit_judge, audit)
+                    return ChatStream(
+                        wellbeing_events(),
+                        background,
+                        trace,
+                        partial(lease.persist, audit),
+                    )
 
                 audit.guard("G1", "exam_active", "reject")
                 return rejected(
@@ -679,6 +745,7 @@ def _router() -> APIRouter:
         )
         lease = TurnLease()
         background.add_task(lease.persist, audit)
+        background.add_task(lease.submit_judge, audit)
         return ChatStream(
             events(
                 request,
@@ -692,6 +759,7 @@ def _router() -> APIRouter:
             ),
             background,
             trace,
+            partial(lease.persist, audit),
         )
 
     return router
